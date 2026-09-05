@@ -51,6 +51,7 @@ No additional preferences recorded.
 
 - A request must resolve to an active tenant; there is no first-active or default tenant fallback.
 - Run `pnpm --filter @workspace/api-server run seed` after schema setup to load the two sample tenants.
+- Production domains: API at `https://api.tenvo.app`, admin dashboard planned for `https://admin.tenvo.app`, and marketing site planned for `https://tenvo.app`.
 
 ## Pointers
 

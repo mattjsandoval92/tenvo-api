@@ -31,6 +31,20 @@ components:
       properties:
         status:
           type: string
+        baseUrls:
+          type: object
+          properties:
+            app:
+              type: string
+            admin:
+              type: string
+            api:
+              type: string
+          required:
+            - app
+            - admin
+            - api
       required:
         - status
+        - baseUrls
 
