@@ -4,7 +4,9 @@ An Express API foundation for serving isolated membership experiences to multipl
 
 ## Run & Operate
 
-- `pnpm --filter @workspace/api-server run dev` — run the API server (port 5000)
+- `pnpm --filter @workspace/api-server run dev` — run the API server (workflow port 8080)
+- `pnpm --filter @workspace/api-server run build` — build the production API bundle
+- `pnpm --filter @workspace/api-server run start` — start the built API on `0.0.0.0:$PORT`
 - `pnpm run typecheck` — full typecheck across all packages
 - `pnpm run build` — typecheck + build all packages
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
@@ -38,6 +40,7 @@ An Express API foundation for serving isolated membership experiences to multipl
 - Storage functions accept `tenantId` first so tenant scope is required at every call site for member and location data.
 - POS providers are capability-based; the manual adapter returns `{ supported: false }` instead of throwing when a capability is unavailable.
 - Public config responses are cacheable for 30 seconds and use `config_version` as their ETag version.
+- Publishing targets the existing API server as an Autoscale deployment; no frontend artifact is required for the API deployment.
 
 ## Product
 
