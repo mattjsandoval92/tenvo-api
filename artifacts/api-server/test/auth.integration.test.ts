@@ -8,7 +8,7 @@ import {
   members,
   tenants,
 } from "@workspace/db/schema";
-import app from "../src/app";
+import app, { isCorsOriginAllowed } from "../src/app";
 import { setMemberMailerForTests } from "../src/server/member-auth";
 
 const suffix = randomUUID();
@@ -154,6 +154,34 @@ describe("member authentication tenant isolation", () => {
   it("mounts public slug resolution only on the public tenant route", async () => {
     const publicResponse = await request(app).get(`/api/tenant/${tenantOne.slug}`);
     expect(publicResponse.status).toBe(200);
+    expect(publicResponse.headers["access-control-allow-origin"]).toBeUndefined();
+
+    const expoOrigin = "https://anything.expo.janeway.replit.dev";
+    expect(isCorsOriginAllowed("https://project.exp.direct", "development")).toBe(true);
+    expect(isCorsOriginAllowed("exp://192.0.2.1:8081", "development")).toBe(true);
+    expect(isCorsOriginAllowed("http://localhost:8081", "development")).toBe(true);
+    const expoResponse = await request(app)
+      .get(`/api/tenant/${tenantOne.slug}`)
+      .set("Origin", expoOrigin);
+    expect(expoResponse.status).toBe(200);
+    expect(expoResponse.headers["access-control-allow-origin"]).toBe(expoOrigin);
+
+    const previousNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    try {
+      const productionResponse = await request(app)
+        .get(`/api/tenant/${tenantOne.slug}`)
+        .set("Origin", expoOrigin);
+      expect(productionResponse.status).toBe(403);
+      expect(productionResponse.body.error).toBe("CORS_ORIGIN_NOT_ALLOWED");
+    } finally {
+      if (previousNodeEnv === undefined) {
+        delete process.env.NODE_ENV;
+      } else {
+        process.env.NODE_ENV = previousNodeEnv;
+      }
+    }
+
     const token = await memberToken(tenantOneId, email("one-a"));
     const authenticatedResponse = await request(app)
       .get(`/api/me?slug=${tenantTwo.slug}&tenantId=${tenantTwoId}`)

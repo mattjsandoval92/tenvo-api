@@ -40,17 +40,52 @@ const allowedOrigins = new Set([
   baseUrls.app,
   baseUrls.admin,
   baseUrls.api,
-  "http://localhost:8081",
 ]);
+
+function isDevelopmentOrigin(origin: string): boolean {
+  if (origin.startsWith("exp://")) {
+    return true;
+  }
+
+  let parsedOrigin: URL;
+  try {
+    parsedOrigin = new URL(origin);
+  } catch {
+    return false;
+  }
+
+  if (
+    parsedOrigin.protocol !== "http:" &&
+    parsedOrigin.protocol !== "https:"
+  ) {
+    return false;
+  }
+
+  const hostname = parsedOrigin.hostname.toLowerCase();
+  return (
+    hostname.endsWith(".expo.janeway.replit.dev") ||
+    hostname.endsWith(".exp.direct") ||
+    (parsedOrigin.protocol === "http:" &&
+      hostname === "localhost" &&
+      parsedOrigin.port !== "")
+  );
+}
+
+export function isCorsOriginAllowed(
+  origin: string | undefined,
+  environment = process.env.NODE_ENV,
+): boolean {
+  if (!origin || allowedOrigins.has(origin)) {
+    return true;
+  }
+
+  return environment !== "production" && isDevelopmentOrigin(origin);
+}
 
 app.use(
   cors({
     origin(origin, callback) {
-      if (
-        !origin ||
-        allowedOrigins.has(origin) ||
-        origin.startsWith("exp://")
-      ) {
+      if (isCorsOriginAllowed(origin)) {
         callback(null, true);
         return;
       }
