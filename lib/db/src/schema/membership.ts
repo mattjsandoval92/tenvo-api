@@ -26,6 +26,30 @@ export const staffRoleEnum = pgEnum("staff_role", [
   "manager",
   "staff",
 ]);
+export const homeLayoutEnum = pgEnum("home_layout", [
+  "hero_pass",
+  "catalog_first",
+]);
+export const billingCadenceEnum = pgEnum("billing_cadence", [
+  "monthly",
+  "annual",
+]);
+export const membershipStatusEnum = pgEnum("membership_status", [
+  "active",
+  "past_due",
+  "canceled",
+  "expired",
+]);
+export const paymentSourceEnum = pgEnum("payment_source", [
+  "stripe",
+  "pos",
+  "comp",
+]);
+export const redemptionSourceEnum = pgEnum("redemption_source", [
+  "scan",
+  "manual",
+  "offline_sync",
+]);
 
 export type BrandTokenPrimitive = string | number | boolean | null;
 export type BrandTokenValue =
@@ -34,6 +58,23 @@ export type BrandTokenValue =
   | { [key: string]: BrandTokenValue };
 export type BrandTokens = Record<string, BrandTokenValue>;
 export type JsonObject = Record<string, unknown>;
+export type PlanBenefit = {
+  key: string;
+  label: string;
+  type?: string;
+  quantity?: number;
+  period?: string;
+  windowCap?: number;
+  windowPeriod?: string;
+  value?: string | number | boolean;
+};
+export type EntitlementBalance = {
+  remaining: number;
+  windowRemaining?: number;
+  windowStart?: string;
+  windowEnd?: string;
+};
+export type EntitlementBalances = Record<string, EntitlementBalance>;
 
 export const tenants = pgTable("tenants", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -47,7 +88,7 @@ export const tenants = pgTable("tenants", {
   configVersion: integer("config_version").notNull().default(1),
   vocabulary: jsonb("vocabulary").$type<JsonObject>().notNull().default({}),
   features: jsonb("features").$type<JsonObject>().notNull().default({}),
-  homeLayout: text("home_layout").notNull().default("default"),
+  homeLayout: homeLayoutEnum("home_layout").notNull().default("hero_pass"),
   tabs: jsonb("tabs").$type<string[]>().notNull().default([]),
   posProvider: text("pos_provider").notNull().default("manual"),
   posConfig: jsonb("pos_config").$type<JsonObject>().notNull().default({}),
@@ -187,6 +228,165 @@ export const staffUsers = pgTable("staff_users", {
   lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
 });
 
+export const plans = pgTable(
+  "plans",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description"),
+    priceCents: integer("price_cents").notNull(),
+    billingCadence: billingCadenceEnum("billing_cadence").notNull(),
+    benefits: jsonb("benefits").$type<PlanBenefit[]>().notNull().default([]),
+    active: boolean("active").notNull().default(true),
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (table) => ({
+    tenantSortOrder: index("plans_tenant_sort_order_idx").on(
+      table.tenantId,
+      table.sortOrder,
+    ),
+  }),
+);
+
+export const memberships = pgTable(
+  "memberships",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    memberId: uuid("member_id")
+      .notNull()
+      .references(() => members.id, { onDelete: "cascade" }),
+    planId: uuid("plan_id")
+      .notNull()
+      .references(() => plans.id, { onDelete: "cascade" }),
+    status: membershipStatusEnum("status").notNull().default("active"),
+    paymentSource: paymentSourceEnum("payment_source").notNull(),
+    externalSubscriptionId: text("external_subscription_id"),
+    currentPeriodStart: timestamp("current_period_start", {
+      withTimezone: true,
+    }).notNull(),
+    currentPeriodEnd: timestamp("current_period_end", {
+      withTimezone: true,
+    }).notNull(),
+    nextBillingDate: timestamp("next_billing_date", { withTimezone: true }),
+    canceledAt: timestamp("canceled_at", { withTimezone: true }),
+    consecutivePeriods: integer("consecutive_periods").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    tenantMember: index("memberships_tenant_member_idx").on(
+      table.tenantId,
+      table.memberId,
+    ),
+    tenantPlan: index("memberships_tenant_plan_idx").on(table.tenantId, table.planId),
+  }),
+);
+
+export const entitlements = pgTable(
+  "entitlements",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    membershipId: uuid("membership_id")
+      .notNull()
+      .references(() => memberships.id, { onDelete: "cascade" }),
+    periodStart: timestamp("period_start", { withTimezone: true }).notNull(),
+    periodEnd: timestamp("period_end", { withTimezone: true }).notNull(),
+    balances: jsonb("balances").$type<EntitlementBalances>().notNull().default({}),
+    version: integer("version").notNull().default(0),
+  },
+  (table) => ({
+    tenantMembership: index("entitlements_tenant_membership_idx").on(
+      table.tenantId,
+      table.membershipId,
+    ),
+  }),
+);
+
+export const redemptions = pgTable(
+  "redemptions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    membershipId: uuid("membership_id")
+      .notNull()
+      .references(() => memberships.id, { onDelete: "cascade" }),
+    memberId: uuid("member_id")
+      .notNull()
+      .references(() => members.id, { onDelete: "cascade" }),
+    locationId: uuid("location_id")
+      .notNull()
+      .references(() => locations.id, { onDelete: "cascade" }),
+    benefitKey: text("benefit_key").notNull(),
+    quantity: integer("quantity").notNull(),
+    redeemedAt: timestamp("redeemed_at", { withTimezone: true }).notNull().defaultNow(),
+    staffUserId: uuid("staff_user_id").references(() => staffUsers.id, {
+      onDelete: "set null",
+    }),
+    deviceLabel: text("device_label"),
+    idempotencyKey: text("idempotency_key").notNull(),
+    note: text("note"),
+    source: redemptionSourceEnum("source").notNull(),
+  },
+  (table) => ({
+    tenantIdempotencyKeyUnique: uniqueIndex(
+      "redemptions_tenant_idempotency_key_idx",
+    ).on(table.tenantId, table.idempotencyKey),
+    tenantMembership: index("redemptions_tenant_membership_idx").on(
+      table.tenantId,
+      table.membershipId,
+    ),
+    tenantMember: index("redemptions_tenant_member_idx").on(
+      table.tenantId,
+      table.memberId,
+    ),
+    tenantLocation: index("redemptions_tenant_location_idx").on(
+      table.tenantId,
+      table.locationId,
+    ),
+  }),
+);
+
+export const passes = pgTable(
+  "passes",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    memberId: uuid("member_id")
+      .notNull()
+      .references(() => members.id, { onDelete: "cascade" }),
+    publicId: text("public_id").notNull(),
+    pin: text("pin").notNull(),
+    rotatedAt: timestamp("rotated_at", { withTimezone: true }),
+  },
+  (table) => ({
+    tenantPublicIdUnique: uniqueIndex("passes_tenant_public_id_idx").on(
+      table.tenantId,
+      table.publicId,
+    ),
+    tenantPinUnique: uniqueIndex("passes_tenant_pin_idx").on(
+      table.tenantId,
+      table.pin,
+    ),
+    tenantMember: index("passes_tenant_member_idx").on(
+      table.tenantId,
+      table.memberId,
+    ),
+  }),
+);
+
 export const createTenantRequestSchema = createInsertSchema(tenants).omit({
   id: true,
   createdAt: true,
@@ -226,3 +426,8 @@ export type Member = typeof members.$inferSelect;
 export type MemberAuthCode = typeof memberAuthCodes.$inferSelect;
 export type MemberSession = typeof memberSessions.$inferSelect;
 export type StaffUser = typeof staffUsers.$inferSelect;
+export type Plan = typeof plans.$inferSelect;
+export type Membership = typeof memberships.$inferSelect;
+export type Entitlement = typeof entitlements.$inferSelect;
+export type Redemption = typeof redemptions.$inferSelect;
+export type Pass = typeof passes.$inferSelect;

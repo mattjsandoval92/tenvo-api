@@ -1,0 +1,39 @@
+Two seed problems.
+
+First, home_layout is "sunlit-welcome", which the mobile app does not implement. The only valid values are hero_pass and catalog_first. Set tenant A to hero_pass and tenant B to catalog_first. Add a check constraint or enum so an invalid layout cannot be seeded again.
+
+Second, add a third tenant with slug hammer-burger, using the full brand token contract:
+
+Dark background, bold red primary, warm accent, square shapes (radius 2, cardRadius 4), condensed uppercase display font
+Vocabulary: venue "shop", venuePlural "shops", catalog "Menu", catalogItem "item", member "member", memberPlural "members", benefit "perk", pass "Hammer Card"
+Features: catalog, events, pass, locations, truckSchedule true; ordering, giftCards, referrals false
+home_layout: hero_pass. Tabs: home, menu, pass, account
+Two locations: fixed named "Downtown Santa Ana" at 313 N Bush St, Santa Ana, CA 92701, and mobile named "The Truck" with three placeholder weekly schedule entries
+
+Done means: curl -s http://localhost:8080/api/tenant/hammer-burger returns the full config. All three tenants return a home_layout of either hero_pass or catalog_first.
+
+2. Phase 2, the membership engine:
+
+Add the membership engine. Nothing in this schema may name a food or drink item.
+
+plans — id, tenant_id, name, description, price_cents, billing_cadence (monthly|annual), benefits jsonb, active, sort_order. A benefit is countable (key, label, quantity, period, optional windowCap/windowPeriod) or standing (key, label, type, value, never decremented).
+
+memberships — id, tenant_id, member_id, plan_id, status (active|past_due|canceled|expired), payment_source (stripe|pos|comp), external_subscription_id, current_period_start, current_period_end, next_billing_date, canceled_at, consecutive_periods, timestamps.
+
+entitlements — id, tenant_id, membership_id, period_start, period_end, balances jsonb keyed by benefit key { remaining, windowRemaining, windowStart, windowEnd }, version integer default 0.
+
+redemptions — id, tenant_id, membership_id, member_id, location_id not null, benefit_key, quantity, redeemed_at, staff_user_id, device_label, idempotency_key unique per tenant, note, source (scan|manual|offline_sync).
+
+passes — id, tenant_id, member_id, public_id unique per tenant, pin unique per tenant, rotated_at.
+
+All redemption logic lives in server/services/entitlements.ts. No route handler may decrement a balance.
+
+issueEntitlement(tx, tenantId, membershipId) — builds balances from the plan's countable benefits for the current period.
+redeem(tenantId, { membershipId, benefitKey, quantity, locationId, staffUserId, deviceLabel, idempotencyKey, occurredAt }) — in one transaction: SELECT ... FOR UPDATE the entitlement row; if the idempotency key already exists for this tenant, return the existing redemption unchanged; validate the benefit is on the plan and countable; check period balance; check window cap, rolling the window if windowEnd has passed; decrement; bump version; insert the redemption. Return { ok: true, redemption } or { ok: false, reason: 'no_balance' | 'window_cap' | 'not_on_plan' | 'membership_inactive' }. Never throw for an expected refusal.
+rollPeriod(tenantId, membershipId, newStart, newEnd) — closes the period, issues fresh balances.
+
+Member routes behind requireMember: GET /api/me/membership, GET /api/me/entitlements, GET /api/me/pass, GET /api/me/redemptions. Staff routes behind requireStaff: POST /api/staff/redeem, GET /api/staff/pass/:publicId.
+
+Seed each tenant with two plans and one active member holding a current entitlement.
+
+Done means: a test firing 20 concurrent redeem calls against a balance of 1 has exactly one succeed and 19 return no_balance. The same idempotency key twice creates one redemption row. A weekly cap of 1 blocks the second redemption in a week while the monthly balance still shows 3 remaining. Every redemption row has a non-null location_id. Report the actual test output, not a summary.

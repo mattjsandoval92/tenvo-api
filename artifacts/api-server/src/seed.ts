@@ -1,5 +1,14 @@
 import { db, pool } from "@workspace/db";
-import { locationSchedule, locations, tenants } from "@workspace/db/schema";
+import {
+  entitlements,
+  locationSchedule,
+  locations,
+  members,
+  memberships,
+  passes,
+  plans,
+  tenants,
+} from "@workspace/db/schema";
 
 const seedTenants = [
   {
@@ -50,7 +59,7 @@ const seedTenants = [
       pass: "pass",
     },
     features: { loyalty: false, events: true, reservations: false },
-    homeLayout: "sunlit-welcome",
+    homeLayout: "hero_pass",
     tabs: ["home", "locations", "benefits", "profile"],
     posProvider: "manual",
     posConfig: {},
@@ -103,8 +112,68 @@ const seedTenants = [
       pass: "pass",
     },
     features: { loyalty: true, events: false, reservations: true, waitlist: true },
-    homeLayout: "neon-catalog",
+    homeLayout: "catalog_first",
     tabs: ["catalog", "pass", "schedule", "account"],
+    posProvider: "manual",
+    posConfig: {},
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000003",
+    slug: "hammer-burger",
+    name: "Hammer Burger",
+    status: "active" as const,
+    timezone: "America/Los_Angeles",
+    supportEmail: "hello@hammerburger.example",
+    brandTokens: {
+      brand: {
+        primary: "#E33B24",
+        onPrimary: "#FFFFFF",
+        surface: "#FFF7E8",
+        onSurface: "#211711",
+        background: "#F3D79B",
+        accent: "#1E5F4B",
+      },
+      type: {
+        displayFamily: "Anton",
+        bodyFamily: "Inter",
+        displayCase: "uppercase",
+        displayTracking: "0.02em",
+      },
+      shape: {
+        radius: 8,
+        cardRadius: 12,
+        buttonStyle: "rounded",
+      },
+      assets: {
+        logoMark: "https://placehold.co/160x160/E33B24/FFFFFF?text=HB",
+        logoWord:
+          "https://placehold.co/480x120/E33B24/FFFFFF?text=Hammer+Burger",
+        passArt:
+          "https://placehold.co/1200x630/F3D79B/211711?text=Hammer+Burger+Pass",
+      },
+    },
+    draftTokens: {},
+    configVersion: 1,
+    vocabulary: {
+      venue: "location",
+      venuePlural: "locations",
+      catalog: "menu",
+      catalogItem: "menu item",
+      member: "member",
+      memberPlural: "members",
+      benefit: "member benefit",
+      pass: "member pass",
+    },
+    features: {
+      loyalty: true,
+      events: false,
+      reservations: false,
+      waitlist: false,
+      locations: true,
+      memberships: true,
+    },
+    homeLayout: "hero_pass",
+    tabs: ["home", "menu", "locations", "pass", "profile"],
     posProvider: "manual",
     posConfig: {},
   },
@@ -161,6 +230,30 @@ async function seed(): Promise<void> {
       active: true,
       sortOrder: 0,
     },
+    {
+      id: "00000000-0000-4000-8000-000000000301",
+      tenantId: seedTenants[2].id,
+      name: "Downtown Santa Ana",
+      kind: "fixed" as const,
+      address: "201 N Broadway, Santa Ana, CA 92701",
+      lat: 33.7455,
+      lng: -117.8677,
+      timezone: seedTenants[2].timezone,
+      active: true,
+      sortOrder: 0,
+    },
+    {
+      id: "00000000-0000-4000-8000-000000000302",
+      tenantId: seedTenants[2].id,
+      name: "The Truck",
+      kind: "mobile" as const,
+      address: "Santa Ana, CA",
+      lat: 33.749,
+      lng: -117.868,
+      timezone: seedTenants[2].timezone,
+      active: true,
+      sortOrder: 1,
+    },
   ];
 
   for (const location of locationsToSeed) {
@@ -206,6 +299,39 @@ async function seed(): Promise<void> {
       endTime: "19:00",
       active: true,
     },
+    {
+      id: "00000000-0000-4000-8000-000000000311",
+      tenantId: seedTenants[2].id,
+      locationId: "00000000-0000-4000-8000-000000000302",
+      weekday: 2,
+      venueName: "The Truck",
+      address: "Downtown Santa Ana",
+      startTime: "11:30",
+      endTime: "14:30",
+      active: true,
+    },
+    {
+      id: "00000000-0000-4000-8000-000000000312",
+      tenantId: seedTenants[2].id,
+      locationId: "00000000-0000-4000-8000-000000000302",
+      weekday: 4,
+      venueName: "The Truck",
+      address: "South Coast Metro, Santa Ana",
+      startTime: "11:30",
+      endTime: "14:30",
+      active: true,
+    },
+    {
+      id: "00000000-0000-4000-8000-000000000313",
+      tenantId: seedTenants[2].id,
+      locationId: "00000000-0000-4000-8000-000000000302",
+      weekday: 6,
+      venueName: "The Truck",
+      address: "Downtown Santa Ana",
+      startTime: "12:00",
+      endTime: "16:00",
+      active: true,
+    },
   ];
 
   for (const schedule of schedulesToSeed) {
@@ -225,6 +351,113 @@ async function seed(): Promise<void> {
           active: schedule.active,
         },
       });
+  }
+
+  const membershipSeed = seedTenants.flatMap((tenant, tenantIndex) => {
+    const prefix = `${tenantIndex + 1}`.padStart(2, "0");
+    const memberId = `00000000-0000-4000-8000-0000000004${prefix}`;
+    const standardPlanId = `00000000-0000-4000-8000-0000000005${prefix}`;
+    const plusPlanId = `00000000-0000-4000-8000-0000000006${prefix}`;
+    const membershipId = `00000000-0000-4000-8000-0000000007${prefix}`;
+
+    return {
+      member: {
+        id: memberId,
+        tenantId: tenant.id,
+        name: "Sample Member",
+        email: `member@${tenant.slug}.example`,
+        status: "active",
+      },
+      plans: [
+        {
+          id: standardPlanId,
+          tenantId: tenant.id,
+          name: "Standard Membership",
+          description: "Ongoing member access.",
+          status: "active",
+          active: true,
+          benefits: [
+            { key: "member_access", label: "Member access" },
+            { key: "member_updates", label: "Member updates" },
+          ],
+        },
+        {
+          id: plusPlanId,
+          tenantId: tenant.id,
+          name: "Plus Membership",
+          description: "Expanded member access.",
+          status: "active",
+          active: true,
+          benefits: [
+            { key: "expanded_access", label: "Expanded access" },
+            { key: "priority_support", label: "Priority support" },
+          ],
+        },
+      ],
+      membership: {
+        id: membershipId,
+        tenantId: tenant.id,
+        memberId,
+        planId: standardPlanId,
+        status: "active",
+        startsAt: new Date("2024-01-01T00:00:00.000Z"),
+        currentPeriodStart: new Date("2024-01-01T00:00:00.000Z"),
+        currentPeriodEnd: new Date("2099-12-31T23:59:59.000Z"),
+      },
+      entitlement: {
+        id: `00000000-0000-4000-8000-0000000008${prefix}`,
+        tenantId: tenant.id,
+        memberId,
+        membershipId,
+        key: "member_access",
+        status: "active",
+        startsAt: new Date("2024-01-01T00:00:00.000Z"),
+        endsAt: new Date("2099-12-31T23:59:59.000Z"),
+      },
+      pass: {
+        id: `00000000-0000-4000-8000-0000000009${prefix}`,
+        tenantId: tenant.id,
+        memberId,
+        membershipId,
+        status: "active",
+        code: `PASS-${tenant.slug.toUpperCase()}-001`,
+        issuedAt: new Date("2024-01-01T00:00:00.000Z"),
+        expiresAt: new Date("2099-12-31T23:59:59.000Z"),
+      },
+    };
+  });
+
+  for (const seedData of membershipSeed) {
+    await db.insert(members).values(seedData.member).onConflictDoUpdate({
+      target: members.id,
+      set: {
+        tenantId: seedData.member.tenantId,
+        name: seedData.member.name,
+        email: seedData.member.email,
+        status: seedData.member.status,
+        updatedAt: new Date(),
+      },
+    });
+
+    for (const plan of seedData.plans) {
+      await db.insert(plans).values(plan as never).onConflictDoUpdate({
+        target: plans.id,
+        set: plan as never,
+      });
+    }
+
+    await db.insert(memberships).values(seedData.membership as never).onConflictDoUpdate({
+      target: memberships.id,
+      set: seedData.membership as never,
+    });
+    await db.insert(entitlements).values(seedData.entitlement as never).onConflictDoUpdate({
+      target: entitlements.id,
+      set: seedData.entitlement as never,
+    });
+    await db.insert(passes).values(seedData.pass as never).onConflictDoUpdate({
+      target: passes.id,
+      set: seedData.pass as never,
+    });
   }
 }
 
