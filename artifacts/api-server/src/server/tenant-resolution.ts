@@ -30,17 +30,7 @@ export async function resolveTenant(
 ): Promise<void> {
   try {
     const candidateId = requestedTenantId(req);
-    let tenant = candidateId ? await getTenantById(candidateId) : undefined;
-
-    // The public config route is explicitly addressed by slug; it is not a default.
-    const routeSlug = req.params.slug;
-    if (
-      !tenant &&
-      typeof routeSlug === "string" &&
-      req.path === `/tenant/${routeSlug}`
-    ) {
-      tenant = await activeTenantBySlug(routeSlug);
-    }
+    const tenant = candidateId ? await getTenantById(candidateId) : undefined;
 
     if (!tenant || tenant.status !== "active") {
       res.status(400).json({
@@ -58,6 +48,34 @@ export async function resolveTenant(
     res.status(500).json({
       error: "TENANT_RESOLUTION_FAILED",
       message: "Unable to resolve the requested tenant.",
+    });
+  }
+}
+
+export async function resolvePublicTenantBySlug(
+  req: TenantRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const slug = req.params.slug;
+    const tenant = typeof slug === "string" ? await activeTenantBySlug(slug) : undefined;
+
+    if (!tenant) {
+      res.status(400).json({
+        error: "TENANT_REQUIRED",
+        message: "The requested public tenant does not exist or is not active.",
+      });
+      return;
+    }
+
+    req.tenant = tenant;
+    next();
+  } catch (error) {
+    req.log.error({ err: error }, "Public tenant resolution failed");
+    res.status(500).json({
+      error: "TENANT_RESOLUTION_FAILED",
+      message: "Unable to resolve the requested public tenant.",
     });
   }
 }

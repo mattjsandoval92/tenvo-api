@@ -33,7 +33,8 @@ An Express API foundation for serving isolated membership experiences to multipl
 ## Architecture decisions
 
 - Public tenant configuration is explicitly selected by `/api/tenant/:slug`; it is not a default tenant fallback.
-- Authenticated principal, `X-Tenant-Id`, and `tenantId` query selection take precedence over the public slug selector.
+- Protected routes resolve tenants only from an authenticated principal, `X-Tenant-Id`, or `tenantId` query selection.
+- The public config route has a separate slug-only resolver and does not share protected-route tenant selection.
 - Storage functions accept `tenantId` first so tenant scope is required at every call site for member and location data.
 - POS providers are capability-based; the manual adapter returns `{ supported: false }` instead of throwing when a capability is unavailable.
 - Public config responses are cacheable for 30 seconds and use `config_version` as their ETag version.

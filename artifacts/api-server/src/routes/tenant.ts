@@ -1,13 +1,13 @@
 import { Router, type IRouter } from "express";
 import { getPublicTenantConfig } from "../server/storage";
-import { resolveTenant } from "../server/tenant-resolution";
+import { resolvePublicTenantBySlug } from "../server/tenant-resolution";
 import type { TenantRequest } from "../server/request-context";
 
 const router: IRouter = Router();
 
 router.get(
   "/tenant/:slug",
-  resolveTenant,
+  resolvePublicTenantBySlug,
   async (req: TenantRequest, res) => {
     if (!req.tenant) {
       res.status(400).json({
