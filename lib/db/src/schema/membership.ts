@@ -25,7 +25,12 @@ export const staffRoleEnum = pgEnum("staff_role", [
   "staff",
 ]);
 
-export type BrandTokens = Record<string, string | number>;
+export type BrandTokenPrimitive = string | number | boolean | null;
+export type BrandTokenValue =
+  | BrandTokenPrimitive
+  | BrandTokenValue[]
+  | { [key: string]: BrandTokenValue };
+export type BrandTokens = Record<string, BrandTokenValue>;
 export type JsonObject = Record<string, unknown>;
 
 export const tenants = pgTable("tenants", {
