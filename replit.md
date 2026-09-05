@@ -1,6 +1,6 @@
-# [Project name]
+# Multi-Tenant Membership API
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+An Express API foundation for serving isolated membership experiences to multiple tenant organizations.
 
 ## Run & Operate
 
@@ -22,23 +22,34 @@ _Replace the heading above with the project's name, and this line with one sente
 
 ## Where things live
 
-_Populate as you build — short repo map plus pointers to the source-of-truth file for DB schema, API contracts, theme files, etc._
+- `lib/db/src/schema/membership.ts` — Drizzle/Postgres source of truth for tenants, locations, schedules, members, and staff users.
+- `artifacts/api-server/src/shared/` — shared API-facing schema exports and request/config types.
+- `artifacts/api-server/src/server/tenant-resolution.ts` — active-tenant resolution and rejection of ambiguous requests.
+- `artifacts/api-server/src/server/storage.ts` — tenant-first storage functions with tenant predicates.
+- `artifacts/api-server/src/server/pos/PosAdapter.ts` — POS integration seam and safe manual adapter.
+- `artifacts/api-server/src/routes/tenant.ts` — unauthenticated public tenant configuration endpoint.
+- `artifacts/api-server/src/seed.ts` — repeatable sample data for tenants `a` and `b`.
 
 ## Architecture decisions
 
-_Populate as you build — non-obvious choices a reader couldn't infer from the code (3-5 bullets)._
+- Public tenant configuration is explicitly selected by `/api/tenant/:slug`; it is not a default tenant fallback.
+- Authenticated principal, `X-Tenant-Id`, and `tenantId` query selection take precedence over the public slug selector.
+- Storage functions accept `tenantId` first so tenant scope is required at every call site for member and location data.
+- POS providers are capability-based; the manual adapter returns `{ supported: false }` instead of throwing when a capability is unavailable.
+- Public config responses are cacheable for 30 seconds and use `config_version` as their ETag version.
 
 ## Product
 
-_Describe the high-level user-facing capabilities of this app once they exist._
+The API currently provides the tenancy foundation for a future membership platform: tenant-specific branding and vocabulary, active locations with schedules, scoped member storage, and a provider-neutral POS boundary. It intentionally does not include product features or local authentication yet.
 
 ## User preferences
 
-_Populate as you build — explicit user instructions worth remembering across sessions._
+No additional preferences recorded.
 
 ## Gotchas
 
-_Populate as you build — sharp edges, "always run X before Y" rules._
+- A request must resolve to an active tenant; there is no first-active or default tenant fallback.
+- Run `pnpm --filter @workspace/api-server run seed` after schema setup to load the two sample tenants.
 
 ## Pointers
 
