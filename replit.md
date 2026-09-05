@@ -9,7 +9,6 @@ An Express API foundation for serving isolated membership experiences to multipl
 - `pnpm --filter @workspace/api-server run start` — start the built API on `0.0.0.0:$PORT`
 - `pnpm run typecheck` — full typecheck across all packages
 - `pnpm run build` — typecheck + build all packages
-- `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
 - `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
 - Required env: `DATABASE_URL` — Postgres connection string
 
@@ -18,14 +17,13 @@ An Express API foundation for serving isolated membership experiences to multipl
 - pnpm workspaces, Node.js 24, TypeScript 5.9
 - API: Express 5
 - DB: PostgreSQL + Drizzle ORM
-- Validation: Zod (`zod/v4`), `drizzle-zod`
-- API codegen: Orval (from OpenAPI spec)
+- Validation: request schemas derived directly from Drizzle tables with `drizzle-zod`
 - Build: esbuild (CJS bundle)
 
 ## Where things live
 
-- `lib/db/src/schema/membership.ts` — Drizzle/Postgres source of truth for tenants, locations, schedules, members, and staff users.
-- `artifacts/api-server/src/shared/` — shared API-facing schema exports and request/config types.
+- `lib/db/src/schema/membership.ts` — Drizzle/Postgres source of truth plus derived request validation schemas.
+- `artifacts/api-server/src/shared/` — local API response types and shared schema exports.
 - `artifacts/api-server/src/server/tenant-resolution.ts` — active-tenant resolution and rejection of ambiguous requests.
 - `artifacts/api-server/src/server/storage.ts` — tenant-first storage functions with tenant predicates.
 - `artifacts/api-server/src/server/pos/PosAdapter.ts` — POS integration seam and safe manual adapter.

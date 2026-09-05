@@ -11,6 +11,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { createInsertSchema } from "drizzle-zod";
 
 export const tenantStatusEnum = pgEnum("tenant_status", [
   "active",
@@ -121,6 +122,38 @@ export const staffUsers = pgTable("staff_users", {
   active: boolean("active").notNull().default(true),
   lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
 });
+
+export const createTenantRequestSchema = createInsertSchema(tenants).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+export const updateTenantRequestSchema = createTenantRequestSchema.partial();
+
+export const createLocationRequestSchema = createInsertSchema(locations).omit({
+  id: true,
+});
+export const updateLocationRequestSchema = createLocationRequestSchema.partial();
+
+export const createLocationScheduleRequestSchema = createInsertSchema(
+  locationSchedule,
+).omit({ id: true });
+export const updateLocationScheduleRequestSchema =
+  createLocationScheduleRequestSchema.partial();
+
+export const createMemberRequestSchema = createInsertSchema(members).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+export const updateMemberRequestSchema = createMemberRequestSchema.partial();
+
+export const createStaffUserRequestSchema = createInsertSchema(staffUsers).omit({
+  id: true,
+  lastLoginAt: true,
+});
+export const updateStaffUserRequestSchema =
+  createStaffUserRequestSchema.partial();
 
 export type Tenant = typeof tenants.$inferSelect;
 export type Location = typeof locations.$inferSelect;

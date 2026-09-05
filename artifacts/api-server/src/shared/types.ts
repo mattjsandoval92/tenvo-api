@@ -5,6 +5,15 @@ export interface AuthenticatedPrincipal {
   staffUserId?: string;
 }
 
+export interface HealthCheckResponse {
+  status: "ok";
+  baseUrls: {
+    app: string;
+    admin: string;
+    api: string;
+  };
+}
+
 export interface PublicTenantConfig {
   name: string;
   brand_tokens: Tenant["brandTokens"];
