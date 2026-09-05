@@ -1,0 +1,18 @@
+Add two separate authentication systems. Do not unify them.
+
+Member auth, bearer token. One-time emailed code, no passwords.
+
+member_auth_codes — id, tenant_id, email, code_hash, expires_at, consumed_at, attempts, created_at.
+member_sessions — id, tenant_id, member_id, token_hash, expires_at (90 days), last_used_at, device_label, revoked_at.
+POST /api/auth/request-code — body { email }, tenant from middleware. Six-digit code, bcrypt-hashed, 10-minute expiry, emailed via nodemailer. Return an identical 200 whether or not the member exists, so it cannot enumerate customers. Rate limit 5 per email per hour, 20 per IP per hour, returning 429.
+POST /api/auth/verify-code — max 5 attempts per code, then invalidate. On success create the member if new, mint an opaque random token, store only its hash, return token plus member. Consume the code.
+POST /api/auth/logout revokes the session. GET /api/me returns the member.
+requireMember reads Authorization: Bearer <token>, checks hash, expiry, revocation, and attaches req.memberId and req.tenantId from the session row. On authenticated routes the tenant comes from the session, never from a header or query param.
+
+Staff auth, cookie session. express-session, email plus bcrypt password, plus a numeric PIN for shared-device scanner login. requireStaff(minRole). Staff scoped to their tenant; platform_admin switches context via an explicit endpoint writing to the session.
+
+Rule everywhere: a member may only read or write their own record. No endpoint returns member data addressed by email, phone, or guessable id without a session.
+
+Tests proving: member A cannot read member B within a tenant; nor across tenants; an authenticated member sending a different X-Tenant-Id still sees only their own tenant; six wrong codes locks the code; request-code responses are byte-identical for real and fake emails; resolvePublicTenantBySlug is mounted only on the public config route.
+
+Done means: all six tests pass. grep -rn "members/email\|findByEmail" src/ --include=*.ts shows no unauthenticated route.
