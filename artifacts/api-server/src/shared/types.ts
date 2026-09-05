@@ -1,0 +1,33 @@
+import type { Tenant } from "./schema";
+
+export interface AuthenticatedPrincipal {
+  tenantId?: string;
+  staffUserId?: string;
+}
+
+export interface PublicTenantConfig {
+  name: string;
+  brand_tokens: Tenant["brandTokens"];
+  vocabulary: Tenant["vocabulary"];
+  features: Tenant["features"];
+  home_layout: string;
+  tabs: Tenant["tabs"];
+  config_version: number;
+  locations: Array<{
+    id: string;
+    name: string;
+    kind: "fixed" | "mobile";
+    address: string | null;
+    lat: number | null;
+    lng: number | null;
+    timezone: string;
+    schedules: Array<{
+      id: string;
+      weekday: number;
+      venue_name: string;
+      address: string | null;
+      start_time: string;
+      end_time: string;
+    }>;
+  }>;
+}

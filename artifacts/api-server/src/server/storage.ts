@@ -1,0 +1,84 @@
+import { and, asc, eq } from "drizzle-orm";
+import { db } from "@workspace/db";
+import {
+  locationSchedule,
+  locations,
+  members,
+  tenants,
+  type Member,
+  type Tenant,
+} from "@workspace/db/schema";
+import type { PublicTenantConfig } from "../shared/types";
+
+export async function getTenantById(tenantId: string): Promise<Tenant | undefined> {
+  return db.query.tenants.findFirst({
+    where: eq(tenants.id, tenantId),
+  });
+}
+
+export async function getPublicTenantConfig(
+  tenantId: string,
+): Promise<PublicTenantConfig | undefined> {
+  const tenant = await getTenantById(tenantId);
+  if (!tenant || tenant.status !== "active") {
+    return undefined;
+  }
+
+  const activeLocations = await db.query.locations.findMany({
+    where: and(eq(locations.tenantId, tenantId), eq(locations.active, true)),
+    orderBy: [asc(locations.sortOrder), asc(locations.name)],
+  });
+
+  const schedules = await db.query.locationSchedule.findMany({
+    where: and(
+      eq(locationSchedule.tenantId, tenantId),
+      eq(locationSchedule.active, true),
+    ),
+    orderBy: [asc(locationSchedule.weekday), asc(locationSchedule.startTime)],
+  });
+
+  return {
+    name: tenant.name,
+    brand_tokens: tenant.brandTokens,
+    vocabulary: tenant.vocabulary,
+    features: tenant.features,
+    home_layout: tenant.homeLayout,
+    tabs: tenant.tabs,
+    config_version: tenant.configVersion,
+    locations: activeLocations.map((location) => ({
+      id: location.id,
+      name: location.name,
+      kind: location.kind,
+      address: location.address,
+      lat: location.lat,
+      lng: location.lng,
+      timezone: location.timezone,
+      schedules: schedules
+        .filter((schedule) => schedule.locationId === location.id)
+        .map((schedule) => ({
+          id: schedule.id,
+          weekday: schedule.weekday,
+          venue_name: schedule.venueName,
+          address: schedule.address,
+          start_time: schedule.startTime,
+          end_time: schedule.endTime,
+        })),
+    })),
+  };
+}
+
+export async function listMembers(tenantId: string): Promise<Member[]> {
+  return db.query.members.findMany({
+    where: eq(members.tenantId, tenantId),
+    orderBy: [asc(members.name)],
+  });
+}
+
+export async function getMember(
+  tenantId: string,
+  memberId: string,
+): Promise<Member | undefined> {
+  return db.query.members.findFirst({
+    where: and(eq(members.tenantId, tenantId), eq(members.id, memberId)),
+  });
+}
