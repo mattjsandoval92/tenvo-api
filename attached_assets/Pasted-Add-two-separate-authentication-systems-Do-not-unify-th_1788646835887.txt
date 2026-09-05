@@ -1,0 +1,18 @@
+Add two separate authentication systems. Do not unify them.
+
+Member auth, bearer token. Members sign in with a one-time emailed code, no passwords.
+
+member_auth_codes — id, tenant_id, email, code_hash, expires_at, consumed_at, attempts, created_at.
+member_sessions — id, tenant_id, member_id, token_hash, expires_at (90 days), last_used_at, device_label, revoked_at.
+POST /api/auth/request-code — body { email }, tenant from middleware. Six-digit code, bcrypt-hashed, 10-minute expiry, emailed via nodemailer. Return an identical 200 response whether or not the member exists, so this cannot enumerate a tenant's customer list. Rate limit 5 per email per hour and 20 per IP per hour, returning 429.
+POST /api/auth/verify-code — max 5 attempts per code, then invalidate. On success create the member if new, mint an opaque random token, store only its hash, return the token plus the member. Consume the code.
+POST /api/auth/logout revokes the current session. GET /api/me returns the member.
+requireMember middleware reads Authorization: Bearer <token>, looks up the hash, checks expiry and revocation, and attaches req.memberId and req.tenantId from the session row. On any authenticated route the tenant comes from the session, never from a client-supplied header or query param.
+
+Staff auth, cookie session. express-session, email plus bcrypt password, plus a numeric PIN for shared-device scanner login on an already-authenticated device. requireStaff(minRole) middleware. Staff scoped to their tenant; platform_admin switches tenant context through an explicit endpoint that writes the choice to the session.
+
+Authorization rule everywhere: a member may only read or write their own record. No endpoint may return member data addressed by email, phone, or a guessable id without a valid session.
+
+Write tests proving: member A cannot read member B within a tenant; member A cannot read member B across tenants; an authenticated member sending a different X-Tenant-Id header still only sees their own tenant's data; six wrong codes locks the code; the request-code response is byte-identical for a real and a fake email. Add a test that resolvePublicTenantBySlug is mounted only on the public config route and cannot resolve a tenant on any authenticated route.
+
+Done means: all six tests pass. grep -rn "members/email\|findByEmail" src/ --include=*.ts shows no unauthenticated route.

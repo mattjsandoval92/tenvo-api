@@ -8,6 +8,7 @@ import {
   real,
   text,
   timestamp,
+  index,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
@@ -108,6 +109,69 @@ export const members = pgTable(
   }),
 );
 
+export const memberAuthCodes = pgTable(
+  "member_auth_codes",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    codeHash: text("code_hash").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    consumedAt: timestamp("consumed_at", { withTimezone: true }),
+    attempts: integer("attempts").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    tenantEmailCreated: index("member_auth_codes_tenant_email_created_idx").on(
+      table.tenantId,
+      table.email,
+      table.createdAt,
+    ),
+  }),
+);
+
+export const memberSessions = pgTable(
+  "member_sessions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    memberId: uuid("member_id")
+      .notNull()
+      .references(() => members.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }).notNull().defaultNow(),
+    deviceLabel: text("device_label"),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (table) => ({
+    memberActiveSessions: index("member_sessions_member_idx").on(table.memberId),
+  }),
+);
+
+/** Fixed-window counters for authentication abuse protection. */
+export const authRateLimits = pgTable(
+  "auth_rate_limits",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    scope: text("scope").notNull(),
+    key: text("key").notNull(),
+    windowStartedAt: timestamp("window_started_at", { withTimezone: true }).notNull(),
+    count: integer("count").notNull().default(0),
+  },
+  (table) => ({
+    scopeKeyWindow: uniqueIndex("auth_rate_limits_scope_key_window_idx").on(
+      table.scope,
+      table.key,
+      table.windowStartedAt,
+    ),
+  }),
+);
+
 export const staffUsers = pgTable("staff_users", {
   id: uuid("id").defaultRandom().primaryKey(),
   tenantId: uuid("tenant_id").references(() => tenants.id, {
@@ -159,4 +223,6 @@ export type Tenant = typeof tenants.$inferSelect;
 export type Location = typeof locations.$inferSelect;
 export type LocationSchedule = typeof locationSchedule.$inferSelect;
 export type Member = typeof members.$inferSelect;
+export type MemberAuthCode = typeof memberAuthCodes.$inferSelect;
+export type MemberSession = typeof memberSessions.$inferSelect;
 export type StaffUser = typeof staffUsers.$inferSelect;

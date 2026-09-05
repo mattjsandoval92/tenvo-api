@@ -6,9 +6,12 @@ import express, {
 } from "express";
 import cors from "cors";
 import pinoHttp from "pino-http";
+import session from "express-session";
+import connectPgSimple from "connect-pg-simple";
 import router from "./routes";
 import { logger } from "./lib/logger";
 import { baseUrls } from "./config/base-urls";
+import { pool } from "@workspace/db";
 
 const app: Express = express();
 
@@ -66,6 +69,32 @@ app.use(
 );
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+const PgSession = connectPgSimple(session);
+const sessionSecret =
+  process.env.SESSION_SECRET ??
+  (process.env.NODE_ENV === "production" ? undefined : "development-only-session-secret");
+if (!sessionSecret) {
+  throw new Error("SESSION_SECRET must be set in production");
+}
+app.use(
+  session({
+    store: new PgSession({
+      pool,
+      tableName: "staff_sessions",
+      createTableIfMissing: true,
+    }),
+    name: "staff.sid",
+    secret: sessionSecret,
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      maxAge: 8 * 60 * 60 * 1000,
+    },
+  }),
+);
 
 app.use("/api", router);
 
@@ -85,6 +114,22 @@ app.use(
     }
 
     next(error);
+  },
+);
+
+app.use(
+  (
+    error: unknown,
+    req: Request,
+    res: Response,
+    _next: NextFunction,
+  ): void => {
+    const errorType = error instanceof Error ? error.name : typeof error;
+    req.log.error({ errorType }, "Unhandled request error");
+    res.status(500).json({
+      error: "INTERNAL_SERVER_ERROR",
+      message: "The request could not be completed.",
+    });
   },
 );
 

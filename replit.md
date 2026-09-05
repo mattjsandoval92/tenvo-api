@@ -7,10 +7,13 @@ An Express API foundation for serving isolated membership experiences to multipl
 - `pnpm --filter @workspace/api-server run dev` — run the API server (workflow port 8080)
 - `pnpm --filter @workspace/api-server run build` — build the production API bundle
 - `pnpm --filter @workspace/api-server run start` — start the built API on `0.0.0.0:$PORT`
+- `pnpm --filter @workspace/api-server run test` — run the authentication isolation tests
 - `pnpm run typecheck` — full typecheck across all packages
 - `pnpm run build` — typecheck + build all packages
 - `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
 - Required env: `DATABASE_URL` — Postgres connection string
+- Required env: `SESSION_SECRET` — signs staff cookie sessions
+- Member email env: `SMTP_HOST`, `SMTP_FROM`; optional `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`
 
 ## Stack
 
@@ -26,6 +29,9 @@ An Express API foundation for serving isolated membership experiences to multipl
 - `artifacts/api-server/src/shared/` — local API response types and shared schema exports.
 - `artifacts/api-server/src/server/tenant-resolution.ts` — active-tenant resolution and rejection of ambiguous requests.
 - `artifacts/api-server/src/server/storage.ts` — tenant-first storage functions with tenant predicates.
+- `artifacts/api-server/src/server/member-auth.ts` — one-time member codes, rate limits, and opaque bearer sessions.
+- `artifacts/api-server/src/middlewares/auth.ts` — separate member bearer and staff cookie authorization.
+- `artifacts/api-server/src/routes/auth.ts` — member and staff authentication endpoints.
 - `artifacts/api-server/src/server/pos/PosAdapter.ts` — POS integration seam and safe manual adapter.
 - `artifacts/api-server/src/routes/tenant.ts` — unauthenticated public tenant configuration endpoint.
 - `artifacts/api-server/src/seed.ts` — repeatable sample data for tenants `a` and `b`.
@@ -39,6 +45,8 @@ An Express API foundation for serving isolated membership experiences to multipl
 - POS providers are capability-based; the manual adapter returns `{ supported: false }` instead of throwing when a capability is unavailable.
 - Public config responses are cacheable for 30 seconds and use `config_version` as their ETag version.
 - Publishing targets the existing API server as an Autoscale deployment; no frontend artifact is required for the API deployment.
+- Member authentication uses emailed one-time codes and opaque bearer sessions; the session row is the sole tenant authority on authenticated member routes.
+- Staff authentication uses independent Postgres-backed cookie sessions, current database roles, and an explicit platform-admin tenant switch.
 
 ## Product
 

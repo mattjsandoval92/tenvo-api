@@ -1,0 +1,99 @@
+import type { NextFunction, Response } from "express";
+import { and, eq } from "drizzle-orm";
+import { db } from "@workspace/db";
+import { memberSessions, members, staffUsers } from "@workspace/db/schema";
+import { findMemberSession } from "../server/member-auth";
+import type { TenantRequest } from "../server/request-context";
+
+declare module "express-session" {
+  interface SessionData {
+    staffUserId?: string;
+    staffTenantId?: string;
+    staffRole?: "platform_admin" | "owner" | "manager" | "staff";
+  }
+}
+
+type MemberRequest = TenantRequest & { memberId?: string; member?: typeof members.$inferSelect };
+const roleRank = { staff: 1, manager: 2, owner: 3, platform_admin: 4 } as const;
+
+export async function requireMember(
+  req: MemberRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  const match = /^Bearer ([A-Za-z0-9_-]{32,})$/.exec(req.get("Authorization") ?? "");
+  if (!match) {
+    res.status(401).json({ error: "MEMBER_AUTH_REQUIRED", message: "Member authentication is required." });
+    return;
+  }
+  try {
+    const session = await findMemberSession(match[1]!);
+    if (!session) {
+      res.status(401).json({ error: "MEMBER_SESSION_INVALID", message: "The member session is invalid or expired." });
+      return;
+    }
+    const member = await db.query.members.findFirst({
+      where: and(eq(members.id, session.memberId), eq(members.tenantId, session.tenantId)),
+    });
+    if (!member) {
+      res.status(401).json({ error: "MEMBER_SESSION_INVALID", message: "The member session is invalid or expired." });
+      return;
+    }
+    await db.update(memberSessions).set({ lastUsedAt: new Date() }).where(eq(memberSessions.id, session.id));
+    req.memberId = member.id;
+    req.member = member;
+    req.tenantId = session.tenantId;
+    req.principal = { tenantId: session.tenantId };
+    // The session is authoritative. No header/query tenant value is consulted.
+    req.tenant = undefined;
+    next();
+  } catch (error) {
+    req.log.error({ err: error }, "Member authentication lookup failed");
+    res.status(500).json({ error: "AUTH_LOOKUP_FAILED", message: "Unable to authenticate this request." });
+  }
+}
+
+export function requireStaff(minRole: keyof typeof roleRank = "staff") {
+  return async (req: TenantRequest, res: Response, next: NextFunction): Promise<void> => {
+    const staffUserId = req.session?.staffUserId;
+    const tenantId = req.session?.staffTenantId;
+    if (!staffUserId) {
+      res.status(401).json({ error: "STAFF_AUTH_REQUIRED", message: "Staff authentication is required." });
+      return;
+    }
+    try {
+      const staff = await db.query.staffUsers.findFirst({
+        where: and(eq(staffUsers.id, staffUserId), eq(staffUsers.active, true)),
+      });
+      if (!staff || roleRank[staff.role] < roleRank[minRole]) {
+        res.status(403).json({ error: "STAFF_FORBIDDEN", message: "Insufficient staff permissions." });
+        return;
+      }
+      // Roles are mutable; the database is authoritative, not session state.
+      req.session.staffRole = staff.role;
+      // A platform administrator may authenticate before choosing a tenant, but
+      // only platform-admin-protected actions (the context switch) may use it.
+      if (!tenantId) {
+        if (staff.role !== "platform_admin" || minRole !== "platform_admin") {
+          res.status(403).json({ error: "STAFF_TENANT_CONTEXT_REQUIRED", message: "Select a tenant context first." });
+          return;
+        }
+        req.principal = { staffUserId };
+        next();
+        return;
+      }
+      if (staff.role !== "platform_admin" && staff.tenantId !== tenantId) {
+        res.status(403).json({ error: "STAFF_FORBIDDEN", message: "Invalid staff tenant context." });
+        return;
+      }
+      req.principal = { tenantId, staffUserId };
+      req.tenantId = tenantId;
+      next();
+    } catch (error) {
+      req.log.error({ err: error }, "Staff authentication lookup failed");
+      res.status(500).json({ error: "AUTH_LOOKUP_FAILED", message: "Unable to authenticate this request." });
+    }
+  };
+}
+
+export type AuthenticatedMemberRequest = MemberRequest & { memberId: string; member: typeof members.$inferSelect };

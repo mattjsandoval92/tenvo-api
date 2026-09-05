@@ -7,6 +7,10 @@ export const logger = pino({
   redact: [
     "req.headers.authorization",
     "req.headers.cookie",
+    "req.body.email",
+    "req.body.code",
+    "req.body.password",
+    "req.body.pin",
     "res.headers['set-cookie']",
   ],
   ...(isProduction
