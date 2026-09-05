@@ -55,8 +55,13 @@ describe("entitlement redemption transactions", () => {
       membershipId, benefitKey: "visit", quantity: 1, locationId,
       idempotencyKey: `${suffix}-concurrent-${index}`,
     })));
-    expect(results.filter((result) => result.ok)).toHaveLength(1);
-    expect(results.filter((result) => !result.ok && result.reason === "no_balance")).toHaveLength(19);
+    const successCount = results.filter((result) => result.ok).length;
+    const noBalanceCount = results.filter(
+      (result) => !result.ok && result.reason === "no_balance",
+    ).length;
+    console.log({ concurrent: { successCount, noBalanceCount } });
+    expect(successCount).toBe(1);
+    expect(noBalanceCount).toBe(19);
   });
 
   it("returns the original redemption for a duplicate idempotency key", async () => {
@@ -69,7 +74,9 @@ describe("entitlement redemption transactions", () => {
       SELECT count(*)::int AS count FROM redemptions
       WHERE tenant_id = ${tenantId} AND idempotency_key = ${input.idempotencyKey}
     `);
-    expect(rows<{ count: number }>(count)[0]!.count).toBe(1);
+    const redemptionRows = rows<{ count: number }>(count)[0]!.count;
+    console.log({ idempotency: { redemptionRows } });
+    expect(redemptionRows).toBe(1);
   });
 
   it("enforces a weekly cap before the monthly balance is exhausted", async () => {
@@ -87,13 +94,24 @@ describe("entitlement redemption transactions", () => {
     const balance = await db.execute(sql`
       SELECT balances FROM entitlements WHERE tenant_id = ${tenantId} AND membership_id = ${membershipId}
     `);
-    expect((rows<{ balances: { visit: { remaining: number } } }>(balance)[0]!.balances).visit.remaining).toBe(3);
+    const monthlyRemaining =
+      rows<{ balances: { visit: { remaining: number } } }>(balance)[0]!.balances
+        .visit.remaining;
+    console.log({
+      weeklyCap: {
+        secondResult: second,
+        monthlyRemaining,
+      },
+    });
+    expect(monthlyRemaining).toBe(3);
   });
 
   it("always records the required redemption location", async () => {
     const missingLocations = await db.execute(sql`
       SELECT count(*)::int AS count FROM redemptions WHERE tenant_id = ${tenantId} AND location_id IS NULL
     `);
-    expect(rows<{ count: number }>(missingLocations)[0]!.count).toBe(0);
+    const missingLocationRows = rows<{ count: number }>(missingLocations)[0]!.count;
+    console.log({ requiredLocation: { missingLocationRows } });
+    expect(missingLocationRows).toBe(0);
   });
 });

@@ -1,0 +1,31 @@
+The CORS fix works on localhost but the deployed version at multi-tenant-membership-api.replit.app still rejects Expo origins with 403, because it has not been republished since the change. Republish the deployment, then confirm with:
+
+curl -i -H "Origin: https://x.expo.janeway.replit.dev" https://multi-tenant-membership-api.replit.app/api/tenant/a | head -5
+
+Report the raw output.
+
+Then, in the same session, add the membership engine. Run all commands directly — no subagents.
+
+plans — id, tenant_id, name, description, price_cents, billing_cadence (monthly|annual), benefits jsonb, active, sort_order. A benefit is countable (key, label, quantity, period, optional windowCap/windowPeriod) or standing (key, label, type, value, never decremented).
+
+memberships — id, tenant_id, member_id, plan_id, status (active|past_due|canceled|expired), payment_source (stripe|pos|comp), external_subscription_id, current_period_start, current_period_end, next_billing_date, canceled_at, consecutive_periods, timestamps.
+
+entitlements — id, tenant_id, membership_id, period_start, period_end, balances jsonb keyed by benefit key { remaining, windowRemaining, windowStart, windowEnd }, version integer default 0.
+
+redemptions — id, tenant_id, membership_id, member_id, location_id not null, benefit_key, quantity, redeemed_at, staff_user_id, device_label, idempotency_key unique per tenant, note, source (scan|manual|offline_sync).
+
+passes — id, tenant_id, member_id, public_id unique per tenant, pin unique per tenant, rotated_at.
+
+Note: routes/membership.ts already exists with member and staff routes. Back those routes with these real tables and the service below.
+
+All redemption logic lives in server/services/entitlements.ts. No route handler may decrement a balance.
+
+issueEntitlement(tx, tenantId, membershipId) — builds balances from the plan's countable benefits.
+redeem(tenantId, { membershipId, benefitKey, quantity, locationId, staffUserId, deviceLabel, idempotencyKey, occurredAt }) — one transaction: SELECT ... FOR UPDATE the entitlement row; if the idempotency key already exists for this tenant return the existing redemption unchanged; validate the benefit is on the plan and countable; check period balance; check window cap, rolling the window if windowEnd passed; decrement; bump version; insert. Return { ok: true, redemption } or { ok: false, reason: 'no_balance' | 'window_cap' | 'not_on_plan' | 'membership_inactive' }. Never throw for an expected refusal.
+rollPeriod(tenantId, membershipId, newStart, newEnd).
+
+Also fix the seed: home_layout must be hero_pass or catalog_first only. Tenant A is currently sunlit-welcome and tenant B neon-catalog. Add a constraint. And add a third tenant, slug hammer-burger: dark background, bold red primary, warm accent, radius 2 / cardRadius 4, condensed uppercase display font; vocabulary venue "shop", catalog "Menu", catalogItem "item", member "member", benefit "perk", pass "Hammer Card"; features catalog, events, pass, locations, truckSchedule true and ordering, giftCards, referrals false; hero_pass; tabs home, menu, pass, account; two locations, a fixed "Downtown Santa Ana" at 313 N Bush St, Santa Ana, CA 92701 and a mobile "The Truck" with three placeholder weekly schedule entries.
+
+Seed each tenant with two plans and one active member holding a current entitlement.
+
+Done means: 20 concurrent redeem calls against a balance of 1 produce exactly one success and 19 no_balance. The same idempotency key twice creates one row. A weekly cap of 1 blocks the second redemption in a week while the monthly balance still shows 3. Every redemption has a non-null location_id. Report actual test output, not a summary.

@@ -1,5 +1,6 @@
 import {
   boolean,
+  check,
   integer,
   jsonb,
   numeric,
@@ -12,6 +13,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 
 export const tenantStatusEnum = pgEnum("tenant_status", [
@@ -25,10 +27,6 @@ export const staffRoleEnum = pgEnum("staff_role", [
   "owner",
   "manager",
   "staff",
-]);
-export const homeLayoutEnum = pgEnum("home_layout", [
-  "hero_pass",
-  "catalog_first",
 ]);
 export const billingCadenceEnum = pgEnum("billing_cadence", [
   "monthly",
@@ -76,25 +74,34 @@ export type EntitlementBalance = {
 };
 export type EntitlementBalances = Record<string, EntitlementBalance>;
 
-export const tenants = pgTable("tenants", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  slug: text("slug").notNull().unique(),
-  name: text("name").notNull(),
-  status: tenantStatusEnum("status").notNull().default("active"),
-  timezone: text("timezone").notNull().default("UTC"),
-  supportEmail: text("support_email"),
-  brandTokens: jsonb("brand_tokens").$type<BrandTokens>().notNull().default({}),
-  draftTokens: jsonb("draft_tokens").$type<BrandTokens>().notNull().default({}),
-  configVersion: integer("config_version").notNull().default(1),
-  vocabulary: jsonb("vocabulary").$type<JsonObject>().notNull().default({}),
-  features: jsonb("features").$type<JsonObject>().notNull().default({}),
-  homeLayout: homeLayoutEnum("home_layout").notNull().default("hero_pass"),
-  tabs: jsonb("tabs").$type<string[]>().notNull().default([]),
-  posProvider: text("pos_provider").notNull().default("manual"),
-  posConfig: jsonb("pos_config").$type<JsonObject>().notNull().default({}),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-});
+export const tenants = pgTable(
+  "tenants",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    slug: text("slug").notNull().unique(),
+    name: text("name").notNull(),
+    status: tenantStatusEnum("status").notNull().default("active"),
+    timezone: text("timezone").notNull().default("UTC"),
+    supportEmail: text("support_email"),
+    brandTokens: jsonb("brand_tokens").$type<BrandTokens>().notNull().default({}),
+    draftTokens: jsonb("draft_tokens").$type<BrandTokens>().notNull().default({}),
+    configVersion: integer("config_version").notNull().default(1),
+    vocabulary: jsonb("vocabulary").$type<JsonObject>().notNull().default({}),
+    features: jsonb("features").$type<JsonObject>().notNull().default({}),
+    homeLayout: text("home_layout").notNull().default("hero_pass"),
+    tabs: jsonb("tabs").$type<string[]>().notNull().default([]),
+    posProvider: text("pos_provider").notNull().default("manual"),
+    posConfig: jsonb("pos_config").$type<JsonObject>().notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    validHomeLayout: check(
+      "tenants_home_layout_check",
+      sql`${table.homeLayout} IN ('hero_pass', 'catalog_first')`,
+    ),
+  }),
+);
 
 export const locations = pgTable("locations", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -304,9 +311,13 @@ export const entitlements = pgTable(
     version: integer("version").notNull().default(0),
   },
   (table) => ({
-    tenantMembership: index("entitlements_tenant_membership_idx").on(
+    tenantMembershipPeriodUnique: uniqueIndex(
+      "entitlements_tenant_membership_period_idx",
+    ).on(
       table.tenantId,
       table.membershipId,
+      table.periodStart,
+      table.periodEnd,
     ),
   }),
 );

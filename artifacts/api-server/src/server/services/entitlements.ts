@@ -24,8 +24,8 @@ type MembershipPlanRow = {
   membership_id: string;
   member_id: string;
   status: string;
-  current_period_start: Date;
-  current_period_end: Date;
+  current_period_start: Date | string;
+  current_period_end: Date | string;
   benefits: Benefit[] | string;
   entitlement_id: string | null;
   balances: Record<string, Balance> | string | null;
@@ -54,6 +54,10 @@ function rows<T>(result: { rows: unknown[] }): T[] {
 
 function json<T>(value: T | string | null): T {
   return (typeof value === "string" ? JSON.parse(value) : value) as T;
+}
+
+function date(value: Date | string): Date {
+  return value instanceof Date ? value : new Date(value);
 }
 
 function countable(benefit: Benefit): benefit is Benefit & { quantity: number } {
@@ -137,11 +141,12 @@ export async function issueEntitlement(
     return rows<Record<string, unknown>>(found)[0]!;
   }
   const benefits = json<Benefit[]>(membership.benefits);
+  const periodStart = date(membership.current_period_start);
   const created = await tx.execute(sql`
     INSERT INTO entitlements (tenant_id, membership_id, period_start, period_end, balances)
     VALUES (
-      ${tenantId}, ${membershipId}, ${membership.current_period_start},
-      ${membership.current_period_end}, ${JSON.stringify(balancesFor(benefits, membership.current_period_start))}::jsonb
+      ${tenantId}, ${membershipId}, ${periodStart},
+      ${date(membership.current_period_end)}, ${JSON.stringify(balancesFor(benefits, periodStart))}::jsonb
     )
     RETURNING *
   `);
@@ -153,12 +158,6 @@ export async function redeem(tenantId: string, input: RedeemInput): Promise<Rede
     // Membership locks serialize balances; this separate lock also makes a tenant-wide
     // idempotency key safe when the same key is accidentally sent for two memberships.
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`${tenantId}:${input.idempotencyKey}`}))`);
-    const membership = await lockedMembership(tx, tenantId, input.membershipId);
-    if (!membership || membership.status !== "active") {
-      return { ok: false, reason: "membership_inactive" };
-    }
-
-    // The entitlement lock serializes same-membership attempts, including duplicate keys.
     const existing = await tx.execute(sql`
       SELECT * FROM redemptions
       WHERE tenant_id = ${tenantId} AND idempotency_key = ${input.idempotencyKey}
@@ -166,6 +165,11 @@ export async function redeem(tenantId: string, input: RedeemInput): Promise<Rede
     `);
     const existingRedemption = rows<Record<string, unknown>>(existing)[0];
     if (existingRedemption) return { ok: true, redemption: existingRedemption };
+
+    const membership = await lockedMembership(tx, tenantId, input.membershipId);
+    if (!membership || membership.status !== "active") {
+      return { ok: false, reason: "membership_inactive" };
+    }
 
     const benefits = json<Benefit[]>(membership.benefits);
     const benefit = benefits.find((candidate) => candidate.key === input.benefitKey);
@@ -178,7 +182,7 @@ export async function redeem(tenantId: string, input: RedeemInput): Promise<Rede
       (issuedEntitlement as { id: string }).id;
     const currentBalances = membership.balances
       ? json<Record<string, Balance>>(membership.balances)
-      : balancesFor(benefits, membership.current_period_start);
+      : balancesFor(benefits, date(membership.current_period_start));
     const balance = currentBalances[benefit.key];
     if (!balance || balance.remaining < input.quantity) return { ok: false, reason: "no_balance" };
 

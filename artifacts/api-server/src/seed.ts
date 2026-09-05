@@ -126,12 +126,12 @@ const seedTenants = [
     supportEmail: "hello@hammerburger.example",
     brandTokens: {
       brand: {
-        primary: "#E33B24",
+        primary: "#E53924",
         onPrimary: "#FFFFFF",
-        surface: "#FFF7E8",
-        onSurface: "#211711",
-        background: "#F3D79B",
-        accent: "#1E5F4B",
+        surface: "#211512",
+        onSurface: "#FFF4E8",
+        background: "#100A08",
+        accent: "#F2A65A",
       },
       type: {
         displayFamily: "Anton",
@@ -140,9 +140,9 @@ const seedTenants = [
         displayTracking: "0.02em",
       },
       shape: {
-        radius: 8,
-        cardRadius: 12,
-        buttonStyle: "rounded",
+        radius: 2,
+        cardRadius: 4,
+        buttonStyle: "square",
       },
       assets: {
         logoMark: "https://placehold.co/160x160/E33B24/FFFFFF?text=HB",
@@ -155,25 +155,27 @@ const seedTenants = [
     draftTokens: {},
     configVersion: 1,
     vocabulary: {
-      venue: "location",
-      venuePlural: "locations",
-      catalog: "menu",
-      catalogItem: "menu item",
+      venue: "shop",
+      venuePlural: "shops",
+      catalog: "Menu",
+      catalogItem: "item",
       member: "member",
       memberPlural: "members",
-      benefit: "member benefit",
-      pass: "member pass",
+      benefit: "perk",
+      pass: "Hammer Card",
     },
     features: {
-      loyalty: true,
-      events: false,
-      reservations: false,
-      waitlist: false,
+      catalog: true,
+      events: true,
+      pass: true,
       locations: true,
-      memberships: true,
+      truckSchedule: true,
+      ordering: false,
+      giftCards: false,
+      referrals: false,
     },
     homeLayout: "hero_pass",
-    tabs: ["home", "menu", "locations", "pass", "profile"],
+    tabs: ["home", "menu", "pass", "account"],
     posProvider: "manual",
     posConfig: {},
   },
@@ -235,7 +237,7 @@ async function seed(): Promise<void> {
       tenantId: seedTenants[2].id,
       name: "Downtown Santa Ana",
       kind: "fixed" as const,
-      address: "201 N Broadway, Santa Ana, CA 92701",
+      address: "313 N Bush St, Santa Ana, CA 92701",
       lat: 33.7455,
       lng: -117.8677,
       timezone: seedTenants[2].timezone,
@@ -353,7 +355,18 @@ async function seed(): Promise<void> {
       });
   }
 
-  const membershipSeed = seedTenants.flatMap((tenant, tenantIndex) => {
+  const now = new Date();
+  const currentPeriodStart = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1),
+  );
+  const currentPeriodEnd = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1),
+  );
+  const windowStart = new Date(now);
+  const windowEnd = new Date(now);
+  windowEnd.setUTCDate(windowEnd.getUTCDate() + 7);
+
+  const membershipSeed = seedTenants.map((tenant, tenantIndex) => {
     const prefix = `${tenantIndex + 1}`.padStart(2, "0");
     const memberId = `00000000-0000-4000-8000-0000000004${prefix}`;
     const standardPlanId = `00000000-0000-4000-8000-0000000005${prefix}`;
@@ -366,7 +379,7 @@ async function seed(): Promise<void> {
         tenantId: tenant.id,
         name: "Sample Member",
         email: `member@${tenant.slug}.example`,
-        status: "active",
+        status: "active" as const,
       },
       plans: [
         {
@@ -374,11 +387,26 @@ async function seed(): Promise<void> {
           tenantId: tenant.id,
           name: "Standard Membership",
           description: "Ongoing member access.",
-          status: "active",
+          priceCents: 2500,
+          billingCadence: "monthly" as const,
           active: true,
+          sortOrder: 0,
           benefits: [
-            { key: "member_access", label: "Member access" },
-            { key: "member_updates", label: "Member updates" },
+            {
+              key: "member_access",
+              label: "Member access",
+              type: "countable",
+              quantity: 4,
+              period: "monthly",
+              windowCap: 1,
+              windowPeriod: "weekly",
+            },
+            {
+              key: "member_updates",
+              label: "Member updates",
+              type: "standing",
+              value: true,
+            },
           ],
         },
         {
@@ -386,11 +414,24 @@ async function seed(): Promise<void> {
           tenantId: tenant.id,
           name: "Plus Membership",
           description: "Expanded member access.",
-          status: "active",
+          priceCents: 4500,
+          billingCadence: "monthly" as const,
           active: true,
+          sortOrder: 1,
           benefits: [
-            { key: "expanded_access", label: "Expanded access" },
-            { key: "priority_support", label: "Priority support" },
+            {
+              key: "expanded_access",
+              label: "Expanded access",
+              type: "countable",
+              quantity: 8,
+              period: "monthly",
+            },
+            {
+              key: "priority_support",
+              label: "Priority support",
+              type: "standing",
+              value: "priority",
+            },
           ],
         },
       ],
@@ -399,30 +440,38 @@ async function seed(): Promise<void> {
         tenantId: tenant.id,
         memberId,
         planId: standardPlanId,
-        status: "active",
-        startsAt: new Date("2024-01-01T00:00:00.000Z"),
-        currentPeriodStart: new Date("2024-01-01T00:00:00.000Z"),
-        currentPeriodEnd: new Date("2099-12-31T23:59:59.000Z"),
+        status: "active" as const,
+        paymentSource: "comp" as const,
+        externalSubscriptionId: null,
+        currentPeriodStart,
+        currentPeriodEnd,
+        nextBillingDate: currentPeriodEnd,
+        canceledAt: null,
+        consecutivePeriods: 1,
       },
       entitlement: {
         id: `00000000-0000-4000-8000-0000000008${prefix}`,
         tenantId: tenant.id,
-        memberId,
         membershipId,
-        key: "member_access",
-        status: "active",
-        startsAt: new Date("2024-01-01T00:00:00.000Z"),
-        endsAt: new Date("2099-12-31T23:59:59.000Z"),
+        periodStart: currentPeriodStart,
+        periodEnd: currentPeriodEnd,
+        balances: {
+          member_access: {
+            remaining: 4,
+            windowRemaining: 1,
+            windowStart: windowStart.toISOString(),
+            windowEnd: windowEnd.toISOString(),
+          },
+        },
+        version: 0,
       },
       pass: {
         id: `00000000-0000-4000-8000-0000000009${prefix}`,
         tenantId: tenant.id,
         memberId,
-        membershipId,
-        status: "active",
-        code: `PASS-${tenant.slug.toUpperCase()}-001`,
-        issuedAt: new Date("2024-01-01T00:00:00.000Z"),
-        expiresAt: new Date("2099-12-31T23:59:59.000Z"),
+        publicId: `PASS-${tenant.slug.toUpperCase()}-001`,
+        pin: `${tenantIndex + 1}`.repeat(6),
+        rotatedAt: null,
       },
     };
   });
@@ -440,23 +489,34 @@ async function seed(): Promise<void> {
     });
 
     for (const plan of seedData.plans) {
-      await db.insert(plans).values(plan as never).onConflictDoUpdate({
+      await db.insert(plans).values(plan).onConflictDoUpdate({
         target: plans.id,
-        set: plan as never,
+        set: plan,
       });
     }
 
-    await db.insert(memberships).values(seedData.membership as never).onConflictDoUpdate({
+    await db.insert(memberships).values(seedData.membership).onConflictDoUpdate({
       target: memberships.id,
-      set: seedData.membership as never,
+      set: {
+        planId: seedData.membership.planId,
+        status: seedData.membership.status,
+        paymentSource: seedData.membership.paymentSource,
+        externalSubscriptionId: seedData.membership.externalSubscriptionId,
+        currentPeriodStart: seedData.membership.currentPeriodStart,
+        currentPeriodEnd: seedData.membership.currentPeriodEnd,
+        nextBillingDate: seedData.membership.nextBillingDate,
+        canceledAt: seedData.membership.canceledAt,
+        consecutivePeriods: seedData.membership.consecutivePeriods,
+        updatedAt: new Date(),
+      },
     });
-    await db.insert(entitlements).values(seedData.entitlement as never).onConflictDoUpdate({
+    await db.insert(entitlements).values(seedData.entitlement).onConflictDoUpdate({
       target: entitlements.id,
-      set: seedData.entitlement as never,
+      set: seedData.entitlement,
     });
-    await db.insert(passes).values(seedData.pass as never).onConflictDoUpdate({
+    await db.insert(passes).values(seedData.pass).onConflictDoUpdate({
       target: passes.id,
-      set: seedData.pass as never,
+      set: seedData.pass,
     });
   }
 }
