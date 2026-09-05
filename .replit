@@ -21,3 +21,10 @@ timeoutMs = 20000
 
 [nix]
 channel = "stable-25_05"
+
+[userenv]
+
+[userenv.shared]
+ADMIN_BASE_URL = "https://admin.tenvo.app"
+API_BASE_URL = "https://api.tenvo.app"
+APP_BASE_URL = "https://tenvo.app"
