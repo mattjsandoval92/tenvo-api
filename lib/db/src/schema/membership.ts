@@ -92,10 +92,15 @@ export const tenants = pgTable(
     tabs: jsonb("tabs").$type<string[]>().notNull().default([]),
     posProvider: text("pos_provider").notNull().default("manual"),
     posConfig: jsonb("pos_config").$type<JsonObject>().notNull().default({}),
+    stripeAccountId: text("stripe_account_id"),
+    stripeOnboardingComplete: boolean("stripe_onboarding_complete").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
+    stripeAccountUnique: uniqueIndex("tenants_stripe_account_id_idx").on(
+      table.stripeAccountId,
+    ),
     validHomeLayout: check(
       "tenants_home_layout_check",
       sql`(
@@ -253,6 +258,7 @@ export const plans = pgTable(
     benefits: jsonb("benefits").$type<PlanBenefit[]>().notNull().default([]),
     active: boolean("active").notNull().default(true),
     sortOrder: integer("sort_order").notNull().default(0),
+    stripePriceId: text("stripe_price_id"),
   },
   (table) => ({
     tenantSortOrder: index("plans_tenant_sort_order_idx").on(
@@ -278,6 +284,7 @@ export const memberships = pgTable(
     status: membershipStatusEnum("status").notNull().default("active"),
     paymentSource: paymentSourceEnum("payment_source").notNull(),
     externalSubscriptionId: text("external_subscription_id"),
+    stripeEventCreatedAt: timestamp("stripe_event_created_at", { withTimezone: true }),
     currentPeriodStart: timestamp("current_period_start", {
       withTimezone: true,
     }).notNull(),
@@ -296,8 +303,18 @@ export const memberships = pgTable(
       table.memberId,
     ),
     tenantPlan: index("memberships_tenant_plan_idx").on(table.tenantId, table.planId),
+    externalSubscriptionUnique: uniqueIndex(
+      "memberships_external_subscription_id_idx",
+    ).on(table.externalSubscriptionId),
   }),
 );
+
+export const webhookEvents = pgTable("webhook_events", {
+  id: text("id").primaryKey(),
+  stripeAccountId: text("stripe_account_id"),
+  type: text("type").notNull(),
+  processedAt: timestamp("processed_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 export const entitlements = pgTable(
   "entitlements",
@@ -443,6 +460,7 @@ export type MemberSession = typeof memberSessions.$inferSelect;
 export type StaffUser = typeof staffUsers.$inferSelect;
 export type Plan = typeof plans.$inferSelect;
 export type Membership = typeof memberships.$inferSelect;
+export type WebhookEvent = typeof webhookEvents.$inferSelect;
 export type Entitlement = typeof entitlements.$inferSelect;
 export type Redemption = typeof redemptions.$inferSelect;
 export type Pass = typeof passes.$inferSelect;

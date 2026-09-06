@@ -226,13 +226,17 @@ export async function rollPeriod(
   membershipId: string,
   newStart: Date,
   newEnd: Date,
+  executor?: Executor,
 ): Promise<Record<string, unknown>> {
-  return db.transaction(async (tx) => {
+  const run = async (tx: Executor) => {
     await tx.execute(sql`
       UPDATE memberships
-      SET current_period_start = ${newStart}, current_period_end = ${newEnd}
+      SET current_period_start = ${newStart}, current_period_end = ${newEnd},
+          next_billing_date = ${newEnd}, status = 'active',
+          consecutive_periods = consecutive_periods + 1, updated_at = now()
       WHERE id = ${membershipId} AND tenant_id = ${tenantId}
     `);
     return issueEntitlement(tx, tenantId, membershipId);
-  });
+  };
+  return executor ? run(executor) : db.transaction(run);
 }

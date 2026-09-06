@@ -1,0 +1,56 @@
+import type { RequestHandler } from "express";
+import { constructStripeEvent } from "../server/stripe-client";
+import { processStripeEvent, stripeClient } from "../server/services/stripe-billing";
+
+export const stripeWebhookHandler: RequestHandler = async (req, res) => {
+  const signatureHeader = req.headers["stripe-signature"];
+  const signature = Array.isArray(signatureHeader)
+    ? signatureHeader[0]
+    : signatureHeader;
+  if (!signature || !Buffer.isBuffer(req.body)) {
+    res.status(400).json({
+      error: "INVALID_STRIPE_WEBHOOK",
+      message: "A signed raw Stripe webhook is required.",
+    });
+    return;
+  }
+
+  let event;
+  try {
+    event = await constructStripeEvent(req.body, signature);
+  } catch (error) {
+    req.log.warn(
+      { errorType: error instanceof Error ? error.name : typeof error },
+      "Stripe webhook signature verification failed",
+    );
+    res.status(400).json({
+      error: "INVALID_STRIPE_SIGNATURE",
+      message: "The webhook signature is invalid.",
+    });
+    return;
+  }
+
+  try {
+    const stripe = await stripeClient();
+    const result = await processStripeEvent(event, stripe);
+    req.log.info(
+      { eventId: event.id, eventType: event.type, stripeAccountId: event.account, result },
+      "Stripe webhook processed",
+    );
+    res.json({ received: true, duplicate: result === "duplicate" });
+  } catch (error) {
+    req.log.error(
+      {
+        eventId: event.id,
+        eventType: event.type,
+        stripeAccountId: event.account,
+        errorType: error instanceof Error ? error.name : typeof error,
+      },
+      "Stripe webhook processing failed",
+    );
+    res.status(500).json({
+      error: "STRIPE_WEBHOOK_PROCESSING_FAILED",
+      message: "The webhook could not be processed.",
+    });
+  }
+};

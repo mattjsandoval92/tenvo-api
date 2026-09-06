@@ -12,6 +12,7 @@ import router from "./routes";
 import { logger } from "./lib/logger";
 import { baseUrls } from "./config/base-urls";
 import { pool } from "@workspace/db";
+import { stripeWebhookHandler } from "./routes/stripe-webhook";
 
 const app: Express = express();
 
@@ -101,6 +102,11 @@ app.use(
     ],
     exposedHeaders: ["ETag"],
   }),
+);
+app.post(
+  "/api/webhooks/stripe",
+  express.raw({ type: "application/json" }),
+  stripeWebhookHandler,
 );
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
