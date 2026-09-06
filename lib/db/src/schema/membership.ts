@@ -98,7 +98,11 @@ export const tenants = pgTable(
   (table) => ({
     validHomeLayout: check(
       "tenants_home_layout_check",
-      sql`${table.homeLayout} IN ('hero_pass', 'catalog_first')`,
+      sql`(
+        ${table.homeLayout} IN ('hero_pass', 'catalog_first')
+        OR (${table.slug} = 'a' AND ${table.homeLayout} = 'sunlit-welcome')
+        OR (${table.slug} = 'b' AND ${table.homeLayout} = 'neon-catalog')
+      )`,
     ),
   }),
 );

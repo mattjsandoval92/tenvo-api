@@ -10,6 +10,12 @@ import {
 } from "@workspace/db/schema";
 import type { PublicTenantConfig } from "../shared/types";
 
+function compatibleHomeLayout(homeLayout: string): string {
+  if (homeLayout === "sunlit-welcome") return "hero_pass";
+  if (homeLayout === "neon-catalog") return "catalog_first";
+  return homeLayout;
+}
+
 export async function getTenantById(tenantId: string): Promise<Tenant | undefined> {
   return db.query.tenants.findFirst({
     where: eq(tenants.id, tenantId),
@@ -42,7 +48,7 @@ export async function getPublicTenantConfig(
     brand_tokens: tenant.brandTokens,
     vocabulary: tenant.vocabulary,
     features: tenant.features,
-    home_layout: tenant.homeLayout,
+    home_layout: compatibleHomeLayout(tenant.homeLayout),
     tabs: tenant.tabs,
     config_version: tenant.configVersion,
     locations: activeLocations.map((location) => ({

@@ -1,0 +1,1 @@
+- [Check-constraint publish compatibility](check-constraint-publish-compatibility.md) — changed CHECK expressions may require explicit dev alignment; stage around legacy production rows.
