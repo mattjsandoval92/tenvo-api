@@ -1,0 +1,26 @@
+Two production blockers. Run every command yourself, no subagents, and report raw output.
+
+Confirm you are in the right repo first:
+
+git remote -v
+psql "$DATABASE_URL" -c "select slug, status from tenants;"
+
+Must be mattjsandoval92/tenvo-api and must return rows. If not, stop and report.
+
+1. hammer-burger is missing from the production database. Do not copy dev to prod and do not overwrite production data.
+
+Make the seed script idempotent: every insert becomes an upsert on a natural key — tenants on slug, locations on (tenant_id, name), plans on (tenant_id, name). It must never delete or truncate. Then run it against the production database so it inserts only the missing rows.
+
+Seed values for hammer-burger if creating: brand background 
+#0B0B0B, surface 
+#141414, primary 
+#E23B2E, onPrimary "auto", onSurface 
+#F4F1EA, accent 
+#F2C14E; type displayFamily Anton, bodyFamily Inter, displayCase upper, displayTracking -0.005em; shape radius 2, cardRadius 4, buttonStyle square; placeholder asset URLs; vocabulary venue "shop", venuePlural "shops", catalog "Menu", catalogItem "item", member "member", memberPlural "members", benefit "perk", pass "Hammer Card"; features catalog, events, pass, locations, truckSchedule true and ordering, giftCards, referrals false; home_layout hero_pass; tabs home, menu, pass, account. Two locations: fixed "Downtown Santa Ana" at 313 N Bush St, Santa Ana, CA 92701, and mobile "The Truck" with three placeholder weekly schedule entries. Two plans and one active member with a current entitlement, perk keys smash, fries, shake, and a standing discount.
+
+2. The deployed API still returns 403 to Expo preview origins. Confirm the CORS allowlist includes *.expo.janeway.replit.dev in non-production, then republish the deployment. It has not been republished since that change.
+
+Then report raw output of:
+
+curl -s https://multi-tenant-membership-api.replit.app/api/tenant/hammer-burger | head -c 400
+curl -i -H "Origin: https://x.expo.janeway.replit.dev" https://multi-tenant-membership-api.replit.app/api/tenant/a | head -5
