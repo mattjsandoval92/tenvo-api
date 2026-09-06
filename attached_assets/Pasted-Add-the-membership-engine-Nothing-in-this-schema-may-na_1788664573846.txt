@@ -1,0 +1,23 @@
+Add the membership engine. Nothing in this schema may name a food or drink item. Run every command yourself, no subagents. requireMember and requireStaff already exist in artifacts/api-server/src/middlewares/auth.ts — use them, do not rebuild auth.
+
+plans — id, tenant_id, name, description, price_cents, billing_cadence (monthly|annual), benefits jsonb, active, sort_order. A benefit is countable (key, label, quantity, period, optional windowCap/windowPeriod) or standing (key, label, type, value, never decremented).
+
+memberships — id, tenant_id, member_id, plan_id, status (active|past_due|canceled|expired), payment_source (stripe|pos|comp), external_subscription_id, current_period_start, current_period_end, next_billing_date, canceled_at, consecutive_periods, timestamps.
+
+entitlements — id, tenant_id, membership_id, period_start, period_end, balances jsonb keyed by benefit key { remaining, windowRemaining, windowStart, windowEnd }, version integer default 0.
+
+redemptions — id, tenant_id, membership_id, member_id, location_id not null, benefit_key, quantity, redeemed_at, staff_user_id, device_label, idempotency_key unique per tenant, note, source (scan|manual|offline_sync).
+
+passes — id, tenant_id, member_id, public_id unique per tenant, pin unique per tenant, rotated_at.
+
+All redemption logic lives in server/services/entitlements.ts. No route handler may decrement a balance.
+
+issueEntitlement(tx, tenantId, membershipId) — builds balances from the plan's countable benefits for the current period.
+redeem(tenantId, { membershipId, benefitKey, quantity, locationId, staffUserId, deviceLabel, idempotencyKey, occurredAt }) — one transaction: SELECT ... FOR UPDATE the entitlement row; if the idempotency key already exists for this tenant, return the existing redemption unchanged; validate the benefit is on the plan and countable; check period balance; check the window cap, rolling the window if windowEnd has passed; decrement; bump version; insert the redemption. Return { ok: true, redemption } or { ok: false, reason: 'no_balance' | 'window_cap' | 'not_on_plan' | 'membership_inactive' }. Never throw for an expected refusal.
+rollPeriod(tenantId, membershipId, newStart, newEnd) — closes the period, issues fresh balances.
+
+Back the existing routes in routes/membership.ts with these tables and this service.
+
+Seed every tenant with two plans and one active member holding a current entitlement. For hammer-burger, use perks with keys smash, fries, shake, plus a standing discount.
+
+Done means: a test firing 20 concurrent redeem calls against a balance of 1 has exactly one succeed and 19 return no_balance. The same idempotency key twice creates one redemption row. A weekly cap of 1 blocks the second redemption in a week while the monthly balance still shows 3 remaining. Every redemption row has a non-null location_id. Report the actual test output, not a summary.
