@@ -13,6 +13,8 @@ An Express API foundation for serving isolated membership experiences to multipl
 - `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
 - Required env: `DATABASE_URL` — Postgres connection string
 - Required env: `SESSION_SECRET` — signs staff cookie sessions
+- `ALLOW_DEV_ORIGINS` defaults to `false`. It is temporarily `true` in production so Expo development clients can reach the deployed API; set it to `false` before real customers use the app.
+- `RUN_SEED_ON_BOOT` defaults to `false`. It is temporarily `true` in production to insert missing baseline tenants, locations, and plans; remove it once tenants are created through the admin dashboard.
 - Member email env: `SMTP_HOST`, `SMTP_FROM`; optional `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`
 
 ## Stack
@@ -34,7 +36,7 @@ An Express API foundation for serving isolated membership experiences to multipl
 - `artifacts/api-server/src/routes/auth.ts` — member and staff authentication endpoints.
 - `artifacts/api-server/src/server/pos/PosAdapter.ts` — POS integration seam and safe manual adapter.
 - `artifacts/api-server/src/routes/tenant.ts` — unauthenticated public tenant configuration endpoint.
-- `artifacts/api-server/src/seed.ts` — repeatable sample data for tenants `a` and `b`.
+- `artifacts/api-server/src/seed.ts` — repeatable sample data for tenants `a`, `b`, and `hammer-burger`.
 
 ## Architecture decisions
 

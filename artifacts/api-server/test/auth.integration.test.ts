@@ -160,6 +160,10 @@ describe("member authentication tenant isolation", () => {
     expect(isCorsOriginAllowed("https://project.exp.direct", "development")).toBe(true);
     expect(isCorsOriginAllowed("exp://192.0.2.1:8081", "development")).toBe(true);
     expect(isCorsOriginAllowed("http://localhost:8081", "development")).toBe(true);
+    expect(isCorsOriginAllowed("https://x.expo.janeway.replit.dev", "production", true)).toBe(true);
+    expect(isCorsOriginAllowed("https://project.exp.direct", "production", true)).toBe(true);
+    expect(isCorsOriginAllowed("exp://192.0.2.1:8081", "production", true)).toBe(true);
+    expect(isCorsOriginAllowed("http://localhost:8081", "production", true)).toBe(true);
     const expoResponse = await request(app)
       .get(`/api/tenant/${tenantOne.slug}`)
       .set("Origin", expoOrigin);

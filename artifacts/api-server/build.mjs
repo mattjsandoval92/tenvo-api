@@ -18,6 +18,7 @@ async function buildAll() {
     entryPoints: {
       index: path.resolve(artifactDir, "src/index.ts"),
       seed: path.resolve(artifactDir, "src/seed.ts"),
+      "baseline-seed": path.resolve(artifactDir, "src/baseline-seed-cli.ts"),
     },
     platform: "node",
     bundle: true,

@@ -34,3 +34,7 @@ channel = "stable-25_05"
 ADMIN_BASE_URL = "https://admin.tenvo.app"
 API_BASE_URL = "https://api.tenvo.app"
 APP_BASE_URL = "https://tenvo.app"
+
+[userenv.production]
+ALLOW_DEV_ORIGINS = "true"
+RUN_SEED_ON_BOOT = "true"

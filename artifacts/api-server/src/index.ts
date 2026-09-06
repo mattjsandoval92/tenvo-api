@@ -1,5 +1,6 @@
 import app from "./app";
 import { logger } from "./lib/logger";
+import { seedBaseline } from "./baseline-seed";
 
 const rawPort = process.env["PORT"];
 
@@ -15,11 +16,24 @@ if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
 
-app.listen(port, "0.0.0.0", (err) => {
-  if (err) {
-    logger.error({ err }, "Error listening on port");
-    process.exit(1);
+async function start(): Promise<void> {
+  if (process.env.RUN_SEED_ON_BOOT === "true") {
+    logger.info("Running idempotent baseline seed");
+    await seedBaseline();
+    logger.info("Baseline seed complete");
   }
 
-  logger.info({ host: "0.0.0.0", port }, "Server listening");
+  app.listen(port, "0.0.0.0", (err) => {
+    if (err) {
+      logger.error({ err }, "Error listening on port");
+      process.exit(1);
+    }
+
+    logger.info({ host: "0.0.0.0", port }, "Server listening");
+  });
+}
+
+start().catch((error: unknown) => {
+  logger.fatal({ error }, "Application startup failed");
+  process.exit(1);
 });

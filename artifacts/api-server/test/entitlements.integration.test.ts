@@ -17,7 +17,7 @@ async function membership(benefits: unknown): Promise<string> {
   `);
   const plan = await db.execute(sql`
     INSERT INTO plans (tenant_id, name, price_cents, billing_cadence, benefits, active, sort_order)
-    VALUES (${tenantId}, 'Test plan', 1000, 'monthly', ${JSON.stringify(benefits)}::jsonb, true, 0)
+    VALUES (${tenantId}, ${`Test plan ${randomUUID()}`}, 1000, 'monthly', ${JSON.stringify(benefits)}::jsonb, true, 0)
     RETURNING id
   `);
   const start = new Date(Date.now() - 60_000);

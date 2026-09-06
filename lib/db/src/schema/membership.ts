@@ -112,20 +112,29 @@ export const tenants = pgTable(
   }),
 );
 
-export const locations = pgTable("locations", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  tenantId: uuid("tenant_id")
-    .notNull()
-    .references(() => tenants.id, { onDelete: "cascade" }),
-  name: text("name").notNull(),
-  kind: locationKindEnum("kind").notNull(),
-  address: text("address"),
-  lat: real("lat"),
-  lng: real("lng"),
-  timezone: text("timezone").notNull().default("UTC"),
-  active: boolean("active").notNull().default(true),
-  sortOrder: integer("sort_order").notNull().default(0),
-});
+export const locations = pgTable(
+  "locations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    kind: locationKindEnum("kind").notNull(),
+    address: text("address"),
+    lat: real("lat"),
+    lng: real("lng"),
+    timezone: text("timezone").notNull().default("UTC"),
+    active: boolean("active").notNull().default(true),
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (table) => ({
+    tenantNameUnique: uniqueIndex("locations_tenant_name_idx").on(
+      table.tenantId,
+      table.name,
+    ),
+  }),
+);
 
 export const locationSchedule = pgTable("location_schedule", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -261,6 +270,10 @@ export const plans = pgTable(
     stripePriceId: text("stripe_price_id"),
   },
   (table) => ({
+    tenantNameUnique: uniqueIndex("plans_tenant_name_idx").on(
+      table.tenantId,
+      table.name,
+    ),
     tenantSortOrder: index("plans_tenant_sort_order_idx").on(
       table.tenantId,
       table.sortOrder,

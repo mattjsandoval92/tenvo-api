@@ -75,12 +75,13 @@ function isDevelopmentOrigin(origin: string): boolean {
 export function isCorsOriginAllowed(
   origin: string | undefined,
   environment = process.env.NODE_ENV,
+  allowDevOrigins = process.env.ALLOW_DEV_ORIGINS === "true",
 ): boolean {
   if (!origin || allowedOrigins.has(origin)) {
     return true;
   }
 
-  return environment !== "production" && isDevelopmentOrigin(origin);
+  return (allowDevOrigins || environment !== "production") && isDevelopmentOrigin(origin);
 }
 
 app.use(
