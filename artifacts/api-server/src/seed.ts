@@ -126,18 +126,18 @@ const seedTenants = [
     supportEmail: "hello@hammerburger.example",
     brandTokens: {
       brand: {
-        primary: "#E53924",
-        onPrimary: "#FFFFFF",
-        surface: "#211512",
-        onSurface: "#FFF4E8",
-        background: "#100A08",
-        accent: "#F2A65A",
+        primary: "#E23B2E",
+        onPrimary: "auto",
+        surface: "#141414",
+        onSurface: "#F4F1EA",
+        background: "#0B0B0B",
+        accent: "#F2C14E",
       },
       type: {
         displayFamily: "Anton",
         bodyFamily: "Inter",
-        displayCase: "uppercase",
-        displayTracking: "0.02em",
+        displayCase: "upper",
+        displayTracking: "-0.005em",
       },
       shape: {
         radius: 2,
