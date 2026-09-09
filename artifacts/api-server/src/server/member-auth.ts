@@ -13,7 +13,7 @@ const CODE_LIFETIME_MS = 10 * 60 * 1000;
 const SESSION_LIFETIME_MS = 90 * 24 * 60 * 60 * 1000;
 
 export type MemberMailer = {
-  sendCode(email: string, code: string): Promise<void>;
+  sendCode(email: string, code: string): Promise<unknown>;
 };
 
 let testMailer: MemberMailer | undefined;
@@ -58,6 +58,7 @@ function resendMailer(): MemberMailer {
       if (!response.ok || !result.id) {
         throw new Error(`Resend rejected the email request (${response.status}): ${result.message ?? result.name ?? "unknown error"}`);
       }
+      return result;
     },
   };
 }
@@ -99,7 +100,7 @@ export async function requestMemberCode(
   tenantId: string,
   email: string,
   ip: string,
-): Promise<{ outcome: "ok" | "rate_limited"; code?: string }> {
+): Promise<{ outcome: "ok" | "rate_limited"; code?: string; delivery?: unknown }> {
   const [emailAllowed, ipAllowed] = await Promise.all([
     consumeRateLimit("member_code_email", `${tenantId}:${email}`, 5),
     consumeRateLimit("member_code_ip", ip, 20),
@@ -114,11 +115,17 @@ export async function requestMemberCode(
     codeHash,
     expiresAt: new Date(Date.now() + CODE_LIFETIME_MS),
   });
-  if (isDevEchoAuthCodeEnabled()) {
-    return { outcome: "ok", code };
+  try {
+    const delivery = await mailer().sendCode(email, code);
+    return isDevEchoAuthCodeEnabled()
+      ? { outcome: "ok", code, delivery }
+      : { outcome: "ok" };
+  } catch (error) {
+    if (isDevEchoAuthCodeEnabled()) {
+      return { outcome: "ok", code };
+    }
+    throw error;
   }
-  await mailer().sendCode(email, code);
-  return { outcome: "ok" };
 }
 
 export type VerifyResult =

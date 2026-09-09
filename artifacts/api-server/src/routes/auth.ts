@@ -34,7 +34,11 @@ router.post("/auth/request-code", resolveTenant, async (req: TenantRequest, res)
       return;
     }
     if (outcome.code) {
-      res.status(200).json({ status: "ok", code: outcome.code });
+      res.status(200).json({
+        status: "ok",
+        code: outcome.code,
+        ...(outcome.delivery === undefined ? {} : { delivery: outcome.delivery }),
+      });
       return;
     }
     // A fixed serialized body prevents account enumeration by response differences.
