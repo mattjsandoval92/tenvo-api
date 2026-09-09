@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Users,
 } from "lucide-react";
+import { LocationsPanel, MembersPanel, PlansPanel, ReportsPanel, SettingsPanel, StaffPanel } from "./Phase4Panels";
 
 type Staff = { id: string; name: string; role: string };
 type Session = { staff: Staff; tenantId: string | null };
@@ -39,7 +40,7 @@ const navigation: Array<{ key: NavKey; label: string; icon: typeof Users }> = [
   { key: "settings", label: "Tenant settings", icon: Settings },
 ];
 
-async function api<T>(url: string, init?: RequestInit): Promise<T> {
+export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     credentials: "include",
     headers: { "Content-Type": "application/json", ...init?.headers },
@@ -47,7 +48,9 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
   });
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
-    throw new Error(payload.message ?? `Request failed (${response.status})`);
+    const error = new Error(payload.message ?? `Request failed (${response.status})`) as Error & { payload?: Record<string, unknown> };
+    error.payload = payload;
+    throw error;
   }
   return response.status === 204 ? ({} as T) : response.json();
 }
@@ -83,8 +86,8 @@ function Login({ onLogin }: { onLogin: (session: Session) => void }) {
         <h1>Welcome back</h1>
         <p className="muted">Sign in with your staff account to manage your tenant.</p>
         <form onSubmit={submit}>
-          <label>Email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
-          <label>Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
+          <label>Email<input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
+          <label>Password<input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
           {error && <p className="error">{error}</p>}
           <button className="primary" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
         </form>
@@ -148,13 +151,13 @@ export function App() {
   const content =
     active === "catalog" ? <DataPanel endpoint="/api/admin/catalog" noun="Catalog" /> :
     active === "events" ? <DataPanel endpoint="/api/admin/events" noun="Events" /> :
-    active === "reports" ? <Reports /> :
-    active === "members" ? <Placeholder title="Members" description="Search profiles, review activity, comp access, adjust balances with a reason, or deactivate a member." /> :
-    active === "plans" ? <Placeholder title="Plans" description="Build tiers and validated benefit rules without editing raw JSON." /> :
-    active === "locations" ? <Placeholder title="Locations" description="Manage fixed venues and weekly mobile schedules." /> :
-    active === "staff" ? <Placeholder title="Staff" description="Invite staff, assign roles and permissions, and reset PINs." /> :
+    active === "reports" ? <ReportsPanel /> :
+    active === "members" ? <MembersPanel /> :
+    active === "plans" ? <PlansPanel /> :
+    active === "locations" ? <LocationsPanel /> :
+    active === "staff" ? <StaffPanel /> :
     active === "brand" ? <Placeholder title="Brand manager" description="Edit draft tokens, preview the member experience, and publish an accessible theme." /> :
-    active === "settings" ? <Placeholder title="Tenant settings" description="Manage vocabulary, features, tabs, home layout, and Stripe status." /> :
+    active === "settings" ? <SettingsPanel /> :
     <section className="metric-grid"><div className="metric"><span>Active memberships</span><strong>—</strong><small>Connect reporting data</small></div><div className="metric"><span>Redemptions this month</span><strong>—</strong><small>Tenant scoped</small></div><div className="metric"><span>Revenue</span><strong>—</strong><small>Connected Stripe account</small></div></section>;
 
   return (

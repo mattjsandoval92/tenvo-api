@@ -12,6 +12,12 @@ let tenantA = "";
 let tenantB = "";
 let catalogB = "";
 let eventB = "";
+let memberA = "";
+let memberB = "";
+let planA = "";
+let planB = "";
+let locationB = "";
+let staffB = "";
 let agent: ReturnType<typeof request.agent>;
 
 const rows = <T>(result: { rows: unknown[] }) => result.rows as T[];
@@ -45,7 +51,7 @@ describe("Phase 4 tenant isolation and report performance", () => {
     `);
     const locationA = rows<{ id: string; tenant_id: string }>(locationRows)
       .find((row) => row.tenant_id === tenantA)!.id;
-    const locationB = rows<{ id: string; tenant_id: string }>(locationRows)
+    locationB = rows<{ id: string; tenant_id: string }>(locationRows)
       .find((row) => row.tenant_id === tenantB)!.id;
 
     const catalog = await db.execute(sql`
@@ -64,27 +70,50 @@ describe("Phase 4 tenant isolation and report performance", () => {
 
     const member = await db.execute(sql`
       INSERT INTO members (tenant_id, name, email)
-      VALUES (${tenantA}, 'Report member', ${`report-${suffix}@example.test`})
-      RETURNING id
+      VALUES
+        (${tenantA}, 'Report member', ${`report-${suffix}@example.test`}),
+        (${tenantB}, 'Known tenant B member', ${`member-b-${suffix}@example.test`})
+      RETURNING id, tenant_id
     `);
+    memberA = rows<{ id: string; tenant_id: string }>(member).find((row) => row.tenant_id === tenantA)!.id;
+    memberB = rows<{ id: string; tenant_id: string }>(member).find((row) => row.tenant_id === tenantB)!.id;
     const plan = await db.execute(sql`
       INSERT INTO plans (tenant_id, name, price_cents, billing_cadence, benefits)
-      VALUES (${tenantA}, ${`Report plan ${suffix}`}, 1000, 'monthly', '[]'::jsonb)
+      VALUES
+        (${tenantA}, ${`Report plan ${suffix}`}, 1000, 'monthly',
+          '[{"key":"performance_key","label":"Performance benefit","type":"countable","quantity":10,"period":"month"}]'::jsonb),
+        (${tenantB}, ${`Known tenant B plan ${suffix}`}, 1200, 'monthly', '[]'::jsonb)
+      RETURNING id, tenant_id
+    `);
+    planA = rows<{ id: string; tenant_id: string }>(plan).find((row) => row.tenant_id === tenantA)!.id;
+    planB = rows<{ id: string; tenant_id: string }>(plan).find((row) => row.tenant_id === tenantB)!.id;
+    const staff = await db.execute(sql`
+      INSERT INTO staff_users (tenant_id, email, name, role, active)
+      VALUES (${tenantB}, ${`staff-b-${suffix}@example.test`}, 'Known tenant B staff', 'staff', true)
       RETURNING id
     `);
+    staffB = rows<{ id: string }>(staff)[0]!.id;
     const membership = await db.execute(sql`
       INSERT INTO memberships (
         tenant_id, member_id, plan_id, status, payment_source,
         current_period_start, current_period_end
       )
       VALUES (
-        ${tenantA}, ${rows<{ id: string }>(member)[0]!.id},
-        ${rows<{ id: string }>(plan)[0]!.id}, 'active', 'comp',
+        ${tenantA}, ${memberA},
+        ${planA}, 'active', 'comp',
         now() - interval '1 day', now() + interval '29 days'
       )
       RETURNING id
     `);
     const membershipId = rows<{ id: string }>(membership)[0]!.id;
+    await db.execute(sql`
+      INSERT INTO entitlements (
+        tenant_id, membership_id, period_start, period_end, balances
+      ) VALUES (
+        ${tenantA}, ${membershipId}, now() - interval '1 day', now() + interval '29 days',
+        '{"performance_key":{"remaining":10}}'::jsonb
+      )
+    `);
 
     await db.execute(sql`
       INSERT INTO redemptions (
@@ -92,7 +121,7 @@ describe("Phase 4 tenant isolation and report performance", () => {
         quantity, redeemed_at, idempotency_key, source
       )
       SELECT
-        ${tenantA}, ${membershipId}, ${rows<{ id: string }>(member)[0]!.id},
+        ${tenantA}, ${membershipId}, ${memberA},
         ${locationA}, 'performance_key', 1,
         now() - (series % 60) * interval '1 day',
         ${`phase4-${suffix}-`} || series::text, 'manual'
@@ -116,10 +145,65 @@ describe("Phase 4 tenant isolation and report performance", () => {
       agent.delete(`/api/admin/catalog/${catalogB}`),
       agent.patch(`/api/admin/events/${eventB}`).send({ title: "Blocked" }),
       agent.delete(`/api/admin/events/${eventB}`),
+      agent.get(`/api/admin/members/${memberB}`),
+      agent.get(`/api/admin/plans/${planB}`),
+      agent.get(`/api/admin/locations/${locationB}`),
+      agent.get(`/api/admin/staff/${staffB}`),
     ]);
     const statuses = results.map((response) => response.status);
     console.log({ crossTenantDirectRecordStatuses: statuses });
-    expect(statuses).toEqual([404, 404, 404, 404]);
+    expect(statuses).toEqual([404, 404, 404, 404, 404, 404, 404, 404]);
+  });
+
+  it("exports correct CSV headers and row count for a date range", async () => {
+    const response = await agent
+      .get("/api/admin/reports/visits-by-location")
+      .query({
+        start: "2020-01-01T00:00:00.000Z",
+        end: new Date(Date.now() + 86_400_000).toISOString(),
+        format: "csv",
+      })
+      .expect(200);
+    const lines = response.text.trim().split("\n");
+    console.log({ csvExport: { headers: lines[0], rowCount: lines.length - 1 } });
+    expect(lines[0]).toBe("location_id,location_name,visits");
+    expect(lines).toHaveLength(2);
+  });
+
+  it("warns before changing a benefit key present in redemption history", async () => {
+    const response = await agent.patch(`/api/admin/plans/${planA}`).send({
+      benefits: [{
+        key: "replacement_key",
+        label: "Replacement benefit",
+        type: "countable",
+        quantity: 10,
+        period: "month",
+      }],
+    }).expect(409);
+    console.log({ benefitKeyWarning: response.body });
+    expect(response.body.error).toBe("BENEFIT_KEY_HISTORY_WARNING");
+    expect(response.body.warning.usedKeys).toEqual(["performance_key"]);
+  });
+
+  it("records a balance adjustment and its required reason in the audit log", async () => {
+    const reason = `Phase 4 gate adjustment ${suffix}`;
+    await agent.post(`/api/admin/members/${memberA}/balance-adjustments`).send({
+      benefitKey: "performance_key",
+      delta: 2,
+      reason,
+    }).expect(200);
+    const audit = await db.execute(sql`
+      SELECT action, entity_id, reason, details
+      FROM admin_audit_logs
+      WHERE tenant_id = ${tenantA}
+        AND entity_type = 'member'
+        AND entity_id = ${memberA}
+        AND action = 'balance.adjusted'
+      ORDER BY created_at DESC
+      LIMIT 1
+    `);
+    console.log({ balanceAdjustmentAudit: audit.rows[0] });
+    expect(audit.rows[0]).toMatchObject({ action: "balance.adjusted", entity_id: memberA, reason });
   });
 
   it("runs members-at-risk under 500ms against 50,000 redemptions", async () => {

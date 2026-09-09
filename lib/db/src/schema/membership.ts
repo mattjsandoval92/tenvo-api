@@ -496,6 +496,33 @@ export const events = pgTable(
   }),
 );
 
+export const adminAuditLogs = pgTable(
+  "admin_audit_logs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    staffUserId: uuid("staff_user_id").references(() => staffUsers.id, {
+      onDelete: "set null",
+    }),
+    action: text("action").notNull(),
+    entityType: text("entity_type").notNull(),
+    entityId: uuid("entity_id").notNull(),
+    reason: text("reason"),
+    details: jsonb("details").$type<JsonObject>().notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    tenantEntityCreated: index("admin_audit_logs_tenant_entity_created_idx").on(
+      table.tenantId,
+      table.entityType,
+      table.entityId,
+      table.createdAt,
+    ),
+  }),
+);
+
 export const createTenantRequestSchema = createInsertSchema(tenants).omit({
   id: true,
   createdAt: true,
@@ -555,3 +582,4 @@ export type WebhookEvent = typeof webhookEvents.$inferSelect;
 export type Entitlement = typeof entitlements.$inferSelect;
 export type Redemption = typeof redemptions.$inferSelect;
 export type Pass = typeof passes.$inferSelect;
+export type AdminAuditLog = typeof adminAuditLogs.$inferSelect;

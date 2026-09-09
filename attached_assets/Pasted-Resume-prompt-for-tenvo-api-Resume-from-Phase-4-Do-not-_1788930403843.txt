@@ -1,0 +1,21 @@
+Resume prompt for tenvo-api:
+
+Resume from Phase 4. Do not touch anything already delivered: catalog CRUD, events CRUD, the reporting indexes, the admin shell, the Tenvo theme, staff cookie auth, or the platform-admin tenant banner. Run every command yourself, no subagents. Nothing additive may drop or overwrite existing tables or data.
+
+Complete the remaining Phase 4 admin surfaces, all scoped to the staff user's tenant:
+
+Members. Search by name, email, or phone. Profile showing lifetime value, visit count, average days between visits, last seen, preferred location, and the full redemption timeline. Actions: comp a membership, adjust a balance with a required reason recorded to an audit log, deactivate a member.
+
+Plans. Create and edit tiers and their benefit definitions through a validated form, not a JSON textarea. Countable benefits take key, label, quantity, period, and optional window cap; standing benefits take key, label, type, value. Warn before changing a benefit key that already appears in redemption history, since keys are permanent identifiers.
+
+Locations. CRUD plus the recurring weekly schedule for mobile locations.
+
+Staff. Invite, set role and permissions, reset PIN.
+
+Reports. Active memberships over time, new versus churned by period, redemptions by benefit, redemption cost, visits by location, revenue by plan, members at risk. Every report takes a date range and exports CSV. All indexed aggregate SQL, never rows in memory.
+
+Tenant settings. Vocabulary, feature flags, home layout, tab set, ordering mode, Stripe connection status. Brand tokens are Phase 0f and are not in scope here.
+
+Gate: print raw output showing (1) a manager at tenant A gets 404 on every tenant B record across all new surfaces, by direct URL with a known id; (2) a CSV export returns correct headers and row count for a date range; (3) editing a benefit key present in redemption history produces the warning; (4) a balance adjustment writes an audit row with its reason.
+
+Two things worth noting on Stripe before Phase 3 comes back around: Phase 3 was skipped in this run, and you'll need the manual dashboard setup done first. Cancel out of Replit's Integrated Payments flow entirely, since Tenvo uses the Stripe SDK directly with Connect Standard, not Replit's payments product.

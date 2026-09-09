@@ -16,7 +16,7 @@ catalogs:
       specifier: ^4.21.0
       version: 4.23.4
     zod:
-      specifier: ^3.25.76
+      specifier: 3.25.76
       version: 3.25.76
 
 overrides:
@@ -136,6 +136,9 @@ importers:
       vite:
         specifier: ^8.2.2
         version: 8.2.2(@types/node@25.9.5)(esbuild@0.27.3)(tsx@4.23.4)
+      zod:
+        specifier: 'catalog:'
+        version: 3.25.76
     devDependencies:
       prettier:
         specifier: ^3.9.6
