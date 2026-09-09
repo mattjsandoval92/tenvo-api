@@ -1,0 +1,90 @@
+He can't send the video or audio of the demo for some reason. Here is the transcript though. Pricing is all funky from the transcription, but the set up fee is $299, monthly is discounted to $250. He told me separately that if we pay the $50/year iOS app store fee we will own the app, Android is free (he thinks). I forgot it even has integration with our Skytab gift cards on there.
+
+Key Takeaways
+
+Subscription-based mug club and tiered loyalty programs (monthly or annual) can be handled in-app with automated billing and redeemable rewards.
+Appfront integrates directly with Skytab/Shift4 to sync menu, modifiers, pricing, and orders across web, app, and in-store.
+Appfront includes online ordering, a branded mobile app, rewards, AI-powered marketing segmentation, and campaign automation (push, email, SMS).
+Pricing: standard plan $2.99/month per location (onboarding fee $2.99) with an 18¢ per-transaction fee for web/app orders; a $2.50/month discounted rate was offered.
+Next steps: Liam will send a product deck, scheduling link, and confirm the $2.50 price in writing; Kevin will share materials with his partner and marketing lead and decide next steps.
+Action Items
+
+Kevin Hammons
+Review the Appfront deck and share it with Hammerburger's business partner and marketing person for evaluation.
+Decide whether to proceed with Appfront (including acceptance of the $2.50/month offer) and schedule a follow-up meeting via Liam's scheduling link.
+Liam Appfront
+Clarify and document how in-restaurant mug club signup and reward redemption appear and work in the POS (Skytab/Shift4) and email the details to Kevin.
+Email Kevin the product deck and include a scheduling link for follow-up meetings.
+Provide written confirmation (email) of the $2.50/month pricing offer for as long as Hammerburger remains a customer.
+Membership Management
+
+Monthly Mug Club and annual VIP subscription options with perks: larger mug, exclusive merch, monthly free special, bigger discounts, annual free item.
+Existing gift card balances and rewards can be migrated during onboarding to avoid disruption.
+Recurring billing supported for monthly or annual plans; customers can sign up in-app and be auto-billed.
+Redeemable rewards show in-app (rewards tab and checkout) and can be applied at checkout; in-store redemption shown on POS via phone lookup or QR scan.
+Mug Club / Membership Model
+
+Plan to launch a mug club and VIP annual membership: larger mug with extra 3–4 oz, exclusive merch, monthly special burger with one free special per month for VIP members.
+Desire for personalized app experience: Mug club members should see exclusive app tiles and headers, non-members see sign-up prompts; segmentation must support member-specific content.
+Requirement for automated billing and redemption: ability to sign up via app with monthly or annual recurring payments and auto-billing for recurring subscription.
+In-restaurant redemption must mark benefits as used immediately; redemption should remove the monthly benefit until next period and show in POS when phone number is looked up.
+Appfront Integration & Platform Capabilities
+
+Appfront integrates directly with Skytab/Shift4 so POS changes (menu, pricing, 86 items, modifiers) sync automatically to Appfront's app and website ordering.
+Platform includes online ordering, white‑label mobile app, loyalty/rewards, AI-powered marketing, gift card support (digital + physical) and in-app saved payment options planned.
+Appfront replaces Skytab ordering portal so online orders stay on brand via a subdomain (improves SEO and keeps users on restaurant website).
+Tiles/content modules are unlimited and can embed external links and merch stores; app personalization per user (e.g., mug club vs. non-member tiles) is supported.
+Integration Flexibility
+
+Direct integration with Skytab (Shift4) for menu, pricing, modifiers, and real-time sync from POS to app/website.
+Menu can be customized for ordering UI: can hide or reorder categories/modifiers and set defaults (e.g., default to double patty).
+Supports many POS integrations (Toast, Clover, Square, Heartland, Rebel, Focus, Otter, CBS North Star, multiple Shift4 partners).
+Online Ordering, Menu & Modifier Control
+
+AI upsells recommend commonly paired items based on aggregated order data and manual upsells also supported; real-time 86 handling syncs to grey-out unavailable items and notify customers.
+Menu data is pulled from POS but Appfront can hide, reorder, or create custom categories (e.g., 'best sellers') rather than mirroring POS exactly.
+Ability to hide complex or internal modifiers from customers; default selections and negative-price adjustments supported (e.g., default to double patties, add 'single minus $1.75').
+Loyalty, Rewards & Mug Club Implementation
+
+Rewards are fully synced across online and in-store: points earned in-store apply online and vice versa; gift card balances and rewards are migrated during onboarding.
+Supports multiple reward types and configurations: welcome rewards, tiered rewards (gold/silver/diamond), accelerators (e.g., level 2 = 2x points), BOGOs, punch cards, cash-for-points, and store credit per $ thresholds.
+Mug club benefits can appear as rewards (redeemable at checkout) and/or in a rewards tab; checkout shows available rewards enabling one-click redemption that adds the item to cart.
+Customer Interaction Tracking
+
+Full sync of in-store and online activity: points, redemptions, and orders accrue across channels.
+Phone number used as the primary unique identifier for customer lookup at POS and in-app.
+Customer data profiles store timeline of every interaction (orders, campaigns, redemptions) and show LTV, points, and average ticket.
+Marketing Campaign Examples
+
+Red Door Grill: tiered rewards with merch and a $25 credit for every $500 spent (example of combined programs).
+Sombreros: weekly app blasts for Taco Tuesday driving mid-day traffic via in-app promotions.
+3 Notch Brewing: in-app 'fresh beer club' signup demonstrating subscription product flow.
+Wingsnob: self-created Super Bowl campaign built in ~5 minutes to promote large wing orders.
+POS Choice, Processing & Migration Concerns
+
+Onboarding migration promise: Appfront will transfer existing reward balances and gift card balances to avoid customer disruption during platform switch.
+Current POS is Skytab (rebranded to Shift4); Appfront supports Skytab/Shift4 integration and can sync in-store loyalty and orders with recent API access improvements.
+Client concern over switching POS: currently one year left on contract; desire to avoid repeated operational churn if switching to Square later despite Appfront supporting both Square and Skytab.
+Processing on online/app orders is handled by the POS provider (Skytab), so negotiated processing rates remain in effect for Appfront orders and batch settlements remain unified.
+Customer Data, Segmentation & Automated Campaigns
+
+Customer profiles include store credit, points, LTV, average ticket, and a timeline of every interaction (orders, redemptions, campaigns), enabling deep segmentation.
+Out-of-the-box segments available (champions, active, low engagement, at-risk, churn) with adjustable parameter thresholds; custom groups (e.g., Mug Club members) can be created for targeted messaging.
+Trigger-based drip journeys automate marketing via SMS, push, and email (examples: 30-day lapse journey with conditional offers, activation/welcome journey with $5 off, review/reengagement journeys).
+Goal-based logic prevents redundant messages (e.g., stop lapse sequence when coupon redeemed); campaigns runnable immediately and editable in-platform for fast promotions like Super Bowl wing push.
+AI Marketing Features
+
+AI-driven customer segmentation (champions, active, at-risk, churn) customizable by parameters.
+Push, email, and SMS campaigns automated; AI upsells and personalized in-app tiles per user segment.
+Trigger-based drip journeys (lapse, activation, review, mug-club specific) with conditional logic to change offers.
+Pricing Structure Clarification
+
+List price: $2.99 per month per location; $2.99 onboarding fee due at signing; onboarding typically ~6 weeks to go live.
+Transaction fee: flat $0.18 per online or mobile order (can be passed to customer or split).
+Discount offered verbally: $2.50 per month rate available if approved; legacy $129 package exists on site but is deprecated.
+Pricing, Fees & Onboarding
+
+Standard pricing presented: $2.99 per month per location plus a $2.99 onboarding fee at signing; typical onboarding timeline ~6 weeks and customer is not charged the monthly fee until go‑live.
+Transaction fee for Appfront orders is a flat $0.18 per order (covers sending order to Skytab); merchants can pass fee to customer or split it 50/50.
+Legacy $1.29 / $1.99 pricing link exists on site but was described as sunsetted; current single plan includes full AI marketing and segmentation at $2.99 (or negotiated $2.50).
+Sales rep offered a discretionary discounted monthly rate of $2.50 per location (no time limit discussed) and committed to confirm in writing via email/deck.
