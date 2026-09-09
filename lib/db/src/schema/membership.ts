@@ -432,6 +432,62 @@ export const passes = pgTable(
   }),
 );
 
+export const catalogItems = pgTable(
+  "catalog_items",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    category: text("category").notNull().default("general"),
+    description: text("description"),
+    priceCents: integer("price_cents").notNull().default(0),
+    imageUrl: text("image_url"),
+    attributes: jsonb("attributes").$type<JsonObject>().notNull().default({}),
+    featured: boolean("featured").notNull().default(false),
+    status: text("status").notNull().default("active"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    availableAtLocationIds: jsonb("available_at_location_ids")
+      .$type<string[]>()
+      .notNull()
+      .default([]),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    tenantStatusOrder: index("catalog_items_tenant_status_order_idx").on(
+      table.tenantId,
+      table.status,
+      table.sortOrder,
+    ),
+  }),
+);
+
+export const events = pgTable(
+  "events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    locationId: uuid("location_id").references(() => locations.id, {
+      onDelete: "set null",
+    }),
+    title: text("title").notNull(),
+    description: text("description"),
+    startAt: timestamp("start_at", { withTimezone: true }).notNull(),
+    endAt: timestamp("end_at", { withTimezone: true }).notNull(),
+    heroImageUrl: text("hero_image_url"),
+    featured: boolean("featured").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    tenantStart: index("events_tenant_start_idx").on(table.tenantId, table.startAt),
+  }),
+);
+
 export const createTenantRequestSchema = createInsertSchema(tenants).omit({
   id: true,
   createdAt: true,
@@ -456,6 +512,20 @@ export const createMemberRequestSchema = createInsertSchema(members).omit({
   updatedAt: true,
 });
 export const updateMemberRequestSchema = createMemberRequestSchema.partial();
+export const createCatalogItemRequestSchema = createInsertSchema(catalogItems).omit({
+  id: true,
+  tenantId: true,
+  createdAt: true,
+  updatedAt: true,
+});
+export const updateCatalogItemRequestSchema = createCatalogItemRequestSchema.partial();
+export const createEventRequestSchema = createInsertSchema(events).omit({
+  id: true,
+  tenantId: true,
+  createdAt: true,
+  updatedAt: true,
+});
+export const updateEventRequestSchema = createEventRequestSchema.partial();
 
 export const createStaffUserRequestSchema = createInsertSchema(staffUsers).omit({
   id: true,

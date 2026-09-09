@@ -1,0 +1,166 @@
+You are working on the Tenvo API: a multi-tenant membership platform backend. Express 5, Drizzle, Postgres, TypeScript, deployed on Replit Autoscale at multi-tenant-membership-api.replit.app. This repo is mattjsandoval92/tenvo-api.
+
+Operating rules for this entire session:
+
+Run every command yourself. Never delegate to a subagent.
+Never rewrite a file you have not read in this session.
+Never drop, truncate, or overwrite existing tables or data. Migrations are additive. Seeds are idempotent upserts on natural keys.
+Never ask me to choose between options by presenting a dialog. Follow the spec; if something is genuinely ambiguous, make the conservative choice and note it in your final report.
+After every phase, run its gate and print raw output. If a gate fails, stop, report the failure, and do not proceed.
+Report raw command output, not summaries, for every gate.
+Nothing in any schema may name a food or drink item.
+Phase 0 — Audit (read-only)
+
+Before writing anything, establish exactly what exists. Print raw output for:
+
+git remote -v
+git log --oneline | head -20
+psql "$DATABASE_URL" -c "\dt"
+psql "$DATABASE_URL" -c "select slug, status, home_layout, pos_provider from tenants;"
+ls artifacts/api-server/src/routes/ artifacts/api-server/src/services/ artifacts/api-server/src/middlewares/ artifacts/api-server/src/pos/ 2>&1
+grep -rn "requireMember\|requireStaff\|resolveTenant\|resolvePublicTenantBySlug" artifacts/api-server/src --include=*.ts -l
+grep -rn "ALLOW_DEV_ORIGINS\|RUN_SEED_ON_BOOT" artifacts/api-server/src --include=*.ts
+cat replit.md
+
+Then produce a table with one row per item and a status of exists / partial / missing:
+
+tenants, locations, location_schedule, members, staff_users, member_auth_codes, member_sessions, auth_rate_limits, plans, memberships, entitlements, redemptions, passes, webhook_events, catalog_items, events, member_devices, campaigns, campaign_sends, gift_cards, gift_card_transactions, resolveTenant middleware, resolvePublicTenantBySlug, requireMember, requireStaff, PosAdapter interface, ManualAdapter, entitlements service (issueEntitlement / redeem / rollPeriod), Stripe integration, admin dashboard, push, SMS, campaigns, brand manager, ALLOW_DEV_ORIGINS, RUN_SEED_ON_BOOT.
+
+Anything marked exists is not touched again in this session except to add to it. Do not proceed until this table is printed.
+
+Phase 3 — Stripe Connect
+
+Skip if the audit shows webhook_events exists and POST /api/webhooks/stripe is implemented.
+
+Stripe Connect Standard. Each tenant connects their own account; funds settle to the tenant, never through the platform. Test keys are in Secrets.
+
+tenants gains stripe_account_id, stripe_onboarding_complete. plans gains stripe_price_id.
+POST /api/admin/stripe/connect (requireStaff owner) creates a Standard account link using return and refresh URLs built from ADMIN_BASE_URL; store the account id on completion.
+POST /api/memberships/subscribe (requireMember) creates a Checkout session on the tenant's connected account for the selected plan. Reject clearly if onboarding is incomplete.
+POST /api/webhooks/stripe — mount before any JSON body parser so the raw body is available for signature verification. Handle checkout.session.completed (create membership, issueEntitlement), invoice.paid (rollPeriod), invoice.payment_failed (past_due), customer.subscription.deleted (canceled).
+Webhooks arrive out of order, duplicated, and sometimes before the Checkout redirect. Store every processed event id in webhook_events with a unique constraint; exit early on duplicates. If a renewal arrives for a membership that does not exist yet, look up the Stripe subscription and create it.
+POST /api/memberships/cancel cancels at period end. The member keeps access through current_period_end.
+payment_source of pos and comp keep working for register sales and owner comps.
+Never store card data. No secret key reaches any client.
+
+Gate: tests proving (1) the same webhook event replayed three times produces one membership and one entitlement; (2) an invoice.paid arriving with no prior checkout.session.completed still resolves correctly; (3) cancel mid-period leaves status active until current_period_end. Print raw test output.
+
+Phase 4 — Catalog, admin dashboard, reporting
+
+Skip pieces the audit shows as existing.
+
+Schema:
+
+catalog_items — id, tenant_id, name, category, description, price_cents, image_url, attributes jsonb, featured, status, sort_order, available_at_location_ids jsonb.
+events — id, tenant_id, location_id nullable, title, description, start_at, end_at, hero_image_url, featured.
+Indexes: redemptions (tenant_id, redeemed_at), redemptions (tenant_id, location_id), memberships (tenant_id, status).
+
+Admin dashboard. A React app with shadcn/ui, served by this Express server at /admin, cookie-authed via the existing requireStaff. Host-only cookies; do not set a cookie domain.
+
+Design tokens: create admin/src/styles/theme.css from this contract, mapping to shadcn's variable names (--background, --foreground, --card, --muted, --border, --primary, --destructive, and so on):
+
+Primitives, Tailwind slate: 50 
+#F8FAFC, 100 
+#F1F5F9, 200 
+#E2E8F0, 300 
+#CBD5E1, 400 
+#94A3B8, 500 
+#64748B, 600 
+#475569, 700 
+#334155, 800 
+#1E293B, 900 
+#0F172A, 950 
+#020617.
+Light: background white, secondary bg slate-50, tertiary bg slate-100, quartiary bg slate-300, text slate-900, secondary text slate-600, tertiary text slate-400, border slate-200.
+Dark on .dark: background black, secondary bg slate-950, tertiary slate-900, quartiary slate-700, text slate-50, secondary text slate-400.
+Platform accent (Tenvo's own, not any tenant's): 
+#C2542D. Status: success 
+#2E7D5B, warning 
+#B8811E, danger 
+#B3261E, plus semantic sets for info and offer each with primary, secondary, and hover.
+Font: Switzer, loaded from Fontshare's CDN (https://api.fontshare.com/v2/css?f[]=switzer@400,500,600,700&display=swap). Do not self-host the font files.
+Spacing scale only: 4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 60, 72. Radius: 2, 4, 8, 12, 16, 24. Add an ESLint rule failing the build on Tailwind arbitrary values like p-[18px].
+
+The dashboard uses Tenvo's brand, never a tenant's. Tenant colors appear only inside preview surfaces.
+
+Screens, all scoped to the staff user's tenant:
+
+Members: search by name, email, phone. Profile with lifetime value, visit count, average days between visits, last seen, preferred location, full timeline. Comp a membership, adjust a balance with a required reason, deactivate.
+Plans: create and edit tiers and benefits through a validated form, not a JSON textarea. Warn before changing a benefit key present in redemption history.
+Locations: CRUD plus the weekly schedule for mobile locations.
+Catalog and events: CRUD with per-location availability.
+Staff: invite, role, permissions, PIN reset.
+Reports: active memberships over time, new versus churned by period, redemptions by benefit, redemption cost, visits by location, revenue by plan, members at risk (no redemption in 30 days). Every report takes a date range and exports CSV. Reports are indexed aggregate SQL; never load rows into memory.
+Tenant settings: vocabulary, feature flags, home layout, tab set, Stripe status. (Brand tokens are Phase 0f below.)
+
+platform_admin gets a tenant switcher with a persistent banner naming the active tenant.
+
+Gate: a manager signed into tenant A receives 404 for every tenant B record, including by direct URL with a known id. The members-at-risk report runs under 500ms against 50,000 seeded redemptions. Print raw output for both.
+
+Phase 0f — Brand manager
+
+Lives inside the Phase 4 dashboard.
+
+Object storage (Replit Object Storage). POST /api/admin/assets (requireStaff), multipart, for logoMark, logoWord, passArt, heroImage. Validate by sniffing file content, not extension. Accept PNG, JPEG, WebP, SVG; cap 5MB. Sanitize every SVG: strip <script>, all on* attributes, <foreignObject>, external references. Generate 1x/2x/3x raster variants for logos. Serve with a content hash in the filename.
+Add tenants.draft_tokens jsonb. Admin edits write to draft. A Publish action validates, copies draft to brand_tokens, and increments config_version. GET /api/tenant/:slug sets an ETag from config_version with a 30-second cache.
+Publish is blocked if checkContrast finds any pair below 4.5:1 for body or 3:1 for large text, unless an owner overrides with a recorded reason. Return the specific failing pairs.
+Brand tab: live phone preview rendering home, pass, and a tier card from draft tokens; color pickers for the six overridable brand colors with live contrast ratios; logo upload shown on light and dark; display and body font from an allowed list, not free text; radius as a segmented control; three preset themes (dark and bold, light and clean, warm and muted); a draft banner with Publish and Discard.
+POST /api/admin/assets/app-icon accepts a 1024×1024 PNG and returns a zip of the iOS and Android icon set plus splash assets, with a note that applying it requires a rebuild and store submission.
+
+Gate: uploading an SVG containing <script> stores a sanitized file. A theme failing contrast cannot be published without an owner override. Publishing bumps config_version. Print raw output.
+
+Phase 5 — Push and campaigns
+member_devices — tenant_id, member_id, expo_push_token unique, platform, last_seen_at, disabled_at.
+campaigns — tenant_id, name, trigger_type, trigger_config jsonb, title, body, deep_link, grant_benefit jsonb nullable, cooldown_days, quiet_hours jsonb, channels jsonb, active.
+Trigger types: signup, visit_count, birthday, days_inactive, period_start, location_visit, manual.
+campaign_sends — tenant_id, campaign_id, member_id, channel, sent_at, opened_at, resulting_redemption_id nullable. Enforce cooldown against this table.
+POST /api/internal/run-triggers protected by INTERNAL_TRIGGER_SECRET header. Evaluates active triggers across all tenants, idempotent per hour, respects tenant timezone, never sends 9pm to 9am local. Batch Expo push, retry with backoff, set disabled_at on tokens that come back invalid.
+Admin: create, preview, activate, and report per campaign (sends, opens, redemptions attributed within 7 days).
+Add a replit.md note: the trigger endpoint is hit by a Replit Scheduled deployment hourly, since Autoscale sleeps.
+
+Gate: running the trigger endpoint twice in one hour sends nothing the second time. A member whose local time is 2am receives nothing. Print raw output.
+
+Phase 6 — Ordering integration
+
+Integration with the tenant's existing online ordering, not a native cart.
+
+tenants gains ordering_mode (none|external_link|pos_native), ordering_url, ordering_url_params jsonb.
+GET /api/ordering/session (requireMember) returns the ordering URL for the member's selected location with identity params appended from config. Never include the session token.
+When the tenant's POS adapter reports menu: true, GET /api/catalog sources from the POS; otherwise from catalog_items.
+ordering_handoffs — tenant_id, member_id, location_id, created_at — logged on every handoff for reporting.
+
+Gate: ordering_mode: 'none' returns 404 from the session endpoint. Print raw output.
+
+Phase 7 — SMS
+Twilio per tenant: credentials in tenants.messaging_config jsonb (encrypted at rest), each tenant on their own subaccount and registered number.
+members gains phone_verified_at, sms_opt_in_at, sms_opt_out_at.
+Consent is mandatory. Never send without a recorded opt-in. Honor STOP, UNSUBSCRIBE, QUIT inbound by writing sms_opt_out_at; handle HELP with the tenant's support contact. Add the inbound webhook.
+Quiet hours enforced per tenant timezone. A campaign set to both channels sends push to members with a device and SMS to those without, never both to one person unless the tenant opts in.
+Track cost per send; show monthly SMS spend in admin.
+
+Gate: STOP halts all messages within one send cycle. A member with no opt-in never receives SMS under any trigger. Print raw output.
+
+Phase 8 — Gift cards
+gift_cards — id, tenant_id, code unique per tenant (16 chars, no O/0/I/1), initial_cents, balance_cents, purchaser_member_id, recipient_name, recipient_email, recipient_phone, message, status (pending|active|redeemed|void), stripe_payment_intent_id, issued_at, expires_at nullable.
+gift_card_transactions — ledger; balance_cents is a cached read of the ledger sum. Never adjust balance without a transaction row.
+POST /api/gift-cards/purchase via Checkout on the tenant's connected account; card is pending until payment_intent.succeeded. Never issue value before payment settles.
+POST /api/gift-cards/redeem (requireStaff) transactional with a row lock, idempotent by key, partial redemption supported.
+GET /api/gift-cards/:code/balance public, rate limited 10 per IP per hour.
+Admin: issue manually, void with reason, search, outstanding liability report by month issued.
+
+Gate: a failed payment issues no card. Redeeming $5 from a $25 card twice with the same idempotency key leaves $20. Liability report equals the sum of active balances. Print raw output.
+
+Final report
+
+Print:
+
+The Phase 0 audit table again, updated.
+Every environment variable the deployment now needs, with which are set and which are missing.
+psql "$DATABASE_URL" -c "\dt".
+Every route, grouped by auth requirement: public, requireMember, requireStaff, internal.
+Anything you chose conservatively because the spec was ambiguous.
+
+Then republish the deployment and print:
+
+curl -s https://multi-tenant-membership-api.replit.app/api/healthz
+curl -s https://multi-tenant-membership-api.replit.app/api/tenant/hammer-burger | head -c 300
