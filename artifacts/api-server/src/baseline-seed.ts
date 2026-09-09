@@ -1,5 +1,16 @@
 import { db } from "@workspace/db";
-import { locations, plans, tenants } from "@workspace/db/schema";
+import { randomInt } from "node:crypto";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import {
+  entitlements,
+  locations,
+  members,
+  memberships,
+  passes,
+  plans,
+  staffUsers,
+  tenants,
+} from "@workspace/db/schema";
 
 const baseline = [
   {
@@ -75,16 +86,22 @@ const baseline = [
       { name: "The Truck", kind: "mobile" as const, address: "Santa Ana, CA", lat: 33.749, lng: -117.868, sortOrder: 1 },
     ],
     plans: [
-      { name: "Standard Membership", description: "Four monthly Hammer Burger perks.", priceCents: 2500, billingCadence: "monthly" as const, active: true, sortOrder: 0, benefits: [
-        { key: "smash", label: "Smash burger", type: "countable", quantity: 1, period: "monthly" },
-        { key: "fries", label: "Fries", type: "countable", quantity: 1, period: "monthly" },
-        { key: "discount", label: "Member discount", type: "standing", value: true },
+      { id: "10000000-0000-4000-8000-000000000501", name: "Mug Club", description: "Free monthly Hammer Burger membership.", priceCents: 0, billingCadence: "monthly" as const, active: true, sortOrder: 0, benefits: [
+        { key: "pour", label: "Larger pour", kind: "standing", type: "flag" },
+        { key: "member_discount", label: "10% off", kind: "standing", type: "percent_discount", value: 10 },
       ] },
-      { name: "Plus Membership", description: "Expanded monthly Hammer Burger perks.", priceCents: 4500, billingCadence: "monthly" as const, active: true, sortOrder: 1, benefits: [
-        { key: "smash", label: "Smash burger", type: "countable", quantity: 2, period: "monthly" },
-        { key: "fries", label: "Fries", type: "countable", quantity: 2, period: "monthly" },
-        { key: "shake", label: "Shake", type: "countable", quantity: 1, period: "monthly" },
-        { key: "discount", label: "Member discount", type: "standing", value: true },
+      { id: "10000000-0000-4000-8000-000000000502", name: "VIP", description: "Monthly VIP perks and access.", priceCents: 1500, billingCadence: "monthly" as const, active: true, sortOrder: 1, benefits: [
+        { key: "pour", label: "Larger pour", kind: "standing", type: "flag" },
+        { key: "special", label: "Monthly special burger", kind: "countable", type: "countable", quantity: 1, period: "month" },
+        { key: "merch", label: "Exclusive merch access", kind: "standing", type: "flag" },
+        { key: "member_discount", label: "15% off", kind: "standing", type: "percent_discount", value: 15 },
+      ] },
+      { id: "10000000-0000-4000-8000-000000000503", name: "VIP Annual", description: "Annual VIP perks, access, and anniversary benefit.", priceCents: 15000, billingCadence: "annual" as const, active: true, sortOrder: 2, benefits: [
+        { key: "pour", label: "Larger pour", kind: "standing", type: "flag" },
+        { key: "special", label: "Monthly special burger", kind: "countable", type: "countable", quantity: 1, period: "month" },
+        { key: "merch", label: "Exclusive merch access", kind: "standing", type: "flag" },
+        { key: "member_discount", label: "15% off", kind: "standing", type: "percent_discount", value: 15 },
+        { key: "anniversary", label: "Free item on your anniversary", kind: "countable", type: "countable", quantity: 1, period: "year" },
       ] },
     ],
   },
@@ -126,14 +143,121 @@ export async function seedBaseline(): Promise<void> {
         });
       }
 
+      let planConfigChanged = false;
       for (const plan of item.plans) {
-        await tx.insert(plans).values({
+        const inserted = await tx.insert(plans).values({
           ...plan,
           tenantId: existing.id,
         }).onConflictDoNothing({
           target: [plans.tenantId, plans.name],
-        });
+        }).returning({ id: plans.id });
+        planConfigChanged ||= inserted.length > 0;
+      }
+
+      if (item.tenant.slug === "hammer-burger") {
+        const deactivated = await tx.update(plans).set({ active: false }).where(and(
+          eq(plans.tenantId, existing.id),
+          eq(plans.active, true),
+          inArray(plans.name, ["Standard Membership", "Plus Membership"]),
+        )).returning({ id: plans.id });
+        planConfigChanged ||= deactivated.length > 0;
+        if (planConfigChanged) {
+          await tx.update(tenants).set({
+            configVersion: sql`${tenants.configVersion} + 1`,
+            updatedAt: new Date(),
+          }).where(eq(tenants.id, existing.id));
+        }
       }
     }
+
+    const hammer = await tx.query.tenants.findFirst({
+      columns: { id: true },
+      where: (table, { eq }) => eq(table.slug, "hammer-burger"),
+    });
+    if (!hammer) throw new Error("Unable to resolve Hammer Burger tenant");
+
+    await tx.insert(staffUsers).values({
+      id: "10000000-0000-4000-8000-000000000301",
+      tenantId: hammer.id,
+      email: "owner@hammerburger.example",
+      name: "Hammer Demo Owner",
+      role: "owner",
+      permissions: {},
+      passwordHash: null,
+      pinHash: null,
+      active: true,
+    }).onConflictDoNothing({ target: staffUsers.email });
+
+    const [demoMember] = await tx.insert(members).values({
+      id: "10000000-0000-4000-8000-000000000401",
+      tenantId: hammer.id,
+      name: "Hammer VIP Demo Member",
+      email: "vip-member@hammerburger.example",
+      memberSince: new Date(),
+      status: "active",
+    }).onConflictDoNothing({
+      target: [members.tenantId, members.email],
+    }).returning({ id: members.id });
+    const member = demoMember ?? await tx.query.members.findFirst({
+      columns: { id: true },
+      where: (table, { and, eq }) => and(
+        eq(table.tenantId, hammer.id),
+        eq(table.email, "vip-member@hammerburger.example"),
+      ),
+    });
+    const vip = await tx.query.plans.findFirst({
+      columns: { id: true },
+      where: (table, { and, eq }) => and(
+        eq(table.tenantId, hammer.id),
+        eq(table.name, "VIP"),
+      ),
+    });
+    if (!member || !vip) throw new Error("Unable to resolve Hammer demo member or VIP plan");
+
+    const periodStart = new Date();
+    const periodEnd = new Date(periodStart);
+    periodEnd.setUTCMonth(periodEnd.getUTCMonth() + 1);
+    await tx.insert(memberships).values({
+      id: "10000000-0000-4000-8000-000000000701",
+      tenantId: hammer.id,
+      memberId: member.id,
+      planId: vip.id,
+      status: "active",
+      paymentSource: "comp",
+      currentPeriodStart: periodStart,
+      currentPeriodEnd: periodEnd,
+      nextBillingDate: null,
+      consecutivePeriods: 1,
+    }).onConflictDoNothing({ target: memberships.id });
+
+    const demoMembership = await tx.query.memberships.findFirst({
+      columns: { id: true, currentPeriodStart: true, currentPeriodEnd: true },
+      where: (table, { eq }) => eq(table.id, "10000000-0000-4000-8000-000000000701"),
+    });
+    if (!demoMembership) throw new Error("Unable to resolve Hammer demo membership");
+    await tx.insert(entitlements).values({
+      id: "10000000-0000-4000-8000-000000000801",
+      tenantId: hammer.id,
+      membershipId: demoMembership.id,
+      periodStart: demoMembership.currentPeriodStart,
+      periodEnd: demoMembership.currentPeriodEnd,
+      balances: { special: { remaining: 1 } },
+      version: 0,
+    }).onConflictDoNothing({
+      target: [
+        entitlements.tenantId,
+        entitlements.membershipId,
+        entitlements.periodStart,
+        entitlements.periodEnd,
+      ],
+    });
+
+    await tx.insert(passes).values({
+      id: "10000000-0000-4000-8000-000000000901",
+      tenantId: hammer.id,
+      memberId: member.id,
+      publicId: "PASS-HAMMER-VIP-DEMO",
+      pin: String(randomInt(100000, 1000000)),
+    }).onConflictDoNothing({ target: passes.id });
   });
 }

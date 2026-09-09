@@ -4,6 +4,7 @@ import {
   locationSchedule,
   locations,
   members,
+  plans,
   tenants,
   type Member,
   type Tenant,
@@ -42,6 +43,10 @@ export async function getPublicTenantConfig(
     ),
     orderBy: [asc(locationSchedule.weekday), asc(locationSchedule.startTime)],
   });
+  const activePlans = await db.query.plans.findMany({
+    where: and(eq(plans.tenantId, tenantId), eq(plans.active, true)),
+    orderBy: [asc(plans.sortOrder), asc(plans.name)],
+  });
 
   return {
     name: tenant.name,
@@ -51,6 +56,14 @@ export async function getPublicTenantConfig(
     home_layout: compatibleHomeLayout(tenant.homeLayout),
     tabs: tenant.tabs,
     config_version: tenant.configVersion,
+    plans: activePlans.map((plan) => ({
+      id: plan.id,
+      name: plan.name,
+      description: plan.description,
+      price_cents: plan.priceCents,
+      billing_cadence: plan.billingCadence,
+      benefits: plan.benefits,
+    })),
     locations: activeLocations.map((location) => ({
       id: location.id,
       name: location.name,

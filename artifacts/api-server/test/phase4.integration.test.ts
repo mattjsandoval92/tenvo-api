@@ -17,6 +17,7 @@ let memberB = "";
 let planA = "";
 let planB = "";
 let locationB = "";
+let staffA = "";
 let staffB = "";
 let agent: ReturnType<typeof request.agent>;
 
@@ -37,10 +38,12 @@ describe("Phase 4 tenant isolation and report performance", () => {
       .find((row) => row.slug.startsWith("phase4-b-"))!.id;
 
     const passwordHash = await bcrypt.hash(password, 10);
-    await db.execute(sql`
+    const owner = await db.execute(sql`
       INSERT INTO staff_users (tenant_id, email, password_hash, name, role, active)
-      VALUES (${tenantA}, ${`manager-${suffix}@example.test`}, ${passwordHash}, 'Phase 4 manager', 'manager', true)
+      VALUES (${tenantA}, ${`manager-${suffix}@example.test`}, ${passwordHash}, 'Phase 4 owner', 'owner', true)
+      RETURNING id
     `);
+    staffA = rows<{ id: string }>(owner)[0]!.id;
 
     const locationRows = await db.execute(sql`
       INSERT INTO locations (tenant_id, name, kind)
@@ -153,6 +156,28 @@ describe("Phase 4 tenant isolation and report performance", () => {
     const statuses = results.map((response) => response.status);
     console.log({ crossTenantDirectRecordStatuses: statuses });
     expect(statuses).toEqual([404, 404, 404, 404, 404, 404, 404, 404]);
+  });
+
+  it("lets an owner reset staff password and PIN without returning either value", async () => {
+    const nextPassword = `next-${suffix}`;
+    const nextPin = "864209";
+    const passwordResponse = await agent
+      .post(`/api/admin/staff/${staffA}/reset-password`)
+      .send({ password: nextPassword })
+      .expect(204);
+    const pinResponse = await agent
+      .post(`/api/admin/staff/${staffA}/reset-pin`)
+      .send({ pin: nextPin })
+      .expect(204);
+    const stored = await db.execute(sql`
+      SELECT password_hash, pin_hash FROM staff_users WHERE id = ${staffA}
+    `);
+    const hashes = rows<{ password_hash: string; pin_hash: string }>(stored)[0]!;
+
+    expect(passwordResponse.text).toBe("");
+    expect(pinResponse.text).toBe("");
+    expect(await bcrypt.compare(nextPassword, hashes.password_hash)).toBe(true);
+    expect(await bcrypt.compare(nextPin, hashes.pin_hash)).toBe(true);
   });
 
   it("exports correct CSV headers and row count for a date range", async () => {

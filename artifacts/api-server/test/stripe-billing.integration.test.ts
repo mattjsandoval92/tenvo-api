@@ -5,6 +5,7 @@ import { sql } from "drizzle-orm";
 import { db } from "@workspace/db";
 import {
   cancelSubscriptionAtPeriodEnd,
+  createFreeSubscription,
   processStripeEvent,
 } from "../src/server/services/stripe-billing";
 
@@ -12,7 +13,9 @@ const suffix = randomUUID();
 const stripeAccountId = `acct_test_${suffix}`;
 let tenantId = "";
 let planId = "";
+let freePlanId = "";
 let memberId = "";
+let freeMemberId = "";
 let recoveryMemberId = "";
 
 const subscriptions = new Map<string, Stripe.Subscription>();
@@ -107,17 +110,30 @@ describe("Stripe Connect subscription billing", () => {
       ) RETURNING id
     `);
     planId = rows<{ id: string }>(plan)[0]!.id;
+    const freePlan = await db.execute(sql`
+      INSERT INTO plans (
+        tenant_id, name, price_cents, billing_cadence, benefits,
+        active, sort_order
+      ) VALUES (
+        ${tenantId}, 'Free plan', 0, 'monthly',
+        '[{"key":"visit","type":"countable","quantity":2,"period":"month"}]'::jsonb,
+        true, 1
+      ) RETURNING id
+    `);
+    freePlanId = rows<{ id: string }>(freePlan)[0]!.id;
 
     const members = await db.execute(sql`
       INSERT INTO members (tenant_id, email, name)
       VALUES
         (${tenantId}, ${`checkout-${suffix}@example.test`}, 'Checkout member'),
-        (${tenantId}, ${`recovery-${suffix}@example.test`}, 'Recovery member')
+        (${tenantId}, ${`recovery-${suffix}@example.test`}, 'Recovery member'),
+        (${tenantId}, ${`free-${suffix}@example.test`}, 'Free member')
       RETURNING id, email
     `);
     const inserted = rows<{ id: string; email: string }>(members);
     memberId = inserted.find((row) => row.email.startsWith("checkout-"))!.id;
     recoveryMemberId = inserted.find((row) => row.email.startsWith("recovery-"))!.id;
+    freeMemberId = inserted.find((row) => row.email.startsWith("free-"))!.id;
   });
 
   afterAll(async () => {
@@ -162,6 +178,40 @@ describe("Stripe Connect subscription billing", () => {
 
     expect(results).toEqual(["processed", "duplicate", "duplicate"]);
     expect(actual).toEqual({ memberships: 1, entitlements: 1, events: 1 });
+  });
+
+  it("activates a free plan without Stripe and issues entitlements once", async () => {
+    const first = await createFreeSubscription(tenantId, freeMemberId, freePlanId);
+    const second = await createFreeSubscription(tenantId, freeMemberId, freePlanId);
+    const counts = await db.execute(sql`
+      SELECT
+        count(DISTINCT m.id)::int AS memberships,
+        count(DISTINCT e.id)::int AS entitlements,
+        min(m.payment_source::text) AS payment_source,
+        min((e.balances->'visit'->>'remaining')::int) AS remaining
+      FROM memberships m
+      LEFT JOIN entitlements e
+        ON e.membership_id = m.id AND e.tenant_id = m.tenant_id
+      WHERE m.tenant_id = ${tenantId}
+        AND m.member_id = ${freeMemberId}
+        AND m.plan_id = ${freePlanId}
+    `);
+    const actual = rows<{
+      memberships: number;
+      entitlements: number;
+      payment_source: string;
+      remaining: number;
+    }>(counts)[0]!;
+    console.log({ freeSubscription: actual });
+
+    expect(first).not.toBeNull();
+    expect(second).not.toBeNull();
+    expect(actual).toEqual({
+      memberships: 1,
+      entitlements: 1,
+      payment_source: "comp",
+      remaining: 2,
+    });
   });
 
   it("recovers a missing membership from the first invoice.paid", async () => {

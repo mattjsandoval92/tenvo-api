@@ -8,6 +8,10 @@ import { getStripeClient } from "../stripe-client";
 type Executor = Pick<typeof db, "execute">;
 type StripeClient = Pick<Stripe, "accounts" | "accountLinks" | "checkout" | "subscriptions">;
 type Metadata = Record<string, string>;
+type FreeSubscriptionResult = {
+  membership: Record<string, unknown>;
+  entitlement: Record<string, unknown>;
+};
 
 const rows = <T>(result: { rows: unknown[] }): T[] => result.rows as T[];
 const toDate = (seconds: number): Date => new Date(seconds * 1000);
@@ -245,6 +249,84 @@ export async function createSubscriptionCheckout(
     },
     { stripeAccount: record.stripe_account_id },
   );
+}
+
+/**
+ * Creates an active complimentary membership for a free plan.
+ * Returns null for a paid plan so the caller can continue to Stripe Checkout.
+ */
+export async function createFreeSubscription(
+  tenantId: string,
+  memberId: string,
+  planId: string,
+): Promise<FreeSubscriptionResult | null> {
+  return db.transaction(async (tx) => {
+    await tx.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtext(${`${tenantId}:${memberId}:${planId}`}))`,
+    );
+    const planResult = await tx.execute(sql`
+      SELECT id, price_cents, billing_cadence
+      FROM plans
+      WHERE id = ${planId} AND tenant_id = ${tenantId} AND active = true
+      LIMIT 1
+      FOR SHARE
+    `);
+    const plan = rows<{
+      id: string;
+      price_cents: number;
+      billing_cadence: "monthly" | "annual";
+    }>(planResult)[0];
+    if (!plan) {
+      throw new BillingRequestError(
+        "PLAN_NOT_FOUND",
+        "The selected plan is unavailable.",
+        404,
+      );
+    }
+    if (plan.price_cents !== 0) return null;
+
+    const existingResult = await tx.execute(sql`
+      SELECT *
+      FROM memberships
+      WHERE tenant_id = ${tenantId}
+        AND member_id = ${memberId}
+        AND plan_id = ${planId}
+        AND payment_source = 'comp'
+        AND status = 'active'
+      ORDER BY created_at DESC
+      LIMIT 1
+      FOR UPDATE
+    `);
+    let membership = rows<Record<string, unknown>>(existingResult)[0];
+    if (!membership) {
+      const periodStart = new Date();
+      const periodEnd = new Date(periodStart);
+      if (plan.billing_cadence === "annual") {
+        periodEnd.setUTCFullYear(periodEnd.getUTCFullYear() + 1);
+      } else {
+        periodEnd.setUTCMonth(periodEnd.getUTCMonth() + 1);
+      }
+      const created = await tx.execute(sql`
+        INSERT INTO memberships (
+          tenant_id, member_id, plan_id, status, payment_source,
+          current_period_start, current_period_end, next_billing_date,
+          consecutive_periods
+        )
+        VALUES (
+          ${tenantId}, ${memberId}, ${planId}, 'active', 'comp',
+          ${periodStart}, ${periodEnd}, NULL, 1
+        )
+        RETURNING *
+      `);
+      membership = rows<Record<string, unknown>>(created)[0]!;
+    }
+    const entitlement = await issueEntitlement(
+      tx,
+      tenantId,
+      String(membership.id),
+    );
+    return { membership, entitlement };
+  });
 }
 
 export async function cancelSubscriptionAtPeriodEnd(

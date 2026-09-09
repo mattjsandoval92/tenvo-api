@@ -6,6 +6,7 @@ import {
   cancelSubscriptionAtPeriodEnd,
   completeConnectOnboarding,
   createConnectAccountLink,
+  createFreeSubscription,
   createSubscriptionCheckout,
   stripeClient,
 } from "../server/services/stripe-billing";
@@ -97,6 +98,19 @@ router.post(
       return;
     }
     try {
+      const freeSubscription = await createFreeSubscription(
+        req.tenantId!,
+        req.memberId,
+        planId,
+      );
+      if (freeSubscription) {
+        req.log.info(
+          { tenantId: req.tenantId, memberId: req.memberId, planId },
+          "Free membership activated",
+        );
+        res.status(201).json(freeSubscription);
+        return;
+      }
       const stripe = await stripeClient();
       const session = await createSubscriptionCheckout(
         req.tenantId!,

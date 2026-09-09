@@ -1,4 +1,4 @@
-import type { Tenant } from "./schema";
+import type { Plan, Tenant } from "./schema";
 
 export interface AuthenticatedPrincipal {
   tenantId?: string;
@@ -22,6 +22,14 @@ export interface PublicTenantConfig {
   home_layout: string;
   tabs: Tenant["tabs"];
   config_version: number;
+  plans: Array<{
+    id: string;
+    name: string;
+    description: string | null;
+    price_cents: number;
+    billing_cadence: Plan["billingCadence"];
+    benefits: Plan["benefits"];
+  }>;
   locations: Array<{
     id: string;
     name: string;

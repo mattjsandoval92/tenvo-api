@@ -59,6 +59,7 @@ export type JsonObject = Record<string, unknown>;
 export type PlanBenefit = {
   key: string;
   label: string;
+  kind?: string;
   type?: string;
   quantity?: number;
   period?: string;

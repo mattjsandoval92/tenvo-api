@@ -1,0 +1,29 @@
+Get this to a demo-able state. Run every command yourself, no subagents. Nothing may drop or overwrite existing data.
+
+1. Fix the blank dashboard. CORS middleware runs before express.static, so browser requests to /admin/ and /admin/assets/* get 403 while curl (no Origin header) gets 200. Fix by mounting order: move the /admin static handler and the /admin/* SPA fallback above the CORS middleware. Do not widen the CORS allowlist — that treats a mounting bug as a policy change. Print the middleware chain before and after.
+
+2. Free tier support. A plan with price_cents: 0 must be joinable without Stripe: POST /api/memberships/subscribe creates the membership directly with payment_source: 'comp', issues entitlements, and returns success rather than a Checkout URL. Paid plans are unchanged.
+
+3. Seed Hammer's real tier structure, replacing the placeholder plans on hammer-burger:
+
+Mug Club — free, monthly cadence, price_cents: 0:
+
+{ key: "pour", label: "Larger pour", kind: "standing", type: "flag" }
+{ key: "member_discount", label: "10% off", kind: "standing", type: "percent_discount", value: 10 }
+
+VIP — price_cents: 1500, monthly:
+
+{ key: "pour", label: "Larger pour", kind: "standing", type: "flag" }
+{ key: "special", label: "Monthly special burger", kind: "countable", quantity: 1, period: "month" }
+{ key: "merch", label: "Exclusive merch access", kind: "standing", type: "flag" }
+{ key: "member_discount", label: "15% off", kind: "standing", type: "percent_discount", value: 15 }
+
+VIP Annual — price_cents: 15000, annual: same as VIP plus
+
+{ key: "anniversary", label: "Free item on your anniversary", kind: "countable", quantity: 1, period: "year" }
+
+4. Demo credentials. Ensure hammer-burger has a staff user with role owner and a known email, plus a seeded member with an active VIP membership, current entitlements, and a pass. Print the staff email, the member's email, and the member's pass public_id. Tell me how to set or reset the staff password and PIN through the dashboard rather than printing them.
+
+5. Gate. Print raw output showing /admin/ and both asset files return 200 with an Origin header set to the production origin, and that GET /api/tenant/hammer-burger returns the three plans.
+
+Then republish.

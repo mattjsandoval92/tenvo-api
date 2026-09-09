@@ -538,6 +538,21 @@ router.post("/admin/staff/:id/reset-pin", requireStaff("owner"), async (req: Ten
   res.status(204).end();
 });
 
+router.post("/admin/staff/:id/reset-password", requireStaff("owner"), async (req: TenantRequest, res): Promise<void> => {
+  const parsed = z.object({ password: z.string().min(12).max(200) }).safeParse(req.body);
+  if (!parsed.success) return invalid(res, parsed.error.flatten());
+  const [staff] = await db.update(staffUsers).set({
+    passwordHash: await bcrypt.hash(parsed.data.password, 12),
+  }).where(
+    and(eq(staffUsers.id, idParam(req.params.id)), eq(staffUsers.tenantId, req.tenantId!)),
+  ).returning({ id: staffUsers.id });
+  if (!staff) {
+    res.status(404).json({ error: "STAFF_NOT_FOUND", message: "Staff user not found." });
+    return;
+  }
+  res.status(204).end();
+});
+
 router.get("/admin/settings", requireStaff("manager"), async (req: TenantRequest, res): Promise<void> => {
   const tenant = await db.query.tenants.findFirst({ where: eq(tenants.id, req.tenantId!) });
   if (!tenant) {
