@@ -12,6 +12,7 @@ import {
   Users,
 } from "lucide-react";
 import { LocationsPanel, MembersPanel, PlansPanel, ReportsPanel, SettingsPanel, StaffPanel } from "./Phase4Panels";
+import { BrandPanel } from "./BrandPanel";
 
 type Staff = { id: string; name: string; role: string };
 type Session = { staff: Staff; tenantId: string | null };
@@ -156,7 +157,7 @@ export function App() {
     active === "plans" ? <PlansPanel /> :
     active === "locations" ? <LocationsPanel /> :
     active === "staff" ? <StaffPanel /> :
-    active === "brand" ? <Placeholder title="Brand manager" description="Edit draft tokens, preview the member experience, and publish an accessible theme." /> :
+    active === "brand" ? <BrandPanel /> :
     active === "settings" ? <SettingsPanel /> :
     <section className="metric-grid"><div className="metric"><span>Active memberships</span><strong>—</strong><small>Connect reporting data</small></div><div className="metric"><span>Redemptions this month</span><strong>—</strong><small>Tenant scoped</small></div><div className="metric"><span>Revenue</span><strong>—</strong><small>Connected Stripe account</small></div></section>;
 

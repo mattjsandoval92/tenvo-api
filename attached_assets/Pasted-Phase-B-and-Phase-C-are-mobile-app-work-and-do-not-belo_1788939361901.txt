@@ -1,0 +1,17 @@
+Phase B and Phase C are mobile-app work and do not belong in this repository. Ignore them. Proceed with Phase 0f, the brand manager, which lives inside the Phase 4 admin dashboard. Run every command yourself, no subagents. Nothing may drop or overwrite existing tables or data.
+
+Asset storage. Add Replit Object Storage. POST /api/admin/assets (requireStaff), multipart, accepting logoMark, logoWord, passArt, heroImage. Validate by sniffing actual file content, never the declared MIME type or extension. Accept PNG, JPEG, WebP, SVG, cap 5MB.
+
+Sanitize every SVG before storing it. SVG is executable — strip <script>, all on* attributes, <foreignObject>, and external references. Generate 1x, 2x, 3x raster variants for logos and a downscaled passArt. Store under tenants/<tenantId>/<assetKind>/<contentHash>.<ext>, served from a CDN-cacheable path so a new upload never collides with a cached old one.
+
+Draft and publish. Add tenants.draft_tokens jsonb. Admin edits write to draft. A Publish action validates, copies draft to brand_tokens, and increments config_version. Confirm a publish invalidates the existing ETag and reaches a client within 60 seconds. Add GET /api/admin/tenant/preview returning draft config.
+
+Contrast blocks publish. Reject if any pair falls below 4.5:1 for body or 3:1 for large text, unless an owner overrides with a reason recorded to admin_audit_logs. Return the specific failing pairs, not a generic error.
+
+Brand tab in the dashboard: live phone preview beside the controls rendering home, pass, and a tier card from draft tokens; color pickers for the six overridable brand colors each showing computed contrast with a warning below threshold, onPrimary: auto showing its computed value greyed out; logo upload previewed on light and dark; display and body font from an allowed list (Switzer, Anton, Inter, Playfair Display, Space Mono), never free text; radius and card radius as segmented controls from the token scale; three preset themes (dark and bold, light and clean, warm and muted); a draft banner with Publish and Discard.
+
+App icon handoff. POST /api/admin/assets/app-icon takes a 1024×1024 PNG and returns a zip of the iOS and Android icon set plus splash assets, noting that applying it requires a rebuild and store submission.
+
+Gate: print the stored file contents of an SVG uploaded with a <script> tag, showing the script actually removed. Show a theme failing contrast cannot be published without an owner override, that the override writes an audit row with its reason, and that publishing increments config_version.
+
+Then republish.

@@ -6,6 +6,7 @@ import membershipRouter from "./membership";
 import stripeBillingRouter from "./stripe-billing";
 import adminContentRouter from "./admin-content";
 import adminOperationsRouter from "./admin-operations";
+import adminBrandRouter from "./admin-brand";
 
 const router: IRouter = Router();
 
@@ -16,5 +17,6 @@ router.use(membershipRouter);
 router.use(stripeBillingRouter);
 router.use(adminContentRouter);
 router.use(adminOperationsRouter);
+router.use(adminBrandRouter);
 
 export default router;
