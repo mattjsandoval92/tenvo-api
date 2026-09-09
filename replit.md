@@ -1,6 +1,8 @@
-# Multi-Tenant Membership API
+# Tenvo Multi-Tenant Operations
 
-An Express API foundation for serving isolated membership experiences to multiple tenant organizations.
+The Express API and staff dashboard for operating isolated membership programs across multiple tenant organizations.
+
+This Repl owns the multi-tenant Tenvo API and staff dashboard only. Customer-facing membership apps, including Hammer Burger's member experience, live in separate Repls and must not be recreated as artifacts here.
 
 ## Run & Operate
 
@@ -54,7 +56,7 @@ An Express API foundation for serving isolated membership experiences to multipl
 
 ## Product
 
-The API currently provides the tenancy foundation for a future membership platform: tenant-specific branding and vocabulary, active locations with schedules, scoped member storage, and a provider-neutral POS boundary. It intentionally does not include product features or local authentication yet.
+Tenvo provides tenant administration, staff and member authentication, membership plans, entitlements, passes, operational redemption, reporting, branding, and a provider-neutral POS boundary. Skytab/Shift4 remains authoritative for ordering, gift cards, and broad loyalty.
 
 ## User preferences
 

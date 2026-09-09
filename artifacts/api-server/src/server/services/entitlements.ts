@@ -217,7 +217,29 @@ export async function redeem(tenantId: string, input: RedeemInput): Promise<Rede
         ${input.source ?? "manual"}
       ) RETURNING *
     `);
-    return { ok: true, redemption: rows<Record<string, unknown>>(inserted)[0]! };
+    const redemption = rows<Record<string, unknown>>(inserted)[0]!;
+    // Keep the audit entry in the redemption transaction.  The idempotency
+    // advisory lock means a replay observes the existing redemption above and
+    // cannot create a second audit row.
+    await tx.execute(sql`
+      INSERT INTO admin_audit_logs
+        (tenant_id, staff_user_id, action, entity_type, entity_id, details)
+      VALUES (
+        ${tenantId}, ${input.staffUserId ?? null}, 'redemption.completed',
+        'redemption', ${redemption.id}::uuid,
+        ${JSON.stringify({
+          tenantId,
+          memberId: membership.member_id,
+          membershipId: input.membershipId,
+          locationId: input.locationId,
+          benefitKey: input.benefitKey,
+          quantity: input.quantity,
+          source: input.source ?? "manual",
+          idempotencyKey: input.idempotencyKey,
+        })}::jsonb
+      )
+    `);
+    return { ok: true, redemption };
   });
 }
 

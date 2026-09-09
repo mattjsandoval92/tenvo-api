@@ -2,7 +2,7 @@ import { Router, type IRouter } from "express";
 import { asc, eq } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { db } from "@workspace/db";
-import { memberSessions, staffUsers, tenants } from "@workspace/db/schema";
+import { adminAuditLogs, memberSessions, staffUsers, tenants } from "@workspace/db/schema";
 import { requireMember, requireStaff, type AuthenticatedMemberRequest } from "../middlewares/auth";
 import {
   clientIp,
@@ -165,6 +165,14 @@ router.post("/staff/switch-tenant", requireStaff("platform_admin"), async (req: 
     return;
   }
   req.session.staffTenantId = tenant.id;
+  await db.insert(adminAuditLogs).values({
+    tenantId: tenant.id,
+    staffUserId: req.session.staffUserId!,
+    action: "tenant.switched",
+    entityType: "tenant",
+    entityId: tenant.id,
+    details: { tenantId: tenant.id, source: "platform_admin_switch" },
+  });
   res.status(204).end();
 });
 

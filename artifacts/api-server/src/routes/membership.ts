@@ -175,10 +175,23 @@ router.get("/staff/member-lookup", requireStaff(), async (req: TenantRequest, re
         periodEnd: entitlement.periodEnd,
       }))
     : [];
+  const recentRedemptionsResult = await db.execute(sql`
+    SELECT r.id, r.membership_id AS "membershipId", r.benefit_key AS "benefitKey",
+      r.quantity, r.redeemed_at AS "redeemedAt", r.source, r.idempotency_key AS "idempotencyKey",
+      l.id AS "locationId", l.name AS "locationName",
+      s.id AS "staffId", s.name AS "staffName"
+    FROM redemptions r
+    LEFT JOIN locations l ON l.id = r.location_id AND l.tenant_id = r.tenant_id
+    LEFT JOIN staff_users s ON s.id = r.staff_user_id AND s.tenant_id = r.tenant_id
+    WHERE r.tenant_id = ${req.tenantId!} AND r.member_id = ${member.id}
+    ORDER BY r.redeemed_at DESC
+    LIMIT 20
+  `);
   res.json({
     member,
     membership: membership ? { ...membership, benefits: undefined } : null,
     entitlements,
+    recentRedemptions: rows<Record<string, unknown>>(recentRedemptionsResult),
   });
 });
 

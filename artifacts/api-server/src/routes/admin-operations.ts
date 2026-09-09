@@ -591,6 +591,30 @@ router.get("/admin/reports/:report", requireStaff("manager"), async (req: Tenant
   const range = dateRange(req, res);
   if (!range) return;
   const report = idParam(req.params.report);
+  const locationId = typeof req.query.locationId === "string" ? req.query.locationId : undefined;
+  const benefitKey = typeof req.query.benefitKey === "string" ? req.query.benefitKey.trim() : undefined;
+  const status = typeof req.query.status === "string" ? req.query.status.trim() : undefined;
+  const expiringDaysRaw = typeof req.query.expiringDays === "string" ? Number(req.query.expiringDays) : undefined;
+  if (locationId && !uuid.safeParse(locationId).success) {
+    invalid(res, { locationId: "Must be a UUID." });
+    return;
+  }
+  if (benefitKey && !/^[a-z0-9_-]{1,80}$/.test(benefitKey)) {
+    invalid(res, { benefitKey: "Must be a valid benefit key." });
+    return;
+  }
+  if (status && !["active", "canceled", "past_due", "expired"].includes(status)) {
+    invalid(res, { status: "Unsupported membership status." });
+    return;
+  }
+  if (expiringDaysRaw !== undefined &&
+      (!Number.isInteger(expiringDaysRaw) || expiringDaysRaw < 0 || expiringDaysRaw > 3650)) {
+    invalid(res, { expiringDays: "Must be an integer from 0 to 3650." });
+    return;
+  }
+  const locationFilter = locationId ? sql` AND r.location_id = ${locationId}` : sql``;
+  const benefitFilter = benefitKey ? sql` AND r.benefit_key = ${benefitKey}` : sql``;
+  const membershipStatusFilter = status ? sql` AND ms.status = ${status}` : sql``;
   let result;
   if (report === "active-memberships") {
     result = await db.execute(sql`
@@ -616,7 +640,8 @@ router.get("/admin/reports/:report", requireStaff("manager"), async (req: Tenant
   } else if (report === "redemptions-by-benefit") {
     result = await db.execute(sql`
       SELECT benefit_key, count(*)::int AS redemption_count, sum(quantity)::int AS quantity
-      FROM redemptions WHERE tenant_id = ${req.tenantId!} AND redeemed_at BETWEEN ${range.start} AND ${range.end}
+      FROM redemptions r WHERE r.tenant_id = ${req.tenantId!} AND r.redeemed_at BETWEEN ${range.start} AND ${range.end}
+        ${locationFilter} ${benefitFilter}
       GROUP BY benefit_key ORDER BY redemption_count DESC, benefit_key
     `);
   } else if (report === "redemption-cost") {
@@ -625,6 +650,7 @@ router.get("/admin/reports/:report", requireStaff("manager"), async (req: Tenant
         0::int AS estimated_cost_cents
       FROM redemptions r
       WHERE r.tenant_id = ${req.tenantId!} AND r.redeemed_at BETWEEN ${range.start} AND ${range.end}
+        ${locationFilter} ${benefitFilter}
       GROUP BY r.benefit_key ORDER BY redemption_count DESC, r.benefit_key
     `);
   } else if (report === "visits-by-location") {
@@ -659,6 +685,42 @@ router.get("/admin/reports/:report", requireStaff("manager"), async (req: Tenant
       GROUP BY m.id, m.name, m.email
       HAVING max(r.redeemed_at) IS NULL OR max(r.redeemed_at) < ${cutoff}
       ORDER BY last_redemption_at ASC NULLS FIRST, m.name
+    `);
+  } else if (report === "recent-redemptions") {
+    result = await db.execute(sql`
+      SELECT r.id AS redemption_id, r.redeemed_at, r.member_id, m.name AS member_name,
+        r.membership_id, r.location_id, l.name AS location_name, r.benefit_key,
+        r.quantity, r.source, r.idempotency_key, r.staff_user_id, s.name AS staff_name
+      FROM redemptions r
+      JOIN members m ON m.id = r.member_id AND m.tenant_id = r.tenant_id
+      LEFT JOIN locations l ON l.id = r.location_id AND l.tenant_id = r.tenant_id
+      LEFT JOIN staff_users s ON s.id = r.staff_user_id AND s.tenant_id = r.tenant_id
+      WHERE r.tenant_id = ${req.tenantId!} AND r.redeemed_at BETWEEN ${range.start} AND ${range.end}
+        ${locationFilter} ${benefitFilter}
+      ORDER BY r.redeemed_at DESC, r.id DESC
+    `);
+  } else if (report === "memberships-by-status") {
+    result = await db.execute(sql`
+      SELECT ms.status, count(*)::int AS membership_count
+      FROM memberships ms
+      WHERE ms.tenant_id = ${req.tenantId!}
+        AND ms.created_at BETWEEN ${range.start} AND ${range.end}
+        ${membershipStatusFilter}
+      GROUP BY ms.status ORDER BY ms.status
+    `);
+  } else if (report === "expiring-memberships") {
+    const days = expiringDaysRaw ?? 30;
+    const until = new Date(range.end.getTime() + days * 86_400_000);
+    result = await db.execute(sql`
+      SELECT ms.id AS membership_id, ms.member_id, m.name AS member_name, m.email,
+        ms.status, ms.current_period_end, p.id AS plan_id, p.name AS plan_name
+      FROM memberships ms
+      JOIN members m ON m.id = ms.member_id AND m.tenant_id = ms.tenant_id
+      JOIN plans p ON p.id = ms.plan_id AND p.tenant_id = ms.tenant_id
+      WHERE ms.tenant_id = ${req.tenantId!}
+        AND ms.current_period_end BETWEEN ${range.start} AND ${until}
+        ${membershipStatusFilter}
+      ORDER BY ms.current_period_end ASC, m.name
     `);
   } else {
     res.status(404).json({ error: "REPORT_NOT_FOUND", message: "Report not found." });
