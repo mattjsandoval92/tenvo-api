@@ -75,6 +75,113 @@ router.post("/staff/redeem", requireStaff(), async (req: TenantRequest, res) => 
   res.status(result.ok ? 200 : 409).json(result);
 });
 
+router.get("/staff/locations", requireStaff(), async (req: TenantRequest, res) => {
+  const result = await db.execute(sql`
+    SELECT id, name, kind, true AS active
+    FROM locations
+    WHERE tenant_id = ${req.tenantId!} AND active = true
+    ORDER BY sort_order, name
+  `);
+  res.json({ locations: rows<Record<string, unknown>>(result) });
+});
+
+router.get("/staff/member-lookup", requireStaff(), async (req: TenantRequest, res) => {
+  const query = typeof req.query.q === "string" ? req.query.q.trim() : "";
+  if (!query) {
+    res.status(400).json({ error: "INVALID_REQUEST", message: "A phone number, email, or pass ID is required." });
+    return;
+  }
+  const memberResult = await db.execute(sql`
+    SELECT
+      m.id,
+      m.name,
+      m.email,
+      m.phone,
+      m.status,
+      p.public_id AS "publicId"
+    FROM members m
+    LEFT JOIN passes p ON p.member_id = m.id AND p.tenant_id = m.tenant_id
+    WHERE m.tenant_id = ${req.tenantId!}
+      AND (
+        lower(COALESCE(m.email, '')) = lower(${query})
+        OR (
+          regexp_replace(${query}, '[^0-9]', '', 'g') <> ''
+          AND regexp_replace(COALESCE(m.phone, ''), '[^0-9]', '', 'g') = regexp_replace(${query}, '[^0-9]', '', 'g')
+        )
+        OR lower(COALESCE(p.public_id, '')) = lower(${query})
+      )
+    LIMIT 1
+  `);
+  const member = rows<{
+    id: string;
+    name: string;
+    email: string | null;
+    phone: string | null;
+    status: string;
+    publicId: string | null;
+  }>(memberResult)[0];
+  if (!member) {
+    res.status(404).json({ error: "MEMBER_NOT_FOUND", message: "No member matched that phone number, email, or pass ID." });
+    return;
+  }
+  const membershipResult = await db.execute(sql`
+    SELECT
+      ms.id,
+      ms.status,
+      ms.current_period_start AS "currentPeriodStart",
+      ms.current_period_end AS "currentPeriodEnd",
+      p.name AS "planName",
+      p.benefits
+    FROM memberships ms
+    JOIN plans p ON p.id = ms.plan_id AND p.tenant_id = ms.tenant_id
+    WHERE ms.tenant_id = ${req.tenantId!} AND ms.member_id = ${member.id}
+    ORDER BY (ms.status = 'active') DESC, ms.current_period_end DESC
+    LIMIT 1
+  `);
+  const membership = rows<{
+    id: string;
+    status: string;
+    currentPeriodStart: Date;
+    currentPeriodEnd: Date;
+    planName: string;
+    benefits: Array<{ key: string; quantity?: number }>;
+  }>(membershipResult)[0] ?? null;
+  const entitlementResult = membership
+    ? await db.execute(sql`
+        SELECT
+          id,
+          period_start AS "periodStart",
+          period_end AS "periodEnd",
+          balances
+        FROM entitlements
+        WHERE tenant_id = ${req.tenantId!} AND membership_id = ${membership.id}
+        ORDER BY period_end DESC
+        LIMIT 1
+      `)
+    : { rows: [] };
+  const entitlement = rows<{
+    id: string;
+    periodStart: Date;
+    periodEnd: Date;
+    balances: Record<string, { remaining: number }>;
+  }>(entitlementResult)[0];
+  const entitlements = entitlement
+    ? Object.entries(entitlement.balances).map(([benefitKey, balance]) => ({
+        id: `${entitlement.id}:${benefitKey}`,
+        benefitKey,
+        quantityTotal: membership?.benefits.find((benefit) => benefit.key === benefitKey)?.quantity ?? balance.remaining,
+        quantityRemaining: balance.remaining,
+        periodStart: entitlement.periodStart,
+        periodEnd: entitlement.periodEnd,
+      }))
+    : [];
+  res.json({
+    member,
+    membership: membership ? { ...membership, benefits: undefined } : null,
+    entitlements,
+  });
+});
+
 router.get("/staff/pass/:publicId", requireStaff(), async (req: TenantRequest, res) => {
   const result = await db.execute(sql`
     SELECT p.*, m.id AS membership_id, m.status AS membership_status

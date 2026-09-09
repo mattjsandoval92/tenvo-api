@@ -180,6 +180,32 @@ describe("Phase 4 tenant isolation and report performance", () => {
     expect(await bcrypt.compare(nextPin, hashes.pin_hash)).toBe(true);
   });
 
+  it("looks up only tenant members and returns redeemable benefit balances", async () => {
+    const response = await agent
+      .get("/api/staff/member-lookup")
+      .query({ q: `report-${suffix}@example.test` })
+      .expect(200);
+
+    expect(response.body.member.id).toBe(memberA);
+    expect(response.body.membership.planName).toBe(`Report plan ${suffix}`);
+    expect(response.body.entitlements).toEqual([
+      expect.objectContaining({
+        benefitKey: "performance_key",
+        quantityTotal: 10,
+        quantityRemaining: 10,
+      }),
+    ]);
+
+    await agent
+      .get("/api/staff/member-lookup")
+      .query({ q: `member-b-${suffix}@example.test` })
+      .expect(404);
+
+    const locationsResponse = await agent.get("/api/staff/locations").expect(200);
+    expect(locationsResponse.body.locations).toHaveLength(1);
+    expect(locationsResponse.body.locations[0].id).not.toBe(locationB);
+  });
+
   it("exports correct CSV headers and row count for a date range", async () => {
     const response = await agent
       .get("/api/admin/reports/visits-by-location")

@@ -8,6 +8,7 @@ import {
   MapPin,
   Menu,
   RefreshCw,
+  ScanLine,
   Search,
   ShieldCheck,
   Users,
@@ -63,10 +64,16 @@ type TeamMember = {
   active: boolean;
   lastLoginAt: string | null;
 };
-type ViewKey = 'overview' | 'members' | 'plans' | 'locations' | 'staff';
+type LookupResult = {
+  member: { id: string; name: string; email: string | null; phone: string | null; status: string; publicId: string | null };
+  membership: { id: string; status: string; planName: string; currentPeriodEnd: string } | null;
+  entitlements: Array<{ id: string; benefitKey: string; quantityTotal: number; quantityRemaining: number; periodEnd: string }>;
+};
+type ViewKey = 'overview' | 'redeem' | 'members' | 'plans' | 'locations' | 'staff';
 
 const navigation = [
   { key: 'overview' as const, label: 'Overview', icon: LayoutDashboard },
+  { key: 'redeem' as const, label: 'Lookup & redeem', icon: ScanLine },
   { key: 'members' as const, label: 'Members', icon: Users },
   { key: 'plans' as const, label: 'Plans', icon: CreditCard },
   { key: 'locations' as const, label: 'Locations', icon: MapPin },
@@ -179,7 +186,7 @@ function EmptyRow({ colSpan, message }: { colSpan: number; message: string }) {
 }
 
 function Dashboard({ session, onLogout }: { session: StaffSession; onLogout: () => void }) {
-  const [view, setView] = useState<ViewKey>('overview');
+  const [view, setView] = useState<ViewKey>(session.staff.role === 'staff' ? 'redeem' : 'overview');
   const [menuOpen, setMenuOpen] = useState(false);
   const [members, setMembers] = useState<Member[]>([]);
   const [plans, setPlans] = useState<Plan[]>([]);
@@ -193,6 +200,11 @@ function Dashboard({ session, onLogout }: { session: StaffSession; onLogout: () 
     setLoading(true);
     setError('');
     try {
+      if (session.staff.role === 'staff') {
+        const locationData = await api<{ locations: Location[] }>('/api/staff/locations');
+        setLocations(locationData.locations);
+        return;
+      }
       const [memberData, planData, locationData, staffData] = await Promise.all([
         api<{ members: Member[] }>(`/api/admin/members?q=${encodeURIComponent(query)}`),
         api<{ plans: Plan[] }>('/api/admin/plans'),
@@ -208,7 +220,7 @@ function Dashboard({ session, onLogout }: { session: StaffSession; onLogout: () 
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [session.staff.role]);
 
   useEffect(() => { void load(); }, [load]);
   const title = navigation.find((item) => item.key === view)?.label || 'Overview';
@@ -236,12 +248,15 @@ function Dashboard({ session, onLogout }: { session: StaffSession; onLogout: () 
     { label: 'Locations', value: locations.filter((location) => location.active).length, detail: 'Operating locations', icon: MapPin },
     { label: 'Team members', value: staff.filter((member) => member.active).length, detail: 'Active staff accounts', icon: ShieldCheck },
   ];
+  const visibleNavigation = session.staff.role === 'staff'
+    ? navigation.filter((item) => item.key === 'redeem')
+    : navigation;
 
   return (
     <div className="app-shell">
       <aside className={menuOpen ? 'sidebar sidebar-open' : 'sidebar'}>
         <div className="sidebar-head"><div className="brand-mark">T</div><div><strong>TENVO</strong><small>Operations</small></div><button className="mobile-close" onClick={() => setMenuOpen(false)}><X /></button></div>
-        <nav>{navigation.map(({ key, label, icon: Icon }) => <button key={key} className={view === key ? 'nav-item active' : 'nav-item'} onClick={() => navigate(key)}><Icon />{label}</button>)}</nav>
+        <nav>{visibleNavigation.map(({ key, label, icon: Icon }) => <button key={key} className={view === key ? 'nav-item active' : 'nav-item'} onClick={() => navigate(key)}><Icon />{label}</button>)}</nav>
         <div className="sidebar-user"><div className="avatar">{initials}</div><div><strong>{session.staff.name}</strong><small>{session.staff.role.replace('_', ' ')}</small></div><button onClick={logout} aria-label="Sign out"><LogOut /></button></div>
       </aside>
       {menuOpen && <button className="mobile-overlay" onClick={() => setMenuOpen(false)} aria-label="Close navigation" />}
@@ -255,6 +270,7 @@ function Dashboard({ session, onLogout }: { session: StaffSession; onLogout: () 
         </header>
         <div className="content">
           {error && <div className="error-banner" role="alert">{error}<Button variant="outline" size="sm" onClick={() => void load()}>Try again</Button></div>}
+          {view === 'redeem' && <RedemptionPanel locations={locations} />}
           {view === 'overview' && <>
             <section className="metrics">{metrics.map(({ label, value, detail, icon: Icon }) => <Card key={label} className="metric-card"><CardContent><div className="metric-icon"><Icon /></div><p>{label}</p><strong>{loading ? '—' : value}</strong><small>{detail}</small></CardContent></Card>)}</section>
             <section className="overview-grid">
@@ -268,6 +284,95 @@ function Dashboard({ session, onLogout }: { session: StaffSession; onLogout: () 
           {view === 'staff' && <DataCard title="Staff" description="People with access to this tenant"><Table><TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Email</TableHead><TableHead>Role</TableHead><TableHead>Last login</TableHead><TableHead>Status</TableHead></TableRow></TableHeader><TableBody>{staff.map((person) => <TableRow key={person.id}><TableCell className="strong-cell">{person.name}</TableCell><TableCell>{person.email}</TableCell><TableCell className="capitalize">{person.role.replace('_', ' ')}</TableCell><TableCell>{person.lastLoginAt ? new Date(person.lastLoginAt).toLocaleDateString() : 'Never'}</TableCell><TableCell><StatusBadge active={person.active} /></TableCell></TableRow>)}{!loading && staff.length === 0 && <EmptyRow colSpan={5} message="No staff accounts found." />}</TableBody></Table></DataCard>}
         </div>
       </main>
+    </div>
+  );
+}
+
+function RedemptionPanel({ locations }: { locations: Location[] }) {
+  const [query, setQuery] = useState('');
+  const [locationId, setLocationId] = useState('');
+  const [result, setResult] = useState<LookupResult | null>(null);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [busyKey, setBusyKey] = useState('');
+
+  useEffect(() => {
+    if (!locationId && locations[0]) setLocationId(locations[0].id);
+  }, [locationId, locations]);
+
+  async function lookup(event?: FormEvent) {
+    event?.preventDefault();
+    if (!query.trim()) return;
+    setError('');
+    setMessage('');
+    try {
+      setResult(await api<LookupResult>(`/api/staff/member-lookup?q=${encodeURIComponent(query.trim())}`));
+    } catch (cause) {
+      setResult(null);
+      setError(cause instanceof Error ? cause.message : 'Member lookup failed.');
+    }
+  }
+
+  async function redeemBenefit(benefitKey: string) {
+    if (!result?.membership || !locationId) return;
+    setBusyKey(benefitKey);
+    setError('');
+    setMessage('');
+    try {
+      await api('/api/staff/redeem', {
+        method: 'POST',
+        body: JSON.stringify({
+          membershipId: result.membership.id,
+          benefitKey,
+          quantity: 1,
+          locationId,
+          idempotencyKey: crypto.randomUUID(),
+          source: 'manual',
+        }),
+      });
+      setMessage(`${benefitKey.replaceAll('_', ' ')} redeemed successfully.`);
+      await lookup();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Redemption failed.');
+    } finally {
+      setBusyKey('');
+    }
+  }
+
+  return (
+    <div className="redemption-grid">
+      <Card>
+        <CardHeader><CardTitle>Find a member</CardTitle><CardDescription>Search by phone, email, or scan a member pass ID.</CardDescription></CardHeader>
+        <CardContent>
+          <form className="lookup-form" onSubmit={lookup}>
+            <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Phone, email, or pass ID" aria-label="Member lookup" />
+            <Button type="submit"><Search />Find member</Button>
+          </form>
+          <label className="location-select">Redemption location
+            <select value={locationId} onChange={(event) => setLocationId(event.target.value)}>
+              <option value="">Select a location</option>
+              {locations.filter((location) => location.active).map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}
+            </select>
+          </label>
+          {error && <p className="form-error">{error}</p>}
+          {message && <p className="success-banner">{message}</p>}
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader><CardTitle>{result ? result.member.name : 'Member benefits'}</CardTitle><CardDescription>{result ? `${result.membership?.planName || 'No active plan'} · ${result.member.phone || result.member.email || 'No contact details'}` : 'Member benefit balances appear here after lookup.'}</CardDescription></CardHeader>
+        <CardContent className="benefit-stack">
+          {result?.entitlements.map((entitlement) => (
+            <div className="benefit-row" key={entitlement.id}>
+              <div><strong>{entitlement.benefitKey.replaceAll('_', ' ')}</strong><small>{entitlement.quantityRemaining} of {entitlement.quantityTotal} remaining</small></div>
+              <Button size="sm" disabled={!locationId || entitlement.quantityRemaining < 1 || busyKey === entitlement.benefitKey} onClick={() => void redeemBenefit(entitlement.benefitKey)}>
+                {busyKey === entitlement.benefitKey ? 'Redeeming…' : entitlement.quantityRemaining < 1 ? 'Used' : 'Redeem'}
+              </Button>
+            </div>
+          ))}
+          {result && result.entitlements.length === 0 && <p className="empty-copy">No benefits are available for this membership.</p>}
+          {!result && <div className="lookup-empty"><ScanLine /><p>Ready for phone lookup or pass scan.</p></div>}
+        </CardContent>
+      </Card>
     </div>
   );
 }

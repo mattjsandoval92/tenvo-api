@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/hammer-member-app/"
+title = "Hammer Membership"
+description = "A customer-facing Hammer Burger membership web app for secure sign-in, Mug Club and VIP status, available benefits, QR member pass, and redemption history, backed by the existing Tenvo API."
+version = "1.0.0"
+id = "artifacts/hammer-member-app"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/hammer-member-app/" ]
+localPort = 25621
+
+[services.development]
+run = "pnpm --filter @workspace/hammer-member-app run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/hammer-member-app", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/hammer-member-app/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "25621"
+BASE_PATH = "/hammer-member-app/"
