@@ -1,6 +1,5 @@
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import bcrypt from "bcryptjs";
-import nodemailer, { type Transporter } from "nodemailer";
 import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { db } from "@workspace/db";
 import {
@@ -28,35 +27,43 @@ export function isDevEchoAuthCodeEnabled(): boolean {
   return process.env.DEV_ECHO_AUTH_CODE === "true" && process.env.NODE_ENV !== "production";
 }
 
-function smtpMailer(): MemberMailer {
-  const host = process.env.SMTP_HOST;
-  const from = process.env.SMTP_FROM;
-  if (!host || !from) {
-    throw new Error("SMTP is not configured");
+type ResendSendResponse = {
+  id?: string;
+  message?: string;
+  name?: string;
+};
+
+function resendMailer(): MemberMailer {
+  const apiKey = process.env.RESEND_API_KEY;
+  const from = process.env.MAIL_FROM;
+  if (!apiKey || !from) {
+    throw new Error("Resend email delivery is not configured");
   }
-  const transporter: Transporter = nodemailer.createTransport({
-    host,
-    port: Number(process.env.SMTP_PORT ?? 587),
-    secure: process.env.SMTP_SECURE === "true",
-    auth:
-      process.env.SMTP_USER && process.env.SMTP_PASS
-        ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
-        : undefined,
-  });
   return {
     async sendCode(email, code) {
-      await transporter.sendMail({
-        from,
-        to: email,
-        subject: "Your sign-in code",
-        text: `Your sign-in code is ${code}. It expires in 10 minutes.`,
+      const response = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from,
+          to: [email],
+          subject: "Your Tenvo sign-in code",
+          text: `Your sign-in code is ${code}. It expires in 10 minutes.`,
+        }),
       });
+      const result = (await response.json()) as ResendSendResponse;
+      if (!response.ok || !result.id) {
+        throw new Error(`Resend rejected the email request (${response.status}): ${result.message ?? result.name ?? "unknown error"}`);
+      }
     },
   };
 }
 
 function mailer(): MemberMailer {
-  return testMailer ?? smtpMailer();
+  return testMailer ?? resendMailer();
 }
 
 export function normalizeEmail(value: unknown): string | undefined {
