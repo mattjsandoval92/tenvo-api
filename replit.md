@@ -65,6 +65,8 @@ No additional preferences recorded.
 - A request must resolve to an active tenant; there is no first-active or default tenant fallback.
 - Run `pnpm --filter @workspace/api-server run seed` after schema setup to load the two sample tenants.
 - Production domains: API at `https://api.tenvo.app`, admin dashboard planned for `https://admin.tenvo.app`, and marketing site planned for `https://tenvo.app`.
+- Known admin routing gap: the admin app has no client-side router, so a deep link such as `/admin/members` loads the SPA but opens the default overview view.
+- Known admin session gap: `/api/admin/session` does not exist and is not used; the admin app checks the current staff session through `/api/staff/me`.
 
 ## Pointers
 

@@ -17,6 +17,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const app: Express = express();
+const adminDist = path.join(path.dirname(fileURLToPath(import.meta.url)), "admin");
 
 app.set("trust proxy", 1);
 
@@ -39,6 +40,17 @@ app.use(
     },
   }),
 );
+
+// The admin shell is public. Authentication and authorization are enforced by
+// the API requests it makes after React loads, not by its static files.
+app.use("/admin", express.static(adminDist, { index: "index.html" }));
+app.get("/admin", (_req, res) => {
+  res.sendFile(path.join(adminDist, "index.html"));
+});
+app.get(/^\/admin\/(?!assets(?:\/|$)).*/, (_req, res) => {
+  res.sendFile(path.join(adminDist, "index.html"));
+});
+
 const allowedOrigins = new Set([
   baseUrls.app,
   baseUrls.admin,
@@ -154,15 +166,6 @@ app.use(
 );
 
 app.use("/api", router);
-
-const adminDist = path.join(path.dirname(fileURLToPath(import.meta.url)), "admin");
-app.use("/admin", express.static(adminDist, { index: "index.html" }));
-app.get("/admin", (_req, res) => {
-  res.sendFile(path.join(adminDist, "index.html"));
-});
-app.get(/^\/admin\/(?!assets(?:\/|$)).*/, (_req, res) => {
-  res.sendFile(path.join(adminDist, "index.html"));
-});
 
 app.use(
   (
