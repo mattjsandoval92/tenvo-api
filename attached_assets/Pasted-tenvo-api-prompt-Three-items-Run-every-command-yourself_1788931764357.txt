@@ -1,0 +1,30 @@
+tenvo-api prompt:
+
+Three items. Run every command yourself, no subagents. Nothing may drop or overwrite existing tables or data.
+
+1. Report current production state. Print raw output of:
+
+curl -s https://multi-tenant-membership-api.replit.app/api/tenant/hammer-burger | head -c 300
+curl -s https://multi-tenant-membership-api.replit.app/api/healthz
+
+Then state whether RUN_SEED_ON_BOOT and ALLOW_DEV_ORIGINS are set to true in the deployment environment, which is separate from workspace Secrets. If either is missing, say so plainly — I will set it.
+
+2. Email delivery. Report whether SMTP is configured and whether POST /api/auth/request-code actually sends mail today. Print the relevant env var names and whether each is set (never the values).
+
+If SMTP is not configured, add a DEV_ECHO_AUTH_CODE environment variable, default false. When it is true and NODE_ENV is not production, POST /api/auth/request-code includes the plaintext code in its response body. Log a loud warning at boot whenever it is enabled, and note in replit.md that it must be false before any real customer uses the app. Do not change the response shape when it is false.
+
+3. Phase 3, Stripe Connect. Skip only if the audit shows webhook_events exists and POST /api/webhooks/stripe is implemented.
+
+Connect Standard. Each tenant connects their own account; funds settle to the tenant, never through the platform. Use the Stripe SDK directly — do not use Replit Integrated Payments.
+
+tenants gains stripe_account_id, stripe_onboarding_complete. plans gains stripe_price_id.
+POST /api/admin/stripe/connect (requireStaff owner) creates a Standard account link with return and refresh URLs built from ADMIN_BASE_URL.
+POST /api/memberships/subscribe (requireMember) creates a Checkout session on the tenant's connected account. Reject clearly if onboarding is incomplete.
+POST /api/webhooks/stripe mounted before any JSON body parser so the raw body is available for signature verification. Verify against both STRIPE_WEBHOOK_SECRET_PLATFORM and STRIPE_WEBHOOK_SECRET_CONNECT. Handle account.updated (set stripe_onboarding_complete from charges_enabled, never from the return URL), checkout.session.completed (create membership, issueEntitlement), invoice.paid (rollPeriod), invoice.payment_failed (past_due), customer.subscription.deleted (canceled).
+webhook_events table with a unique constraint on Stripe event id; exit early on duplicates. If invoice.paid arrives for a membership that does not exist, look up the Stripe subscription and create it.
+POST /api/memberships/cancel cancels at period end; status stays active until current_period_end.
+payment_source of pos and comp keep working. Never store card data. No secret key reaches any client.
+
+Gate: tests proving the same webhook event replayed three times produces one membership and one entitlement; an invoice.paid with no prior checkout.session.completed resolves correctly; cancel mid-period leaves status active until period end. Print raw test output.
+
+Then republish so the Phase 4 schema and this reach production, and print the two curl commands from item 1 again.

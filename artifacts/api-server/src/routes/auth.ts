@@ -29,8 +29,12 @@ router.post("/auth/request-code", resolveTenant, async (req: TenantRequest, res)
   }
   try {
     const outcome = await requestMemberCode(req.tenant.id, email, clientIp(req.ip));
-    if (outcome === "rate_limited") {
+    if (outcome.outcome === "rate_limited") {
       res.status(429).json({ error: "RATE_LIMITED", message: "Too many code requests. Try again later." });
+      return;
+    }
+    if (outcome.code) {
+      res.status(200).json({ status: "ok", code: outcome.code });
       return;
     }
     // A fixed serialized body prevents account enumeration by response differences.

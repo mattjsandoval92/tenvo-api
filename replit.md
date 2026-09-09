@@ -16,6 +16,7 @@ An Express API foundation for serving isolated membership experiences to multipl
 - `ALLOW_DEV_ORIGINS` defaults to `false`. It is temporarily `true` in production so Expo development clients can reach the deployed API; set it to `false` before real customers use the app.
 - `RUN_SEED_ON_BOOT` defaults to `false`. It is temporarily `true` in production to insert missing baseline tenants, locations, and plans; remove it once tenants are created through the admin dashboard.
 - Member email env: `SMTP_HOST`, `SMTP_FROM`; optional `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`
+- `DEV_ECHO_AUTH_CODE` defaults to `false`. When explicitly `true` outside production, member code requests return the plaintext code for development without SMTP. It must be `false` before any real customer uses the app and is always blocked in production.
 
 ## Stack
 

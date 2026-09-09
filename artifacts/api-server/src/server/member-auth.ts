@@ -24,6 +24,10 @@ export function setMemberMailerForTests(mailer?: MemberMailer): void {
   testMailer = mailer;
 }
 
+export function isDevEchoAuthCodeEnabled(): boolean {
+  return process.env.DEV_ECHO_AUTH_CODE === "true" && process.env.NODE_ENV !== "production";
+}
+
 function smtpMailer(): MemberMailer {
   const host = process.env.SMTP_HOST;
   const from = process.env.SMTP_FROM;
@@ -88,12 +92,12 @@ export async function requestMemberCode(
   tenantId: string,
   email: string,
   ip: string,
-): Promise<"ok" | "rate_limited"> {
+): Promise<{ outcome: "ok" | "rate_limited"; code?: string }> {
   const [emailAllowed, ipAllowed] = await Promise.all([
     consumeRateLimit("member_code_email", `${tenantId}:${email}`, 5),
     consumeRateLimit("member_code_ip", ip, 20),
   ]);
-  if (!emailAllowed || !ipAllowed) return "rate_limited";
+  if (!emailAllowed || !ipAllowed) return { outcome: "rate_limited" };
 
   const code = randomInt(0, 1_000_000).toString().padStart(6, "0");
   const codeHash = await bcrypt.hash(code, 12);
@@ -103,8 +107,11 @@ export async function requestMemberCode(
     codeHash,
     expiresAt: new Date(Date.now() + CODE_LIFETIME_MS),
   });
+  if (isDevEchoAuthCodeEnabled()) {
+    return { outcome: "ok", code };
+  }
   await mailer().sendCode(email, code);
-  return "ok";
+  return { outcome: "ok" };
 }
 
 export type VerifyResult =

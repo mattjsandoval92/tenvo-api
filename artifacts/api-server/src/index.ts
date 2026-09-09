@@ -17,6 +17,20 @@ if (Number.isNaN(port) || port <= 0) {
 }
 
 async function start(): Promise<void> {
+  if (process.env.DEV_ECHO_AUTH_CODE === "true") {
+    if (process.env.NODE_ENV === "production") {
+      logger.warn(
+        { event: "dev_echo_auth_code_blocked" },
+        "DEV_ECHO_AUTH_CODE IS SET BUT BLOCKED IN PRODUCTION",
+      );
+    } else {
+      logger.warn(
+        { event: "dev_echo_auth_code_enabled" },
+        "WARNING: DEV_ECHO_AUTH_CODE IS ENABLED; PLAINTEXT AUTH CODES WILL BE RETURNED BY THE API",
+      );
+    }
+  }
+
   if (process.env.RUN_SEED_ON_BOOT === "true") {
     logger.info("Running idempotent baseline seed");
     await seedBaseline();

@@ -15,6 +15,7 @@ const suffix = randomUUID();
 const tenantOne = { slug: `auth-one-${suffix}`, name: "Auth One" };
 const tenantTwo = { slug: `auth-two-${suffix}`, name: "Auth Two" };
 const testIp = `198.51.100.${(Number.parseInt(suffix.slice(0, 2), 16) % 254) + 1}`;
+const echoTestIp = `203.0.113.${(Number.parseInt(suffix.slice(2, 4), 16) % 254) + 1}`;
 let tenantOneId = "";
 let tenantTwoId = "";
 const capturedCodes = new Map<string, string>();
@@ -67,6 +68,7 @@ describe("member authentication tenant isolation", () => {
     setMemberMailerForTests();
     await db.delete(authRateLimits).where(like(authRateLimits.key, `%${suffix}%`));
     await db.delete(authRateLimits).where(eq(authRateLimits.key, testIp));
+    await db.delete(authRateLimits).where(eq(authRateLimits.key, echoTestIp));
     await db.delete(tenants).where(eq(tenants.id, tenantOneId));
     await db.delete(tenants).where(eq(tenants.id, tenantTwoId));
   });
@@ -149,6 +151,28 @@ describe("member authentication tenant isolation", () => {
     expect(real.status).toBe(200);
     expect(fake.status).toBe(200);
     expect(real.text).toBe(fake.text);
+  });
+
+  it("echoes a code only when the development-only switch is enabled", async () => {
+    const previousEcho = process.env.DEV_ECHO_AUTH_CODE;
+    const previousNodeEnv = process.env.NODE_ENV;
+    process.env.DEV_ECHO_AUTH_CODE = "true";
+    process.env.NODE_ENV = "development";
+    try {
+      const response = await request(app)
+        .post("/api/auth/request-code")
+        .set("X-Tenant-Id", tenantOneId)
+        .set("X-Forwarded-For", echoTestIp)
+        .send({ email: email("echo") });
+      expect(response.status).toBe(200);
+      expect(response.body.status).toBe("ok");
+      expect(response.body.code).toMatch(/^\d{6}$/);
+    } finally {
+      if (previousEcho === undefined) delete process.env.DEV_ECHO_AUTH_CODE;
+      else process.env.DEV_ECHO_AUTH_CODE = previousEcho;
+      if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previousNodeEnv;
+    }
   });
 
   it("mounts public slug resolution only on the public tenant route", async () => {
