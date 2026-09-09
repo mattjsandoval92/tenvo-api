@@ -1,20 +1,32 @@
 import type { NextFunction, Response } from "express";
-import { getTenantById } from "./storage";
 import type { TenantRequest } from "./request-context";
 import type { Tenant } from "../shared/schema";
 import { db } from "@workspace/db";
 import { and, eq } from "drizzle-orm";
 import { tenants } from "@workspace/db/schema";
 
-function requestedTenantId(req: TenantRequest): string | undefined {
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function requestedTenantSelector(req: TenantRequest): string | undefined {
   const principalTenantId = req.principal?.tenantId;
   if (principalTenantId) return principalTenantId;
 
   const headerTenantId = req.get("X-Tenant-Id");
-  if (headerTenantId) return headerTenantId;
+  if (headerTenantId?.trim()) return headerTenantId.trim();
 
   const queryTenantId = req.query.tenantId;
-  return typeof queryTenantId === "string" ? queryTenantId : undefined;
+  return typeof queryTenantId === "string" && queryTenantId.trim()
+    ? queryTenantId.trim()
+    : undefined;
+}
+
+async function activeTenantBySelector(selector: string): Promise<Tenant | undefined> {
+  return db.query.tenants.findFirst({
+    where: and(
+      UUID_PATTERN.test(selector) ? eq(tenants.id, selector) : eq(tenants.slug, selector),
+      eq(tenants.status, "active"),
+    ),
+  });
 }
 
 async function activeTenantBySlug(slug: string): Promise<Tenant | undefined> {
@@ -29,10 +41,10 @@ export async function resolveTenant(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const candidateId = requestedTenantId(req);
-    const tenant = candidateId ? await getTenantById(candidateId) : undefined;
+    const selector = requestedTenantSelector(req);
+    const tenant = selector ? await activeTenantBySelector(selector) : undefined;
 
-    if (!tenant || tenant.status !== "active") {
+    if (!tenant) {
       res.status(400).json({
         error: "TENANT_REQUIRED",
         message:

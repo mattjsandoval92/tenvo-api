@@ -95,12 +95,57 @@ describe("member authentication tenant isolation", () => {
     expect(response.status).toBe(403);
   });
 
+  it("resolves an active tenant from a slug header", async () => {
+    const response = await request(app)
+      .post("/api/auth/request-code")
+      .set("X-Tenant-Id", tenantOne.slug)
+      .set("X-Forwarded-For", testIp)
+      .send({ email: email("slug-header") });
+    expect(response.status).toBe(200);
+    expect(capturedCodes.get(email("slug-header"))).toMatch(/^\d{6}$/);
+  });
+
+  it("resolves an active tenant from a UUID header", async () => {
+    const response = await request(app)
+      .post("/api/auth/request-code")
+      .set("X-Tenant-Id", tenantOneId)
+      .set("X-Forwarded-For", testIp)
+      .send({ email: email("uuid-header") });
+    expect(response.status).toBe(200);
+    expect(capturedCodes.get(email("uuid-header"))).toMatch(/^\d{6}$/);
+  });
+
+  it("supports UUID or slug in the tenantId query parameter", async () => {
+    const slugResponse = await request(app)
+      .post(`/api/auth/request-code?tenantId=${tenantOne.slug}`)
+      .set("X-Forwarded-For", testIp)
+      .send({ email: email("slug-query") });
+    const uuidResponse = await request(app)
+      .post(`/api/auth/request-code?tenantId=${tenantOneId}`)
+      .set("X-Forwarded-For", testIp)
+      .send({ email: email("uuid-query") });
+    expect(slugResponse.status).toBe(200);
+    expect(uuidResponse.status).toBe(200);
+  });
+
+  it("returns 400 rather than 500 for an unknown tenant selector", async () => {
+    const response = await request(app)
+      .post("/api/auth/request-code")
+      .set("X-Tenant-Id", `unknown-${suffix}`)
+      .send({ email: email("unknown-tenant") });
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual({
+      error: "TENANT_REQUIRED",
+      message: "A resolvable active tenant is required. Provide an authenticated tenant, X-Tenant-Id, or tenantId.",
+    });
+  });
+
   it("ignores conflicting tenant header and query for a bearer session", async () => {
     const token = await memberToken(tenantOneId, email("one-a"));
     const response = await request(app)
-      .get(`/api/me?tenantId=${tenantTwoId}`)
+      .get(`/api/me?tenantId=${tenantTwo.slug}`)
       .set("Authorization", `Bearer ${token}`)
-      .set("X-Tenant-Id", tenantTwoId);
+      .set("X-Tenant-Id", tenantTwo.slug);
     expect(response.status).toBe(200);
     expect(response.body.member.email).toBe(email("one-a"));
   });
