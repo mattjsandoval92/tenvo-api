@@ -11,8 +11,15 @@
   "private": true,
   "dependencies": {
     "@replit/connectors-sdk": "^0.4.1",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.7",
+    "@vitejs/plugin-react": "^6.1.1",
+    "lucide-react": "^1.42.0",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
     "stripe": "^22.6.1",
-    "stripe-replit-sync": "^1.0.0"
+    "stripe-replit-sync": "^1.0.0",
+    "vite": "^8.2.2"
   },
   "devDependencies": {
     "prettier": "^3.9.6",

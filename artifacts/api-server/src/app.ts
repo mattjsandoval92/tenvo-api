@@ -13,6 +13,8 @@ import { logger } from "./lib/logger";
 import { baseUrls } from "./config/base-urls";
 import { pool } from "@workspace/db";
 import { stripeWebhookHandler } from "./routes/stripe-webhook";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const app: Express = express();
 
@@ -66,10 +68,20 @@ function isDevelopmentOrigin(origin: string): boolean {
   return (
     hostname.endsWith(".expo.janeway.replit.dev") ||
     hostname.endsWith(".exp.direct") ||
-    (parsedOrigin.protocol === "http:" &&
-      hostname === "localhost" &&
-      parsedOrigin.port !== "")
+    (parsedOrigin.protocol === "http:" && hostname === "localhost")
   );
+}
+
+function isLocalPreviewOrigin(origin: string): boolean {
+  try {
+    const parsedOrigin = new URL(origin);
+    return (
+      parsedOrigin.protocol === "http:" &&
+      (parsedOrigin.hostname === "127.0.0.1" || parsedOrigin.hostname === "::1")
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function isCorsOriginAllowed(
@@ -81,6 +93,9 @@ export function isCorsOriginAllowed(
     return true;
   }
 
+  if (environment !== "production" && isLocalPreviewOrigin(origin)) {
+    return true;
+  }
   return (allowDevOrigins || environment !== "production") && isDevelopmentOrigin(origin);
 }
 
@@ -139,6 +154,12 @@ app.use(
 );
 
 app.use("/api", router);
+
+const adminDist = path.join(path.dirname(fileURLToPath(import.meta.url)), "admin");
+app.use("/admin", express.static(adminDist, { index: "index.html" }));
+app.get("/admin", (_req, res) => {
+  res.sendFile(path.join(adminDist, "index.html"));
+});
 
 app.use(
   (

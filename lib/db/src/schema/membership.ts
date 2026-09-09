@@ -311,6 +311,10 @@ export const memberships = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
+    tenantStatus: index("memberships_tenant_status_idx").on(
+      table.tenantId,
+      table.status,
+    ),
     tenantMember: index("memberships_tenant_member_idx").on(
       table.tenantId,
       table.memberId,
@@ -398,6 +402,10 @@ export const redemptions = pgTable(
     tenantLocation: index("redemptions_tenant_location_idx").on(
       table.tenantId,
       table.locationId,
+    ),
+    tenantRedeemedAt: index("redemptions_tenant_redeemed_at_idx").on(
+      table.tenantId,
+      table.redeemedAt,
     ),
   }),
 );
