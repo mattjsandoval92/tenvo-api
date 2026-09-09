@@ -3,7 +3,6 @@ import {
   check,
   integer,
   jsonb,
-  date,
   numeric,
   pgEnum,
   pgTable,
@@ -74,7 +73,6 @@ export type EntitlementBalance = {
   windowEnd?: string;
 };
 export type EntitlementBalances = Record<string, EntitlementBalance>;
-export type CampaignTriggerConfig = Record<string, unknown>;
 
 export const tenants = pgTable(
   "tenants",
@@ -164,7 +162,6 @@ export const members = pgTable(
     name: text("name").notNull(),
     email: text("email").notNull(),
     phone: text("phone"),
-    birthday: date("birthday"),
     memberSince: timestamp("member_since", { withTimezone: true }),
     status: text("status").notNull().default("active"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -443,52 +440,6 @@ export const passes = pgTable(
   }),
 );
 
-export const memberDevices = pgTable("member_devices", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  tenantId: uuid("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
-  memberId: uuid("member_id").notNull().references(() => members.id, { onDelete: "cascade" }),
-  expoPushToken: text("expo_push_token").notNull().unique(),
-  platform: text("platform").notNull(),
-  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
-  disabledAt: timestamp("disabled_at", { withTimezone: true }),
-}, (table) => ({
-  tenantMember: index("member_devices_tenant_member_idx").on(table.tenantId, table.memberId),
-}));
-
-export const campaigns = pgTable("campaigns", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  tenantId: uuid("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
-  name: text("name").notNull(),
-  triggerType: text("trigger_type").notNull(),
-  triggerConfig: jsonb("trigger_config").$type<CampaignTriggerConfig>().notNull().default({}),
-  title: text("title").notNull(),
-  body: text("body").notNull(),
-  deepLink: text("deep_link").notNull(),
-  grantBenefit: jsonb("grant_benefit").$type<JsonObject>(),
-  cooldownDays: integer("cooldown_days").notNull().default(0),
-  quietHours: jsonb("quiet_hours").$type<JsonObject>().notNull().default({ start: 21, end: 9 }),
-  channels: jsonb("channels").$type<string[]>().notNull().default(["push"]),
-  active: boolean("active").notNull().default(false),
-}, (table) => ({
-  tenantActiveTrigger: index("campaigns_tenant_active_trigger_idx").on(table.tenantId, table.active, table.triggerType),
-  validTrigger: check("campaigns_trigger_type_check", sql`${table.triggerType} IN ('signup','visit_count','birthday','days_inactive','period_start','location_visit','manual')`),
-  validCooldown: check("campaigns_cooldown_days_check", sql`${table.cooldownDays} >= 0`),
-}));
-
-export const campaignSends = pgTable("campaign_sends", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  tenantId: uuid("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
-  campaignId: uuid("campaign_id").notNull().references(() => campaigns.id, { onDelete: "cascade" }),
-  memberId: uuid("member_id").notNull().references(() => members.id, { onDelete: "cascade" }),
-  channel: text("channel").notNull(),
-  triggerWindow: text("trigger_window").notNull(),
-  sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
-  openedAt: timestamp("opened_at", { withTimezone: true }),
-  resultingRedemptionId: uuid("resulting_redemption_id").references(() => redemptions.id, { onDelete: "set null" }),
-}, (table) => ({
-  hourlyUnique: uniqueIndex("campaign_sends_campaign_member_channel_window_idx").on(table.campaignId, table.memberId, table.channel, table.triggerWindow),
-  tenantCampaignSent: index("campaign_sends_tenant_campaign_sent_idx").on(table.tenantId, table.campaignId, table.sentAt),
-}));
 
 export const catalogItems = pgTable(
   "catalog_items",
@@ -633,6 +584,3 @@ export type Entitlement = typeof entitlements.$inferSelect;
 export type Redemption = typeof redemptions.$inferSelect;
 export type Pass = typeof passes.$inferSelect;
 export type AdminAuditLog = typeof adminAuditLogs.$inferSelect;
-export type MemberDevice = typeof memberDevices.$inferSelect;
-export type Campaign = typeof campaigns.$inferSelect;
-export type CampaignSend = typeof campaignSends.$inferSelect;
