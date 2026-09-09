@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { db } from "@workspace/db";
 import { memberSessions, staffUsers, tenants } from "@workspace/db/schema";
@@ -145,6 +145,16 @@ router.get("/staff/me", requireStaff(), async (req: TenantRequest, res) => {
     staff: { id: staff.id, name: staff.name, role: staff.role },
     tenantId: req.session.staffTenantId ?? null,
   });
+});
+
+router.get("/staff/tenants", requireStaff("platform_admin"), async (_req: TenantRequest, res) => {
+  const availableTenants = await db.select({
+    id: tenants.id,
+    name: tenants.name,
+    slug: tenants.slug,
+    status: tenants.status,
+  }).from(tenants).where(eq(tenants.status, "active")).orderBy(asc(tenants.name));
+  res.json({ tenants: availableTenants });
 });
 
 router.post("/staff/switch-tenant", requireStaff("platform_admin"), async (req: TenantRequest, res) => {
