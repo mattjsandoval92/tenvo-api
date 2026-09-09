@@ -160,6 +160,9 @@ app.use("/admin", express.static(adminDist, { index: "index.html" }));
 app.get("/admin", (_req, res) => {
   res.sendFile(path.join(adminDist, "index.html"));
 });
+app.get(/^\/admin\/(?!assets(?:\/|$)).*/, (_req, res) => {
+  res.sendFile(path.join(adminDist, "index.html"));
+});
 
 app.use(
   (
