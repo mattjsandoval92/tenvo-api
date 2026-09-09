@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/tenvo-dashboard/"
+title = "Tenvo Dashboard"
+description = "A visual preview companion for the existing Tenvo admin dashboard, embedded for use in the Replit Preview pane."
+version = "1.0.0"
+id = "artifacts/tenvo-dashboard"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/tenvo-dashboard/" ]
+localPort = 20103
+
+[services.development]
+run = "pnpm --filter @workspace/tenvo-dashboard run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/tenvo-dashboard", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/tenvo-dashboard/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "20103"
+BASE_PATH = "/tenvo-dashboard/"
