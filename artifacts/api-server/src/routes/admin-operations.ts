@@ -561,6 +561,7 @@ router.get("/admin/settings", requireStaff("manager"), async (req: TenantRequest
   }
   res.json({
     settings: {
+      name: tenant.name,
       vocabulary: tenant.vocabulary,
       features: tenant.features,
       homeLayout: tenant.homeLayout,

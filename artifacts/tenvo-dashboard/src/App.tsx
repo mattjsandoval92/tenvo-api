@@ -227,8 +227,8 @@ function Dashboard({ session, onUpdateSession, onLogout }: { session: StaffSessi
         if (active) setTenantName(active.name);
       }).catch(console.error);
     } else if (session.staff.role === 'manager' || session.staff.role === 'owner') {
-      api<{ settings: { name: string } }>('/api/admin/settings').then(res => {
-        setTenantName(res.settings.name);
+      api<{ settings: { name?: string } }>('/api/admin/settings').then(res => {
+        setTenantName(res.settings.name?.trim() || 'Tenant workspace');
       }).catch(console.error);
     }
   }, [session]);
