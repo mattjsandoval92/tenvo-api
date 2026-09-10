@@ -233,6 +233,28 @@ describe("member authentication tenant isolation", () => {
     expect(isCorsOriginAllowed("https://project.exp.direct", "production", true)).toBe(true);
     expect(isCorsOriginAllowed("exp://192.0.2.1:8081", "production", true)).toBe(true);
     expect(isCorsOriginAllowed("http://localhost:8081", "production", true)).toBe(true);
+    const previousReplitDevDomain = process.env.REPLIT_DEV_DOMAIN;
+    process.env.REPLIT_DEV_DOMAIN = "tenvo-preview.example.replit.dev";
+    try {
+      expect(
+        isCorsOriginAllowed(
+          "https://tenvo-preview.example.replit.dev",
+          "development",
+        ),
+      ).toBe(true);
+      expect(
+        isCorsOriginAllowed(
+          "https://untrusted.example.replit.dev",
+          "development",
+        ),
+      ).toBe(false);
+    } finally {
+      if (previousReplitDevDomain === undefined) {
+        delete process.env.REPLIT_DEV_DOMAIN;
+      } else {
+        process.env.REPLIT_DEV_DOMAIN = previousReplitDevDomain;
+      }
+    }
     const expoResponse = await request(app)
       .get(`/api/tenant/${tenantOne.slug}`)
       .set("Origin", expoOrigin);

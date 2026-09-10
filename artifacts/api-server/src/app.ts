@@ -57,6 +57,27 @@ const allowedOrigins = new Set([
   baseUrls.api,
 ]);
 
+function isConfiguredReplitOrigin(origin: string): boolean {
+  let parsedOrigin: URL;
+  try {
+    parsedOrigin = new URL(origin);
+  } catch {
+    return false;
+  }
+
+  const configuredHosts = [
+    process.env.REPLIT_DEV_DOMAIN,
+    ...(process.env.REPLIT_DOMAINS ?? "").split(","),
+  ]
+    .map((host) => host?.trim().toLowerCase())
+    .filter((host): host is string => Boolean(host));
+
+  return (
+    parsedOrigin.protocol === "https:" &&
+    configuredHosts.includes(parsedOrigin.hostname.toLowerCase())
+  );
+}
+
 function isDevelopmentOrigin(origin: string): boolean {
   if (origin.startsWith("exp://")) {
     return true;
@@ -102,6 +123,10 @@ export function isCorsOriginAllowed(
   allowDevOrigins = process.env.ALLOW_DEV_ORIGINS === "true",
 ): boolean {
   if (!origin || allowedOrigins.has(origin)) {
+    return true;
+  }
+
+  if (isConfiguredReplitOrigin(origin)) {
     return true;
   }
 
