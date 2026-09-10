@@ -209,48 +209,6 @@ router.get("/admin/members/:id", requireStaff("manager"), async (req: TenantRequ
   res.json({ member: result.rows[0], redemptions: timeline.rows });
 });
 
-router.post("/admin/members/:id/comp", requireStaff("manager"), async (req: TenantRequest, res): Promise<void> => {
-  const parsed = z.object({ planId: uuid }).safeParse(req.body);
-  if (!parsed.success) return invalid(res, parsed.error.flatten());
-  const memberId = idParam(req.params.id);
-  const [member, plan] = await Promise.all([
-    db.query.members.findFirst({ where: and(eq(members.id, memberId), eq(members.tenantId, req.tenantId!)) }),
-    db.query.plans.findFirst({ where: and(eq(plans.id, parsed.data.planId), eq(plans.tenantId, req.tenantId!)) }),
-  ]);
-  if (!member || !plan) {
-    res.status(404).json({ error: "RECORD_NOT_FOUND", message: "Member or plan not found." });
-    return;
-  }
-  const start = new Date();
-  const end = new Date(start);
-  if (plan.billingCadence === "annual") end.setUTCFullYear(end.getUTCFullYear() + 1);
-  else end.setUTCMonth(end.getUTCMonth() + 1);
-  const balances: EntitlementBalances = {};
-  for (const benefit of plan.benefits) {
-    if (typeof benefit.quantity === "number") balances[benefit.key] = { remaining: benefit.quantity };
-  }
-  const membership = await db.transaction(async (tx) => {
-    const [created] = await tx.insert(memberships).values({
-      tenantId: req.tenantId!,
-      memberId,
-      planId: plan.id,
-      paymentSource: "comp",
-      currentPeriodStart: start,
-      currentPeriodEnd: end,
-    }).returning();
-    await tx.insert(entitlements).values({
-      tenantId: req.tenantId!,
-      membershipId: created.id,
-      periodStart: start,
-      periodEnd: end,
-      balances,
-    });
-    await audit(tx, req, "membership.comped", "membership", created.id, "Staff-issued complimentary membership", { memberId, planId: plan.id });
-    return created;
-  });
-  res.status(201).json({ membership });
-});
-
 router.post("/admin/members/:id/balance-adjustments", requireStaff("manager"), async (req: TenantRequest, res): Promise<void> => {
   const parsed = z.object({
     benefitKey: z.string().trim().min(1).max(80),

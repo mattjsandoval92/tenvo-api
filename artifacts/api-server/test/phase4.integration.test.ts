@@ -180,6 +180,28 @@ describe("Phase 4 tenant isolation and report performance", () => {
     expect(await bcrypt.compare(nextPin, hashes.pin_hash)).toBe(true);
   });
 
+  it("does not let dashboard staff issue memberships", async () => {
+    const before = await db.execute(sql`
+      SELECT count(*)::int AS count
+      FROM memberships
+      WHERE tenant_id = ${tenantA} AND member_id = ${memberA}
+    `);
+
+    await agent
+      .post(`/api/admin/members/${memberA}/comp`)
+      .send({ planId: planA })
+      .expect(404);
+
+    const after = await db.execute(sql`
+      SELECT count(*)::int AS count
+      FROM memberships
+      WHERE tenant_id = ${tenantA} AND member_id = ${memberA}
+    `);
+
+    expect(rows<{ count: number }>(after)[0]!.count)
+      .toBe(rows<{ count: number }>(before)[0]!.count);
+  });
+
   it("looks up only tenant members and returns redeemable benefit balances", async () => {
     const response = await agent
       .get("/api/staff/member-lookup")

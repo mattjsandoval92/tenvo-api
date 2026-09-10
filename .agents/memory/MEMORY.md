@@ -1,2 +1,3 @@
 - [Check-constraint publish compatibility](check-constraint-publish-compatibility.md) — changed CHECK expressions may require explicit dev alignment; stage around legacy production rows.
+- [Membership enrollment boundary](membership-enrollment-boundary.md) — memberships originate in tenant-app signup; operations dashboards must not issue or comp them.
 - [Skytab integration boundary](skytab-integration-boundary.md) — Tenvo owns memberships and benefits; Skytab remains authoritative for restaurant commerce and broad loyalty.

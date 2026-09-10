@@ -15,7 +15,6 @@ export function MembersPanel() {
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState<AnyRow[]>([]);
   const [profile, setProfile] = useState<AnyRow>();
-  const [plans, setPlans] = useState<AnyRow[]>([]);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [adjustment, setAdjustment] = useState({ benefitKey: "", delta: 1, reason: "" });
@@ -36,7 +35,6 @@ export function MembersPanel() {
 
   useEffect(() => {
     search();
-    api<{ plans: AnyRow[] }>("/api/admin/plans").then((payload) => setPlans(payload.plans)).catch(() => {});
   }, []);
 
   async function adjust(event: FormEvent) {
@@ -49,14 +47,6 @@ export function MembersPanel() {
       });
       setMessage("Balance adjusted and the reason was recorded in the audit log.");
       setAdjustment({ benefitKey: "", delta: 1, reason: "" });
-    } catch (cause) { setError((cause as Error).message); }
-  }
-
-  async function comp(planId: string) {
-    if (!profile || !planId) return;
-    try {
-      await api(`/api/admin/members/${profile.member.id}/comp`, { method: "POST", body: JSON.stringify({ planId }) });
-      setMessage("Complimentary membership created.");
     } catch (cause) { setError((cause as Error).message); }
   }
 
@@ -88,7 +78,6 @@ export function MembersPanel() {
           <div><span>Preferred location</span><strong>{profile.member.preferred_location ?? "—"}</strong></div>
         </div>
         <div className="action-grid">
-          <Field label="Comp a membership"><select defaultValue="" onChange={(e) => { comp(e.target.value); e.currentTarget.value = ""; }}><option value="">Choose plan…</option>{plans.filter((plan) => plan.active).map((plan) => <option key={plan.id} value={plan.id}>{plan.name}</option>)}</select></Field>
           <form onSubmit={adjust} className="form-grid">
             <h3>Adjust balance</h3>
             <Field label="Benefit key"><input required value={adjustment.benefitKey} onChange={(e) => setAdjustment({ ...adjustment, benefitKey: e.target.value })} /></Field>
