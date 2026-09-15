@@ -1,0 +1,81 @@
+--- a/artifacts/api-server/admin/src/App.tsx
++++ b/artifacts/api-server/admin/src/App.tsx
+@@ -9,11 +9,12 @@
+   Palette,
+   Settings,
+   ShieldCheck,
+-  Users, Sun, Moon, ChevronRight, Monitor, LogOut,
++  Users, Sun, Moon, ChevronRight, Monitor, LogOut, ScanLine,
+ } from "lucide-react";
+ import { LocationsPanel, MembersPanel, PlansPanel, ReportsPanel, SettingsPanel, StaffPanel } from "./Phase4Panels";
+ import { BrandPanel } from "./BrandPanel";
+ 
++import {RedemptionPanel} from "./RedemptionPanel";
+ import {OverviewPanel} from "./OverviewPanel";
+ import {PlatformPanel} from "./PlatformPanel";
+ 
+@@ -21,6 +22,7 @@
+ type Session = { staff: Staff; tenantId: string | null };
+ type NavKey =
+   | "overview"
++  | "redeem"
+   | "members"
+   | "plans"
+   | "locations"
+@@ -33,6 +35,7 @@
+ 
+ const navigation: Array<{ key: NavKey; label: string; icon: typeof Users }> = [
+   { key: "overview", label: "Overview", icon: LayoutDashboard },
++  { key: "redeem", label: "Lookup & redeem", icon: ScanLine },
+   { key: "members", label: "Members", icon: Users },
+   { key: "plans", label: "Memberships", icon: CreditCard },
+   { key: "locations", label: "Locations", icon: MapPin },
+@@ -111,7 +114,7 @@
+     <section className="card">
+       <div className="card-heading">
+         <div><p className="eyebrow">TENANT DATA</p><h2>{noun}</h2></div>
+-        <button className="primary">Add {noun.replace(/s$/, "")}</button>
++        <small>Content records</small>
+       </div>
+       {error ? <p className="error">{error}</p> : rows.length === 0 ? (
+         <div className="empty"><PackageOpen size={28} /><h3>No {noun.toLowerCase()} yet</h3><p>Add the first record for this tenant.</p></div>
+@@ -136,6 +139,7 @@
+     if (session?.tenantId) api<{tenant:{name:string}}>("/api/admin/overview").then(d=>{if(current)setTenantName(d.tenant.name)}).catch(()=>{});
+     return ()=>{current=false};
+   }, [session?.tenantId]);
++  useEffect(()=>{if(session?.staff.role === "staff")setActive("redeem")},[session?.staff.role]);
+   const activeLabel = useMemo(() => navigation.find((item) => item.key === active)!.label, [active]);
+   if (session === undefined) return <main className="loading">Loading Tenvo…</main>;
+   if (!session) return <Login onLogin={setSession} />;
+@@ -143,6 +147,7 @@
+   const showPlatform = session.staff.role === "platform_admin" && (platform || !session.tenantId);
+   const content =
+     showPlatform ? <PlatformPanel onSelect={async()=>{setSession(await api<Session>("/api/staff/me"));setPlatform(false);setActive("overview")}}/> :
++    (active === "redeem" || session.staff.role === "staff") ? <RedemptionPanel/> :
+     active === "catalog" ? <DataPanel endpoint="/api/admin/catalog" noun="Catalog" /> :
+     active === "events" ? <DataPanel endpoint="/api/admin/events" noun="Events" /> :
+     active === "reports" ? <ReportsPanel /> :
+@@ -161,7 +166,7 @@
+       <aside className="workspace-sidebar">
+         <div className="workspace-identity"><div className="workspace-avatar">{showPlatform ? "T" : tenantName.slice(0,2).toUpperCase()}</div><div><strong>{showPlatform?"Tenvo platform":tenantName}</strong><small>{showPlatform?"All client workspaces":"Client workspace"}</small></div></div>
+         <p className="nav-caption">WORKSPACE</p>
+-        <nav aria-label="Workspace">{session.staff.role === "platform_admin" && <button className={showPlatform?"active":""} onClick={()=>setPlatform(true)}><ShieldCheck size={20}/><span>All clients</span></button>}{navigation.map(({ key, label, icon: Icon }) => <button key={key} disabled={!session.tenantId} className={!showPlatform && active === key ? "active" : ""} onClick={() => {setActive(key);setPlatform(false)}}><Icon size={20} /><span>{label}</span></button>)}</nav>
++        <nav aria-label="Workspace">{session.staff.role === "platform_admin" && <button className={showPlatform?"active":""} onClick={()=>setPlatform(true)}><ShieldCheck size={20}/><span>All clients</span></button>}{navigation.filter(item=>session.staff.role!=="staff" || item.key==="redeem").map(({ key, label, icon: Icon }) => <button key={key} disabled={!session.tenantId} className={!showPlatform && active === key ? "active" : ""} onClick={() => {setActive(key);setPlatform(false)}}><Icon size={20} /><span>{label}</span></button>)}</nav>
+         <div className="sidebar-footer"><strong>{session.staff.name}</strong><small>{session.staff.role.replaceAll("_"," ")}</small><button onClick={async()=>{await api("/api/staff/logout",{method:"POST"});setSession(null);setPlatform(true)}}><LogOut size={16}/>Sign out</button></div>
+       </aside>
+       <div className="workspace-main">
+--- /dev/null
++++ b/artifacts/api-server/admin/src/RedemptionPanel.tsx
+@@ -0,0 +1,12 @@
++import {useEffect,useRef,useState,type FormEvent} from 'react';
++import {api} from './App';
++type Result={member:{name:string};membership:{id:string;planName:string}|null;entitlements:{id:string;benefitKey:string;quantityRemaining:number}[]};
++export function RedemptionPanel(){
++ const [query,setQuery]=useState(''),[result,setResult]=useState<Result|null>(null),[locations,setLocations]=useState<{id:string;name:string}[]>([]),[location,setLocation]=useState(''),[error,setError]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
++ const [pending,setPending]=useState<{membershipId:string;benefitKey:string;locationId:string;idempotencyKey:string}|null>(null);
++ const inFlight=useRef(false);
++ useEffect(()=>{api<{locations:{id:string;name:string}[]}>('/api/staff/locations').then(d=>{setLocations(d.locations);setLocation(d.locations[0]?.id||'')}).catch(e=>setError(e.message))},[]);
++ async function lookup(e?:FormEvent){e?.preventDefault();if(inFlight.current)return;inFlight.current=true;setBusy(true);setError('');setMessage('');setPending(null);setResult(null);try{setResult(await api<Result>(`/api/staff/member-lookup?q=${encodeURIComponent(query.trim())}`))}catch(e){setError((e as Error).message)}finally{inFlight.current=false;setBusy(false)}}
++ async function redeem(){if(!pending||inFlight.current)return;inFlight.current=true;setBusy(true);setError('');try{await api('/api/staff/redeem',{method:'POST',body:JSON.stringify({...pending,quantity:1,source:'manual'})});setPending(null);setMessage('Benefit redeemed.');setResult(await api<Result>(`/api/staff/member-lookup?q=${encodeURIComponent(query.trim())}`))}catch(e){setError((e as Error).message)}finally{inFlight.current=false;setBusy(false)}}
++ return <div className="workspace-grid"><section className="card"><h2>Find a member</h2><p className="muted">Search by phone, email, or pass ID.</p><form className="form-grid" onSubmit={lookup}><label>Member lookup<input required value={query} onChange={e=>setQuery(e.target.value)} disabled={busy||!!pending}/></label><label>Location<select value={location} onChange={e=>setLocation(e.target.value)} disabled={busy||!!pending}>{locations.map(l=><option value={l.id} key={l.id}>{l.name}</option>)}</select></label><button className="primary" disabled={busy||!!pending}>Lookup</button></form>{!locations.length&&<p className="muted">An active location is required to redeem.</p>}{error&&<p role="alert" className="error">{error}</p>}{message&&<p role="status" className="success">{message}</p>}</section><section className="card"><h2>{result?.member.name||'Benefits & balance'}</h2><p className="muted">{result?.membership?.planName||'Find a member to view their benefits.'}</p>{result?.entitlements.map(e=><div className="activity-row" key={e.id}><div><strong>{e.benefitKey.replaceAll('_',' ')}</strong><small>{e.quantityRemaining} remaining</small></div><button disabled={busy||!!pending||!location||e.quantityRemaining<1||!result.membership} onClick={()=>setPending({membershipId:result.membership!.id,benefitKey:e.benefitKey,locationId:location,idempotencyKey:crypto.randomUUID()})}>Redeem</button></div>)}{result&&!result.entitlements.length&&<p>No benefits available.</p>}{pending&&<section className="subsection"><h3>Redeem one {pending.benefitKey.replaceAll('_',' ')}?</h3><p className="muted">This deducts one benefit from the member’s balance.</p><button className="primary" disabled={busy} onClick={redeem}>{busy?'Redeeming…':'Confirm redemption'}</button><button disabled={busy} onClick={()=>setPending(null)}>Cancel</button></section>}</section></div>;
++}

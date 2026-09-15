@@ -37,3 +37,16 @@ it('creates an empty tenant and isolates admin context after switching',async()=
  expect((await admin.post('/api/staff/switch-tenant').send({tenantId:ids[1]})).status).toBe(204);
  const data=await admin.get('/api/admin/members');expect(JSON.stringify(data.body)).toContain('Only B');expect(JSON.stringify(data.body)).not.toContain('Only A');
 });
+
+it('scopes the dashboard overview to the authenticated tenant', async()=>{
+ expect((await request(app).get('/api/admin/overview')).status).toBe(401);
+ const result=await owner.get('/api/admin/overview').set('X-Tenant-Id',ids[1]!).query({tenantId:ids[1]});
+ expect(result.status).toBe(200);
+ expect(result.body.tenant.name).toBe('Milestone A');
+ expect(result.body.metrics).toEqual({members:1,memberships:0,redemptions:0,staff:1});
+ expect(result.body.members.map((m:{name:string})=>m.name)).toEqual(['Only A']);
+ expect(result.body.activity).toEqual([]);
+ const switched=await admin.get('/api/admin/overview');
+ expect(switched.body.tenant.name).toBe('Milestone B');
+ expect(switched.body.members.map((m:{name:string})=>m.name)).toEqual(['Only B']);
+});
