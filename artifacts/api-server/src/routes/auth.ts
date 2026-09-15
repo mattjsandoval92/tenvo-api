@@ -103,6 +103,7 @@ router.post("/staff/login", async (req: TenantRequest, res) => {
     res.status(403).json({ error: "STAFF_FORBIDDEN", message: "Staff tenant context is required." });
     return;
   }
+  await new Promise<void>((resolve, reject) => req.session.regenerate(error => error ? reject(error) : resolve()));
   req.session.staffUserId = staff.id;
   req.session.staffRole = staff.role;
   req.session.staffTenantId = staff.tenantId ?? undefined;
@@ -133,7 +134,7 @@ router.post("/staff/logout", (req: TenantRequest, res, next) => {
   });
 });
 
-router.get("/staff/me", requireStaff(), async (req: TenantRequest, res) => {
+router.get("/staff/me", requireStaff("staff", true), async (req: TenantRequest, res) => {
   const staff = req.session.staffUserId
     ? await db.query.staffUsers.findFirst({ where: eq(staffUsers.id, req.session.staffUserId) })
     : undefined;

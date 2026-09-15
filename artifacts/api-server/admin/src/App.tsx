@@ -14,6 +14,8 @@ import {
 import { LocationsPanel, MembersPanel, PlansPanel, ReportsPanel, SettingsPanel, StaffPanel } from "./Phase4Panels";
 import { BrandPanel } from "./BrandPanel";
 
+import {PlatformPanel} from "./PlatformPanel";
+
 type Staff = { id: string; name: string; role: string };
 type Session = { staff: Staff; tenantId: string | null };
 type NavKey =
@@ -143,13 +145,16 @@ function Placeholder({ title, description }: { title: string; description: strin
 
 export function App() {
   const [session, setSession] = useState<Session | null>();
+  const [platform, setPlatform] = useState(true);
   const [active, setActive] = useState<NavKey>("overview");
   useEffect(() => { api<Session>("/api/staff/me").then(setSession).catch(() => setSession(null)); }, []);
   const activeLabel = useMemo(() => navigation.find((item) => item.key === active)!.label, [active]);
   if (session === undefined) return <main className="loading">Loading Tenvo…</main>;
   if (!session) return <Login onLogin={setSession} />;
 
+  const showPlatform = session.staff.role === "platform_admin" && (platform || !session.tenantId);
   const content =
+    showPlatform ? <PlatformPanel onSelect={async()=>{setSession(await api<Session>("/api/staff/me"));setPlatform(false);setActive("overview")}}/> :
     active === "catalog" ? <DataPanel endpoint="/api/admin/catalog" noun="Catalog" /> :
     active === "events" ? <DataPanel endpoint="/api/admin/events" noun="Events" /> :
     active === "reports" ? <ReportsPanel /> :
@@ -165,12 +170,12 @@ export function App() {
     <div className="shell">
       <aside>
         <div className="wordmark">TENVO</div>
-        <nav>{navigation.map(({ key, label, icon: Icon }) => <button key={key} className={active === key ? "active" : ""} onClick={() => setActive(key)}><Icon size={17} />{label}</button>)}</nav>
+        <nav>{session.staff.role === "platform_admin" && <button className={showPlatform?"active":""} onClick={()=>setPlatform(true)}><ShieldCheck size={17}/>All clients</button>}{navigation.map(({ key, label, icon: Icon }) => <button key={key} disabled={!session.tenantId} className={!showPlatform && active === key ? "active" : ""} onClick={() => {setActive(key);setPlatform(false)}}><Icon size={17} />{label}</button>)}</nav>
       </aside>
       <main>
         {session.staff.role === "platform_admin" && <div className="tenant-banner">Platform admin · Active tenant: {session.tenantId ?? "None selected"}</div>}
-        <header><div><p className="eyebrow">TENVO ADMIN</p><h1>{activeLabel}</h1></div><div className="user-chip"><span>{session.staff.name}</span><small>{session.staff.role}</small></div></header>
-        {content}
+        <header><div><p className="eyebrow">TENVO ADMIN</p><h1>{showPlatform?"Platform overview":activeLabel}</h1></div><div className="user-chip"><span>{session.staff.name}</span><small>{session.staff.role}</small><button onClick={async()=>{await api("/api/staff/logout",{method:"POST"});setSession(null);setPlatform(true)}}>Sign out</button></div></header>
+        <div key={session.tenantId || "platform"}>{content}</div>
       </main>
     </div>
   );

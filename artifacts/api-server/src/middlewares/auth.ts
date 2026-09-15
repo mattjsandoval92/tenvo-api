@@ -53,7 +53,7 @@ export async function requireMember(
   }
 }
 
-export function requireStaff(minRole: keyof typeof roleRank = "staff") {
+export function requireStaff(minRole: keyof typeof roleRank = "staff", allowUnscopedAdmin = false) {
   return async (req: TenantRequest, res: Response, next: NextFunction): Promise<void> => {
     const staffUserId = req.session?.staffUserId;
     const tenantId = req.session?.staffTenantId;
@@ -74,7 +74,7 @@ export function requireStaff(minRole: keyof typeof roleRank = "staff") {
       // A platform administrator may authenticate before choosing a tenant, but
       // only platform-admin-protected actions (the context switch) may use it.
       if (!tenantId) {
-        if (staff.role !== "platform_admin" || minRole !== "platform_admin") {
+        if (staff.role !== "platform_admin" || (minRole !== "platform_admin" && !allowUnscopedAdmin)) {
           res.status(403).json({ error: "STAFF_TENANT_CONTEXT_REQUIRED", message: "Select a tenant context first." });
           return;
         }

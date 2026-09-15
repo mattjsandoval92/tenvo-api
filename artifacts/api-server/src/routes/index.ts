@@ -8,8 +8,11 @@ import adminContentRouter from "./admin-content";
 import adminOperationsRouter from "./admin-operations";
 import adminBrandRouter from "./admin-brand";
 
+import platformRouter from "./platform";
+
 const router: IRouter = Router();
 
+router.use(platformRouter);
 router.use(healthRouter);
 router.use(tenantRouter);
 router.use(authRouter);
