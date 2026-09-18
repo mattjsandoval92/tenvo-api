@@ -18,9 +18,12 @@ import {RedemptionPanel} from "./RedemptionPanel";
 import {OverviewPanel} from "./OverviewPanel";
 import {PlatformPanel} from "./PlatformPanel";
 
+import { Shift4Panel } from "./Shift4Panel";
+
 type Staff = { id: string; name: string; role: string };
 type Session = { staff: Staff; tenantId: string | null };
 type NavKey =
+  | "integrations"
   | "overview"
   | "redeem"
   | "members"
@@ -34,6 +37,7 @@ type NavKey =
   | "settings";
 
 const navigation: Array<{ key: NavKey; label: string; icon: typeof Users }> = [
+  { key: "integrations", label: "POS connection", icon: Settings },
   { key: "overview", label: "Overview", icon: LayoutDashboard },
   { key: "redeem", label: "Lookup & redeem", icon: ScanLine },
   { key: "members", label: "Members", icon: Users },
@@ -148,6 +152,7 @@ export function App() {
   const content =
     showPlatform ? <PlatformPanel onSelect={async()=>{setSession(await api<Session>("/api/staff/me"));setPlatform(false);setActive("overview")}}/> :
     (active === "redeem" || session.staff.role === "staff") ? <RedemptionPanel/> :
+    active === "integrations" ? <Shift4Panel /> :
     active === "catalog" ? <DataPanel endpoint="/api/admin/catalog" noun="Catalog" /> :
     active === "events" ? <DataPanel endpoint="/api/admin/events" noun="Events" /> :
     active === "reports" ? <ReportsPanel /> :

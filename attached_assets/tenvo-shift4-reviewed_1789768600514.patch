@@ -1,0 +1,1947 @@
+From 2c0ae8c81996680fb9f56cb47a5db693c01b06ac Mon Sep 17 00:00:00 2001
+From: Matthew Sandoval <matthewsandoval@MacBookPro.lan>
+Date: Fri, 18 Sep 2026 14:46:00 -0700
+Subject: [PATCH] Add gated Shift4 points ledger and owner connection dashboard
+
+---
+ artifacts/api-server/admin/src/App.tsx        |   5 +
+ .../api-server/admin/src/Shift4Panel.tsx      | 166 ++++++++++
+ artifacts/api-server/src/app.ts               |   9 +
+ artifacts/api-server/src/routes/index.ts      |   3 +
+ .../api-server/src/routes/shift4-status.ts    |  59 ++++
+ artifacts/api-server/src/routes/shift4.ts     |  51 +++
+ .../src/server/pos/shift4/authentication.ts   |  50 +++
+ .../src/server/pos/shift4/local-adapter.ts    |  56 ++++
+ .../src/server/pos/shift4/local-ledger.ts     | 305 ++++++++++++++++++
+ .../src/server/pos/shift4/normalize-order.ts  |  78 +++++
+ .../server/pos/shift4/persistent-service.ts   | 159 +++++++++
+ artifacts/api-server/test/shift4-auth.test.ts |  54 ++++
+ .../api-server/test/shift4-local.test.ts      | 269 +++++++++++++++
+ .../api-server/test/shift4-persistent.test.ts | 295 +++++++++++++++++
+ docs/shift4/README.md                         |  92 ++++++
+ lib/db/migrations/20260918_shift4.sql         |  12 +
+ lib/db/src/schema/index.ts                    |   3 +-
+ lib/db/src/schema/shift4.ts                   |  82 +++++
+ 18 files changed, 1747 insertions(+), 1 deletion(-)
+ create mode 100644 artifacts/api-server/admin/src/Shift4Panel.tsx
+ create mode 100644 artifacts/api-server/src/routes/shift4-status.ts
+ create mode 100644 artifacts/api-server/src/routes/shift4.ts
+ create mode 100644 artifacts/api-server/src/server/pos/shift4/authentication.ts
+ create mode 100644 artifacts/api-server/src/server/pos/shift4/local-adapter.ts
+ create mode 100644 artifacts/api-server/src/server/pos/shift4/local-ledger.ts
+ create mode 100644 artifacts/api-server/src/server/pos/shift4/normalize-order.ts
+ create mode 100644 artifacts/api-server/src/server/pos/shift4/persistent-service.ts
+ create mode 100644 artifacts/api-server/test/shift4-auth.test.ts
+ create mode 100644 artifacts/api-server/test/shift4-local.test.ts
+ create mode 100644 artifacts/api-server/test/shift4-persistent.test.ts
+ create mode 100644 docs/shift4/README.md
+ create mode 100644 lib/db/migrations/20260918_shift4.sql
+ create mode 100644 lib/db/src/schema/shift4.ts
+
+diff --git a/artifacts/api-server/admin/src/App.tsx b/artifacts/api-server/admin/src/App.tsx
+index 9ecd247..5a30193 100644
+--- a/artifacts/api-server/admin/src/App.tsx
++++ b/artifacts/api-server/admin/src/App.tsx
+@@ -18,9 +18,12 @@ import {RedemptionPanel} from "./RedemptionPanel";
+ import {OverviewPanel} from "./OverviewPanel";
+ import {PlatformPanel} from "./PlatformPanel";
+ 
++import { Shift4Panel } from "./Shift4Panel";
++
+ type Staff = { id: string; name: string; role: string };
+ type Session = { staff: Staff; tenantId: string | null };
+ type NavKey =
++  | "integrations"
+   | "overview"
+   | "redeem"
+   | "members"
+@@ -34,6 +37,7 @@ type NavKey =
+   | "settings";
+ 
+ const navigation: Array<{ key: NavKey; label: string; icon: typeof Users }> = [
++  { key: "integrations", label: "POS connection", icon: Settings },
+   { key: "overview", label: "Overview", icon: LayoutDashboard },
+   { key: "redeem", label: "Lookup & redeem", icon: ScanLine },
+   { key: "members", label: "Members", icon: Users },
+@@ -148,6 +152,7 @@ export function App() {
+   const content =
+     showPlatform ? <PlatformPanel onSelect={async()=>{setSession(await api<Session>("/api/staff/me"));setPlatform(false);setActive("overview")}}/> :
+     (active === "redeem" || session.staff.role === "staff") ? <RedemptionPanel/> :
++    active === "integrations" ? <Shift4Panel /> :
+     active === "catalog" ? <DataPanel endpoint="/api/admin/catalog" noun="Catalog" /> :
+     active === "events" ? <DataPanel endpoint="/api/admin/events" noun="Events" /> :
+     active === "reports" ? <ReportsPanel /> :
+diff --git a/artifacts/api-server/admin/src/Shift4Panel.tsx b/artifacts/api-server/admin/src/Shift4Panel.tsx
+new file mode 100644
+index 0000000..1860ef7
+--- /dev/null
++++ b/artifacts/api-server/admin/src/Shift4Panel.tsx
+@@ -0,0 +1,166 @@
++import { useEffect, useState } from "react";
++import { api } from "./App";
++type Data = {
++  enabled: boolean;
++  credentialsConfigured: boolean;
++  connections: {
++    store_id: string;
++    enabled: boolean;
++    installed: boolean;
++    certified: boolean;
++    last_success_at: string | null;
++    last_error: string | null;
++  }[];
++  events: {
++    id: string;
++    store_id: string;
++    operation: string;
++    outcome: string;
++    code: string | null;
++    earned_units: string | null;
++    spent_units: string | null;
++    created_at: string;
++  }[];
++};
++export function Shift4Panel() {
++  const [data, setData] = useState<Data>();
++  const [error, setError] = useState("");
++  const [busy, setBusy] = useState(false);
++  async function refresh() {
++    setBusy(true);
++    setError("");
++    try {
++      setData(await api<Data>("/api/admin/integrations/shift4"));
++    } catch (e) {
++      setError(e instanceof Error ? e.message : "Unable to load connection");
++    } finally {
++      setBusy(false);
++    }
++  }
++  useEffect(() => {
++    void refresh();
++  }, []);
++  return (
++    <section className="card">
++      <div className="card-heading">
++        <div>
++          <p className="eyebrow">SKYTAB · SHIFT4</p>
++          <h2>Purchase points</h2>
++        </div>
++        <button onClick={refresh} disabled={busy}>
++          {busy ? "Loading…" : "Refresh"}
++        </button>
++      </div>
++      <p className="muted">
++        1 point per eligible dollar. Mug Club beers, mugs and member discounts
++        stay separate.
++      </p>
++      {error && (
++        <p className="error" role="alert">
++          {error}
++        </p>
++      )}
++      {data && (
++        <>
++          <p>
++            <strong>
++              {data.enabled && data.credentialsConfigured
++                ? "Receiver configured"
++                : "Live connection disabled"}
++            </strong>{" "}
++            · Each location also requires installation and certification before
++            accepting transactions.
++          </p>
++          <h3>Locations</h3>
++          {data.connections.length === 0 ? (
++            <div className="empty">
++              <h3>No SkyTab locations configured</h3>
++              <p>
++                Awaiting Shift4 access and verified location identifiers. No
++                live purchases are being received.
++              </p>
++            </div>
++          ) : (
++            data.connections.map((c) => (
++              <article className="card" key={c.store_id}>
++                <strong>{c.store_id}</strong>
++                <p>
++                  {data.enabled &&
++                  data.credentialsConfigured &&
++                  c.enabled &&
++                  c.installed &&
++                  c.certified
++                    ? "Ready to receive"
++                    : "Not active"}{" "}
++                  · Installed: {c.installed ? "Yes" : "No"} · Certified:{" "}
++                  {c.certified ? "Yes" : "No"}
++                </p>
++                <small>
++                  Last success:{" "}
++                  {c.last_success_at
++                    ? new Date(c.last_success_at).toLocaleString()
++                    : "None"}
++                </small>
++                {c.last_error && <p className="error">{c.last_error}</p>}
++              </article>
++            ))
++          )}
++          <h3>Recent activity</h3>
++          <p className="muted">
++            Latest 50 requests. Failed requests do not change member balances.
++          </p>
++          {data.events.length === 0 ? (
++            <p>No transactions recorded.</p>
++          ) : (
++            <div style={{ overflowX: "auto" }}>
++              <table
++                style={{
++                  width: "100%",
++                  textAlign: "left",
++                  borderCollapse: "collapse",
++                }}
++              >
++                <thead>
++                  <tr>
++                    {[
++                      "When",
++                      "Location",
++                      "Action",
++                      "Result",
++                      "Points change",
++                    ].map((t) => (
++                      <th key={t} style={{ padding: 12 }}>
++                        {t}
++                      </th>
++                    ))}
++                  </tr>
++                </thead>
++                <tbody>
++                  {data.events.map((e) => (
++                    <tr key={e.id}>
++                      <td style={{ padding: 12 }}>
++                        {new Date(e.created_at).toLocaleString()}
++                      </td>
++                      <td style={{ padding: 12 }}>{e.store_id}</td>
++                      <td style={{ padding: 12 }}>
++                        {e.operation.replace("/v1/", "")}
++                      </td>
++                      <td style={{ padding: 12 }}>{e.code || e.outcome}</td>
++                      <td style={{ padding: 12 }}>
++                        {e.outcome === "applied"
++                          ? (Number(e.earned_units || 0) -
++                              Number(e.spent_units || 0)) /
++                            100
++                          : "—"}
++                      </td>
++                    </tr>
++                  ))}
++                </tbody>
++              </table>
++            </div>
++          )}
++        </>
++      )}
++    </section>
++  );
++}
+diff --git a/artifacts/api-server/src/app.ts b/artifacts/api-server/src/app.ts
+index 794bd13..3d55705 100644
+--- a/artifacts/api-server/src/app.ts
++++ b/artifacts/api-server/src/app.ts
+@@ -9,6 +9,7 @@ import pinoHttp from "pino-http";
+ import session from "express-session";
+ import connectPgSimple from "connect-pg-simple";
+ import router from "./routes";
++import shift4Router from "./routes/shift4";
+ import { logger } from "./lib/logger";
+ import { baseUrls } from "./config/base-urls";
+ import { pool } from "@workspace/db";
+@@ -55,6 +56,12 @@ const allowedOrigins = new Set([
+   baseUrls.app,
+   baseUrls.admin,
+   baseUrls.api,
++  // Exact, explicitly configured browser origins only. Never allow a wildcard
++  // with credentialed staff sessions.
++  ...(process.env.CORS_ALLOWED_ORIGINS ?? "").split(",").map(value => value.trim()).filter(value => {
++    try { const parsed = new URL(value); return parsed.origin === value && ["https:", "http:"].includes(parsed.protocol); }
++    catch { return false; }
++  }),
+ ]);
+ 
+ function isConfiguredReplitOrigin(origin: string): boolean {
+@@ -161,6 +168,8 @@ app.post(
+   express.raw({ type: "application/json" }),
+   stripeWebhookHandler,
+ );
++// Must precede JSON parsing: Shift4 signs the exact request bytes.
++app.use("/api/integrations/shift4", shift4Router);
+ app.use(express.json());
+ app.use(express.urlencoded({ extended: true }));
+ const PgSession = connectPgSimple(session);
+diff --git a/artifacts/api-server/src/routes/index.ts b/artifacts/api-server/src/routes/index.ts
+index c7e2ea9..3a02de9 100644
+--- a/artifacts/api-server/src/routes/index.ts
++++ b/artifacts/api-server/src/routes/index.ts
+@@ -11,8 +11,11 @@ import adminBrandRouter from "./admin-brand";
+ import overviewRouter from "./admin-overview";
+ import platformRouter from "./platform";
+ 
++import shift4StatusRouter from "./shift4-status";
++
+ const router: IRouter = Router();
+ 
++router.use(shift4StatusRouter);
+ router.use(platformRouter);
+ router.use(overviewRouter);
+ router.use(healthRouter);
+diff --git a/artifacts/api-server/src/routes/shift4-status.ts b/artifacts/api-server/src/routes/shift4-status.ts
+new file mode 100644
+index 0000000..82a5c09
+--- /dev/null
++++ b/artifacts/api-server/src/routes/shift4-status.ts
+@@ -0,0 +1,59 @@
++import { Router } from "express";
++import { pool } from "@workspace/db";
++import {
++  requireStaff,
++  requireMember,
++  type AuthenticatedMemberRequest,
++} from "../middlewares/auth";
++import type { TenantRequest } from "../server/request-context";
++import type { LedgerState } from "../server/pos/shift4/local-ledger";
++const router = Router();
++router.get(
++  "/admin/integrations/shift4",
++  requireStaff("manager"),
++  async (req: TenantRequest, res) => {
++    const [connections, events] = await Promise.all([
++      pool.query(
++        "SELECT store_id,enabled,certified,installed,last_success_at,last_failure_at,last_error FROM shift4_connections WHERE tenant_id=$1 ORDER BY store_id",
++        [req.tenantId],
++      ),
++      pool.query(
++        "SELECT id,store_id,operation,outcome,code,member_id,purchase_id,earned_units,spent_units,created_at FROM shift4_events WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 50",
++        [req.tenantId],
++      ),
++    ]);
++    res.json({
++      enabled: process.env.SHIFT4_ENABLED === "true",
++      credentialsConfigured: Boolean(
++        process.env.SHIFT4_CLIENT_ID && process.env.SHIFT4_CLIENT_SECRET,
++      ),
++      connections: connections.rows,
++      events: events.rows,
++    });
++  },
++);
++router.get("/member/points", requireMember, async (req, res) => {
++  const member = req as AuthenticatedMemberRequest;
++  const result = await pool.query(
++    "SELECT state FROM shift4_ledgers WHERE tenant_id=$1",
++    [member.tenantId],
++  );
++  const state = result.rows[0]?.state as LedgerState | undefined;
++  const units =
++    state?.balances.find(
++      ([key]) => key === JSON.stringify([member.tenantId, member.memberId]),
++    )?.[1] ?? 0;
++  const activity = await pool.query(
++    "SELECT id,operation,earned_units,spent_units,created_at FROM shift4_events WHERE tenant_id=$1 AND member_id=$2 AND outcome='applied' ORDER BY created_at DESC LIMIT 50",
++    [member.tenantId, member.memberId],
++  );
++  res.set("Cache-Control", "no-store");
++  res.json({
++    balance: units / 100,
++    lifetimePoints: (state?.purchases || []).reduce((sum, [, purchase]) => sum + (purchase.member === member.memberId && !purchase.voided ? purchase.earned : 0), 0) / 100,
++    pointsPerDollar: 1,
++    source: "purchase-ledger",
++    activity: activity.rows,
++  });
++});
++export default router;
+diff --git a/artifacts/api-server/src/routes/shift4.ts b/artifacts/api-server/src/routes/shift4.ts
+new file mode 100644
+index 0000000..dbfea74
+--- /dev/null
++++ b/artifacts/api-server/src/routes/shift4.ts
+@@ -0,0 +1,51 @@
++import { Router, raw } from "express";
++import { verifyShift4 } from "../server/pos/shift4/authentication";
++import { processShift4 } from "../server/pos/shift4/persistent-service";
++import { LoyaltyError } from "../server/pos/shift4/local-ledger";
++const router = Router();
++router.post(
++  /^\/v1\/(configuration|user|rewards|purchase\/submit|purchase\/void)$/,
++  raw({ type: "application/json", limit: "256kb" }),
++  async (req, res) => {
++    if (process.env.SHIFT4_ENABLED !== "true") {
++      res.status(503).json({ message: "Integration not enabled" });
++      return;
++    }
++    const signature = req.get("x-signature") ?? "";
++    if (
++      !Buffer.isBuffer(req.body) ||
++      !verifyShift4(
++        {
++          key: req.get("x-access-key") ?? "",
++          signature,
++          timestamp: req.get("x-timestamp") ?? "",
++          method: req.method,
++          path: req.originalUrl,
++          raw: req.body,
++        },
++        {
++          key: process.env.SHIFT4_CLIENT_ID ?? "",
++          secret: process.env.SHIFT4_CLIENT_SECRET ?? "",
++        },
++      )
++    ) {
++      res.status(401).json({ message: "Unauthorized" });
++      return;
++    }
++    try {
++      const body = JSON.parse(req.body.toString("utf8"));
++      res.json(await processShift4(req.path, body, signature.toLowerCase()));
++    } catch (error) {
++      const code =
++        error instanceof LoyaltyError
++          ? error.code
++          : error instanceof SyntaxError
++            ? "INVALID_JSON"
++            : "PROCESSING_FAILED";
++      res
++        .status(code === "PROCESSING_FAILED" ? 500 : 422)
++        .json({ message: code });
++    }
++  },
++);
++export default router;
+diff --git a/artifacts/api-server/src/server/pos/shift4/authentication.ts b/artifacts/api-server/src/server/pos/shift4/authentication.ts
+new file mode 100644
+index 0000000..7e2c41b
+--- /dev/null
++++ b/artifacts/api-server/src/server/pos/shift4/authentication.ts
+@@ -0,0 +1,50 @@
++import { createHmac, timingSafeEqual } from "node:crypto";
++export function shift4Signature(
++  key: string,
++  secret: string,
++  method: string,
++  path: string,
++  raw: Buffer,
++  timestamp: string,
++): string {
++  return createHmac("sha256", secret)
++    .update(key + method.toUpperCase() + path.split("?")[0]!.toLowerCase())
++    .update(raw)
++    .update(timestamp)
++    .digest("hex");
++}
++export function verifyShift4(
++  input: {
++    key: string;
++    signature: string;
++    timestamp: string;
++    method: string;
++    path: string;
++    raw: Buffer;
++  },
++  credentials: { key: string; secret: string },
++  now = Date.now(),
++): boolean {
++  if (
++    !credentials.key ||
++    !credentials.secret ||
++    input.key !== credentials.key ||
++    !/^\d{10}$/.test(input.timestamp) ||
++    !/^[a-fA-F0-9]{64}$/.test(input.signature)
++  )
++    return false;
++  const age = now / 1000 - Number(input.timestamp);
++  if (age < -2 || age > 10) return false;
++  const expected = shift4Signature(
++    credentials.key,
++    credentials.secret,
++    input.method,
++    input.path,
++    input.raw,
++    input.timestamp,
++  );
++  return timingSafeEqual(
++    Buffer.from(expected, "hex"),
++    Buffer.from(input.signature, "hex"),
++  );
++}
+diff --git a/artifacts/api-server/src/server/pos/shift4/local-adapter.ts b/artifacts/api-server/src/server/pos/shift4/local-adapter.ts
+new file mode 100644
+index 0000000..4c995cb
+--- /dev/null
++++ b/artifacts/api-server/src/server/pos/shift4/local-adapter.ts
+@@ -0,0 +1,56 @@
++import { normalizeSimpleOrder } from "./normalize-order";
++import { LocalLoyaltyLedger, LoyaltyError, type Order } from "./local-ledger";
++
++/** Provider contract mapping, called after authentication and inside the ledger transaction. */
++export class LocalShift4Adapter {
++  constructor(
++    private ledger: LocalLoyaltyLedger,
++    private stores: readonly string[],
++    private normalizeOrder: (raw: unknown) => Order = normalizeSimpleOrder,
++  ) {}
++  handle(path: string, body: any): unknown {
++    const store = body?.meta?.storeId;
++    if (typeof store !== "string" || !this.stores.includes(store))
++      throw new LoyaltyError("UNKNOWN_LOCATION");
++    if (path === "/v1/configuration")
++      return {
++        lookupOptions: [
++          { idType: "phoneNumber", displayValue: "Phone Number" },
++        ],
++        posFlow: {
++          rewardToDiscountConversion: "MONETARY_VALUE",
++          sendNonLoyaltyCheck: false,
++        },
++      };
++    if (path === "/v1/user") {
++      if (body.user?.idType !== "phoneNumber")
++        throw new LoyaltyError("UNSUPPORTED_LOOKUP");
++      return { users: this.ledger.lookup(store, body.user.id) };
++    }
++    if (typeof body.memberGuid !== "string" || !body.memberGuid)
++      throw new LoyaltyError("INVALID_MEMBER");
++    switch (path) {
++      case "/v1/rewards":
++        return {
++          rewards: this.ledger.rewards(
++            store,
++            body.memberGuid,
++            this.normalizeOrder(body.order),
++          ),
++        };
++      case "/v1/purchase/submit":
++        return this.ledger.submit(
++          store,
++          body.memberGuid,
++          this.normalizeOrder(body.order),
++        );
++      case "/v1/purchase/void":
++        if (typeof body.purchaseGuid !== "string")
++          throw new LoyaltyError("INVALID_PURCHASE");
++        this.ledger.void(store, body.memberGuid, body.purchaseGuid);
++        return {};
++      default:
++        throw new LoyaltyError("UNSUPPORTED_OPERATION");
++    }
++  }
++}
+diff --git a/artifacts/api-server/src/server/pos/shift4/local-ledger.ts b/artifacts/api-server/src/server/pos/shift4/local-ledger.ts
+new file mode 100644
+index 0000000..80135c9
+--- /dev/null
++++ b/artifacts/api-server/src/server/pos/shift4/local-ledger.ts
+@@ -0,0 +1,305 @@
++import { randomUUID } from "node:crypto";
++
++/** Deterministic loyalty rules. Persistent service supplies transactional storage. */
++export type Member = {
++  tenantId: string;
++  id: string;
++  phone: string;
++  name: string;
++  units: number;
++  active?: boolean;
++};
++export type Reward = {
++  tenantId: string;
++  id: string;
++  name: string;
++  points: number;
++  sku: string;
++  kind: "points" | "membership";
++};
++export type Order = {
++  guid: string;
++  eligibleCents: number;
++  lines: { id: string; sku: string; netCents: number }[];
++  rewards: { guid: string; lineId: string; discountCents: number }[];
++};
++type Offer = {
++  store: string;
++  member: string;
++  order: string;
++  line: string;
++  sku: string;
++  value: number;
++  cost: number;
++  name: string;
++  expires: number;
++  consumed: boolean;
++};
++type Purchase = {
++  id: string;
++  store: string;
++  member: string;
++  fingerprint: string;
++  earned: number;
++  spent: number;
++  voided: boolean;
++};
++export class LoyaltyError extends Error {
++  constructor(public code: string) {
++    super(code);
++  }
++}
++const requireValue = (condition: unknown, code: string): void => {
++  if (!condition) throw new LoyaltyError(code);
++};
++const money = (n: number): boolean => Number.isSafeInteger(n) && n >= 0;
++const key = (...parts: string[]): string => JSON.stringify(parts);
++export function normalizePhone(phone: string): string {
++  requireValue(
++    typeof phone === "string" && /^[+\d ().-]+$/.test(phone),
++    "INVALID_PHONE",
++  );
++  const digits = phone.replace(/\D/g, "");
++  if (digits.length === 10) return `+1${digits}`;
++  requireValue(
++    (digits.length === 11 && digits.startsWith("1")) ||
++      (phone.startsWith("+") && digits.length >= 8 && digits.length <= 15),
++    "INVALID_PHONE",
++  );
++  return `+${digits}`;
++}
++
++export type LedgerState = {
++  version: 1;
++  balances: [string, number][];
++  offers: [string, Offer][];
++  purchases: [string, Purchase][];
++};
++
++export class LocalLoyaltyLedger {
++  private members = new Map<string, Member>();
++  private offers = new Map<string, Offer>();
++  private purchases = new Map<string, Purchase>();
++  private purchaseIds = new Map<string, Purchase>();
++  constructor(
++    private locations: Record<string, string>,
++    members: Member[],
++    private catalog: Reward[],
++    private now = () => Date.now(),
++  ) {
++    for (const m of members) {
++      requireValue(Number.isSafeInteger(m.units), "INVALID_BALANCE");
++      this.members.set(key(m.tenantId, m.id), {
++        ...m,
++        phone: m.phone ? normalizePhone(m.phone) : "",
++      });
++    }
++    for (const r of catalog)
++      requireValue(
++        Number.isSafeInteger(r.points) && r.points > 0 && money(r.points * 100),
++        "INVALID_REWARD",
++      );
++  }
++  exportState(): LedgerState {
++    return structuredClone({
++      version: 1,
++      balances: [...this.members].map(
++        ([id, m]) => [id, m.units] as [string, number],
++      ),
++      offers: [...this.offers],
++      purchases: [...this.purchases],
++    });
++  }
++  restoreState(state: LedgerState): void {
++    requireValue(state.version === 1, "UNSUPPORTED_LEDGER_VERSION");
++    for (const [id, units] of state.balances) {
++      requireValue(Number.isSafeInteger(units), "INVALID_BALANCE");
++      const m = this.members.get(id);
++      if (m) m.units = units;
++    }
++    this.offers = new Map(
++      state.offers.filter(([, o]) => o.expires > this.now()),
++    );
++    this.purchases = new Map(state.purchases);
++    this.purchaseIds = new Map(
++      [...this.purchases.values()].map((p) => [p.id, p]),
++    );
++  }
++  private tenant(store: string): string {
++    requireValue(Object.hasOwn(this.locations, store), "UNKNOWN_LOCATION");
++    return this.locations[store]!;
++  }
++  private member(store: string, id: string): Member {
++    const m = this.members.get(key(this.tenant(store), id));
++    requireValue(m, "MEMBER_NOT_FOUND");
++    return m!;
++  }
++  lookup(store: string, phone: string) {
++    const tenant = this.tenant(store),
++      normalized = normalizePhone(phone);
++    const found = [...this.members.values()].filter(
++      (m) =>
++        m.tenantId === tenant && m.active !== false && m.phone === normalized,
++    );
++    requireValue(found.length <= 1, "AMBIGUOUS_PHONE");
++    return found.map((m) => ({
++      memberGuid: m.id,
++      pointBalance: { amount: m.units / 100, type: "point" as const },
++    }));
++  }
++  balance(store: string, member: string) {
++    return this.member(store, member).units / 100;
++  }
++  private validateOrder(order: Order) {
++    requireValue(
++      typeof order.guid === "string" &&
++        order.guid.length > 0 &&
++        money(order.eligibleCents),
++      "INVALID_ORDER",
++    );
++    requireValue(
++      new Set(order.lines.map((l) => l.id)).size === order.lines.length,
++      "DUPLICATE_LINE",
++    );
++    requireValue(
++      order.lines.every((l) => l.id && l.sku && money(l.netCents)),
++      "INVALID_LINE",
++    );
++    requireValue(
++      new Set(order.rewards.map((r) => r.guid)).size === order.rewards.length,
++      "DUPLICATE_REWARD",
++    );
++    requireValue(
++      new Set(order.rewards.map((r) => r.lineId)).size === order.rewards.length,
++      "STACKED_REWARD",
++    );
++    requireValue(
++      order.rewards.every((r) => money(r.discountCents)),
++      "INVALID_DISCOUNT",
++    );
++    const total = order.lines.reduce((sum, l) => sum + l.netCents, 0);
++    requireValue(
++      money(total) && total === order.eligibleCents,
++      "INVALID_ELIGIBLE_TOTAL",
++    );
++  }
++  rewards(store: string, member: string, order: Order) {
++    this.validateOrder(order);
++    const m = this.member(store, member);
++    requireValue(m.active !== false, "MEMBER_INACTIVE");
++    const result = [];
++    for (const r of this.catalog.filter(
++      (r) =>
++        r.tenantId === m.tenantId &&
++        r.kind === "points" &&
++        r.points * 100 <= m.units,
++    )) {
++      const line = order.lines.find((l) => l.sku === r.sku && l.netCents > 0);
++      if (!line) continue;
++      // Single-use offer IDs bind a reward to this member, location, ticket, and item.
++      const guid = randomUUID();
++      this.offers.set(guid, {
++        store,
++        member,
++        order: order.guid,
++        line: line.id,
++        sku: line.sku,
++        value: line.netCents,
++        cost: r.points * 100,
++        name: r.name,
++        expires: this.now() + 15 * 60_000,
++        consumed: false,
++      });
++      result.push({
++        guid,
++        name: r.name,
++        redeemedPoints: r.points,
++        quantity: 0,
++        rewardApplication: "SIMULATED" as const,
++        rewardValue: line.netCents,
++        ticketItemGuid: line.id,
++      });
++    }
++    return result;
++  }
++  submit(store: string, member: string, order: Order) {
++    this.validateOrder(order);
++    const m = this.member(store, member);
++    const fingerprint = JSON.stringify({
++      member,
++      eligibleCents: order.eligibleCents,
++      lines: [...order.lines].sort((a, b) => a.id.localeCompare(b.id)),
++      rewards: [...order.rewards].sort((a, b) => a.guid.localeCompare(b.guid)),
++    });
++    const id = key(store, order.guid),
++      prior = this.purchases.get(id);
++    if (prior) {
++      requireValue(prior.fingerprint === fingerprint, "PURCHASE_CONFLICT");
++      return { providerPurchaseId: prior.id };
++    }
++    requireValue(m.active !== false, "MEMBER_INACTIVE");
++    let spent = 0;
++    const offers: Offer[] = [];
++    for (const r of order.rewards) {
++      const o = this.offers.get(r.guid);
++      requireValue(
++        o &&
++          o.store === store &&
++          o.member === member &&
++          o.order === order.guid &&
++          o.line === r.lineId,
++        "INVALID_REWARD",
++      );
++      requireValue(
++        !o!.consumed && o!.expires > this.now(),
++        "EXPIRED_OR_CONSUMED_REWARD",
++      );
++      const line = order.lines.find((l) => l.id === r.lineId);
++      requireValue(
++        line &&
++          line.sku === o!.sku &&
++          line.netCents === 0 &&
++          r.discountCents === o!.value,
++        "REWARD_ITEM_MISMATCH",
++      );
++      spent += o!.cost;
++      offers.push(o!);
++    }
++    requireValue(
++      money(spent) && (spent === 0 || m.units >= spent),
++      "INSUFFICIENT_POINTS",
++    );
++    const next = m.units - spent + order.eligibleCents;
++    requireValue(Number.isSafeInteger(next), "BALANCE_OVERFLOW");
++    // No await between validation and mutation: atomic within this local simulator.
++    const p: Purchase = {
++      id: randomUUID(),
++      store,
++      member,
++      fingerprint,
++      earned: order.eligibleCents,
++      spent,
++      voided: false,
++    };
++    m.units = next;
++    offers.forEach((o) => (o.consumed = true));
++    this.purchases.set(id, p);
++    this.purchaseIds.set(p.id, p);
++    return { providerPurchaseId: p.id };
++  }
++  void(store: string, member: string, purchaseGuid: string) {
++    const m = this.member(store, member),
++      p = this.purchaseIds.get(purchaseGuid);
++    requireValue(
++      p && p.store === store && p.member === member,
++      "PURCHASE_NOT_FOUND",
++    );
++    if (!p!.voided) {
++      const next = m.units - p!.earned + p!.spent;
++      requireValue(Number.isSafeInteger(next), "BALANCE_OVERFLOW");
++      // Retain point debt when earned points were already spent elsewhere.
++      m.units = next;
++      p!.voided = true;
++    }
++  }
++}
+diff --git a/artifacts/api-server/src/server/pos/shift4/normalize-order.ts b/artifacts/api-server/src/server/pos/shift4/normalize-order.ts
+new file mode 100644
+index 0000000..0c883aa
+--- /dev/null
++++ b/artifacts/api-server/src/server/pos/shift4/normalize-order.ts
+@@ -0,0 +1,78 @@
++import { LoyaltyError, type Order } from "./local-ledger";
++const cents = (n: unknown): n is number =>
++  typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
++/** Conservative sandbox mapping. Complex checks require verified provider fixtures first.
++ * unitPrice is documented as current (discounted) price. Never subtract discounts twice. */
++export function normalizeSimpleOrder(raw: any): Order {
++  if (
++    !raw ||
++    typeof raw.guid !== "string" ||
++    !Array.isArray(raw.items) ||
++    !Array.isArray(raw.appliedRewards) ||
++    !Array.isArray(raw.serviceCharges)
++  )
++    throw new LoyaltyError("INVALID_ORDER");
++  for (const field of [
++    "totalItems",
++    "totalGrand",
++    "totalSurcharges",
++    "totalTax",
++    "totalTips",
++    "totalGratuities",
++    "totalDiscounts",
++  ]) {
++    if (!cents(raw[field])) throw new LoyaltyError("INVALID_MONEY");
++  }
++  if (raw.serviceCharges.length || raw.totalSurcharges || raw.totalGratuities)
++    throw new LoyaltyError("UNSUPPORTED_COMPLEX_CHECK");
++  if (raw.appliedRewards.length)
++    throw new LoyaltyError("UNSUPPORTED_TICKET_DISCOUNT");
++  const rewards: Order["rewards"] = [];
++  const lines = raw.items.map((item: any) => {
++    if (
++      !item ||
++      typeof item.sku !== "string" ||
++      typeof item.ticketItemGuid !== "string" ||
++      !cents(item.unitPrice) ||
++      !cents(item.originalUnitPrice) ||
++      item.unitPrice > item.originalUnitPrice ||
++      item.quantity !== 1 ||
++      !Array.isArray(item.modifiers) ||
++      !Array.isArray(item.appliedRewards)
++    )
++      throw new LoyaltyError("UNSUPPORTED_LINE");
++    if (item.modifiers.length) throw new LoyaltyError("UNSUPPORTED_MODIFIERS");
++    for (const r of item.appliedRewards) {
++      if (
++        !r ||
++        r.source !== "external" ||
++        typeof r.guid !== "string" ||
++        !cents(r.discountAmount)
++      )
++        throw new LoyaltyError("UNSUPPORTED_DISCOUNT");
++      rewards.push({
++        guid: r.guid,
++        lineId: item.ticketItemGuid,
++        discountCents: r.discountAmount,
++      });
++    }
++    return { id: item.ticketItemGuid, sku: item.sku, netCents: item.unitPrice };
++  });
++  const eligibleCents = lines.reduce(
++    (sum: number, l: { netCents: number }) => sum + l.netCents,
++    0,
++  );
++  if (
++    !cents(eligibleCents) ||
++    raw.totalItems !== eligibleCents ||
++    raw.totalGrand !== eligibleCents + raw.totalTax + raw.totalTips
++  )
++    throw new LoyaltyError("TOTALS_REQUIRE_RECONCILIATION");
++  const discounts = raw.items.reduce(
++    (sum: number, item: any) => sum + item.originalUnitPrice - item.unitPrice,
++    0,
++  );
++  if (discounts !== raw.totalDiscounts)
++    throw new LoyaltyError("TOTALS_REQUIRE_RECONCILIATION");
++  return { guid: raw.guid, eligibleCents, lines, rewards };
++}
+diff --git a/artifacts/api-server/src/server/pos/shift4/persistent-service.ts b/artifacts/api-server/src/server/pos/shift4/persistent-service.ts
+new file mode 100644
+index 0000000..825de74
+--- /dev/null
++++ b/artifacts/api-server/src/server/pos/shift4/persistent-service.ts
+@@ -0,0 +1,159 @@
++import { pool } from "@workspace/db";
++import {
++  LocalLoyaltyLedger,
++  LoyaltyError,
++  normalizePhone,
++  type LedgerState,
++  type Reward,
++} from "./local-ledger";
++import { LocalShift4Adapter } from "./local-adapter";
++export const operations = [
++  "/v1/configuration",
++  "/v1/user",
++  "/v1/rewards",
++  "/v1/purchase/submit",
++  "/v1/purchase/void",
++];
++const empty: LedgerState = {
++  version: 1,
++  balances: [],
++  offers: [],
++  purchases: [],
++};
++
++/** Credentials are verified before this service runs. All state and receipts commit together. */
++export async function processShift4(
++  path: string,
++  body: any,
++  signature: string,
++) {
++  if (
++    !operations.includes(path) ||
++    typeof body?.meta?.storeId !== "string" ||
++    body.meta.storeId.length > 128
++  )
++    throw new LoyaltyError("INVALID_REQUEST");
++  const store = body.meta.storeId;
++  const client = await pool.connect();
++  let tenant: string | undefined;
++  try {
++    await client.query("BEGIN");
++    // Exclusive location lock precedes the tenant lock; avoids lock-upgrade deadlocks.
++    const connection = (
++      await client.query(
++        "SELECT c.* FROM shift4_connections c JOIN tenants t ON t.id=c.tenant_id WHERE c.store_id=$1 AND t.status='active' FOR UPDATE OF c",
++        [store],
++      )
++    ).rows[0];
++    if (!connection) throw new LoyaltyError("UNKNOWN_LOCATION");
++    tenant = connection.tenant_id;
++    if (!connection.enabled || !connection.installed || !connection.certified)
++      throw new LoyaltyError("LOCATION_NOT_ACTIVE");
++    await client.query(
++      "INSERT INTO shift4_ledgers(tenant_id,state) VALUES($1,$2) ON CONFLICT DO NOTHING",
++      [tenant, empty],
++    );
++    const state = (
++      await client.query(
++        "SELECT state FROM shift4_ledgers WHERE tenant_id=$1 FOR UPDATE",
++        [tenant],
++      )
++    ).rows[0].state as LedgerState;
++    const receipt = (
++      await client.query(
++        "SELECT response FROM shift4_receipts WHERE signature=$1 AND tenant_id=$2",
++        [signature, tenant],
++      )
++    ).rows[0];
++    if (receipt) {
++      await client.query("COMMIT");
++      return receipt.response;
++    }
++    const rows = (
++      await client.query(
++        "SELECT id,name,phone,status FROM members WHERE tenant_id=$1",
++        [tenant],
++      )
++    ).rows;
++    const members = rows.map((m) => {
++      let phone = "";
++      try {
++        phone = normalizePhone(m.phone ?? "");
++      } catch {}
++      return {
++        tenantId: tenant!,
++        id: m.id,
++        name: m.name,
++        phone,
++        units: 0,
++        active: m.status === "active",
++      };
++    });
++    const rewards = (connection.rewards as Reward[]).map((r) => ({
++      ...r,
++      tenantId: tenant!,
++    }));
++    const ledger = new LocalLoyaltyLedger(
++      { [store]: tenant! },
++      members,
++      rewards,
++    );
++    ledger.restoreState(state);
++    const response = new LocalShift4Adapter(ledger, [store]).handle(path, body);
++    // Preserve balances for members no longer active/phone-matchable; never erase their ledger.
++    const next = ledger.exportState(),
++      balances = new Map(state.balances);
++    next.balances.forEach(([id, value]) => balances.set(id, value));
++    next.balances = [...balances];
++    await client.query(
++      "UPDATE shift4_ledgers SET state=$2,updated_at=now() WHERE tenant_id=$1",
++      [tenant, next],
++    );
++    await client.query(
++      "INSERT INTO shift4_receipts(tenant_id,signature,response) VALUES($1,$2,$3)",
++      [tenant, signature, response],
++    );
++    const id =
++      (response as any)?.providerPurchaseId ?? body.purchaseGuid ?? null;
++    const before = state.purchases.find(([, p]) => p.id === id)?.[1],
++      after = next.purchases.find(([, p]) => p.id === id)?.[1];
++    const changed = after && (!before || before.voided !== after.voided);
++    await client.query(
++      "INSERT INTO shift4_events(tenant_id,store_id,operation,outcome,member_id,purchase_id,earned_units,spent_units) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
++      [
++        tenant,
++        store,
++        path,
++        changed ? "applied" : "accepted",
++        after?.member ??
++          (rows.some((m) => m.id === body.memberGuid) ? body.memberGuid : null),
++        id,
++        changed ? String(after.voided ? -after.earned : after.earned) : "0",
++        changed ? String(after.voided ? -after.spent : after.spent) : "0",
++      ],
++    );
++    await client.query(
++      "UPDATE shift4_connections SET last_success_at=now(),last_error=NULL WHERE store_id=$1",
++      [store],
++    );
++    await client.query("COMMIT");
++    return response;
++  } catch (error) {
++    await client.query("ROLLBACK");
++    if (tenant) {
++      const code =
++        error instanceof LoyaltyError ? error.code : "PROCESSING_FAILED";
++      await client.query(
++        "INSERT INTO shift4_events(tenant_id,store_id,operation,outcome,code) VALUES($1,$2,$3,'failed',$4)",
++        [tenant, store, path, code],
++      );
++      await client.query(
++        "UPDATE shift4_connections SET last_failure_at=now(),last_error=$2 WHERE store_id=$1",
++        [store, code],
++      );
++    }
++    throw error;
++  } finally {
++    client.release();
++  }
++}
+diff --git a/artifacts/api-server/test/shift4-auth.test.ts b/artifacts/api-server/test/shift4-auth.test.ts
+new file mode 100644
+index 0000000..c79dce1
+--- /dev/null
++++ b/artifacts/api-server/test/shift4-auth.test.ts
+@@ -0,0 +1,54 @@
++import { it, expect } from "vitest";
++import {
++  shift4Signature,
++  verifyShift4,
++} from "../src/server/pos/shift4/authentication";
++const credentials = { key: "test-client", secret: "local-test-secret" };
++const input = {
++  key: credentials.key,
++  signature: "",
++  timestamp: "1800000000",
++  method: "POST",
++  path: "/api/integrations/shift4/v1/user",
++  raw: Buffer.from('{"meta":{"storeId":"test"}}'),
++};
++input.signature = shift4Signature(
++  credentials.key,
++  credentials.secret,
++  input.method,
++  input.path,
++  input.raw,
++  input.timestamp,
++);
++it("verifies exact bytes and canonical method/path", () => {
++  expect(verifyShift4(input, credentials, 1800000000000)).toBe(true);
++  expect(
++    verifyShift4(
++      {
++        ...input,
++        method: "post",
++        path: input.path.toUpperCase() + "?ignored=1",
++      },
++      credentials,
++      1800000000000,
++    ),
++  ).toBe(true);
++});
++it.each([
++  { raw: Buffer.from("{}") },
++  { key: "other" },
++  { path: "/another" },
++  { signature: "0".repeat(64) },
++  { signature: "bad" },
++])("rejects changed or malformed signed input %j", (change) => {
++  expect(
++    verifyShift4({ ...input, ...change }, credentials, 1800000000000),
++  ).toBe(false);
++});
++it("rejects stale/future requests and missing credentials", () => {
++  expect(verifyShift4(input, credentials, 1800000011000)).toBe(false);
++  expect(verifyShift4(input, credentials, 1799999990000)).toBe(false);
++  expect(verifyShift4(input, { key: "", secret: "" }, 1800000000000)).toBe(
++    false,
++  );
++});
+diff --git a/artifacts/api-server/test/shift4-local.test.ts b/artifacts/api-server/test/shift4-local.test.ts
+new file mode 100644
+index 0000000..34c21e8
+--- /dev/null
++++ b/artifacts/api-server/test/shift4-local.test.ts
+@@ -0,0 +1,269 @@
++import { it, expect } from "vitest";
++import {
++  LocalLoyaltyLedger,
++  normalizePhone,
++  type Order,
++} from "../src/server/pos/shift4/local-ledger";
++const order = (guid = "ticket", cents = 2450): Order => ({
++  guid,
++  eligibleCents: cents,
++  lines: [{ id: "line", sku: "FRIES", netCents: cents }],
++  rewards: [],
++});
++const make = (units = 30000) =>
++  new LocalLoyaltyLedger(
++    { hammer: "a", second: "b" },
++    [
++      { tenantId: "a", id: "member", name: "Test", phone: "7145550100", units },
++      {
++        tenantId: "b",
++        id: "other",
++        name: "Other",
++        phone: "7145550100",
++        units: 0,
++      },
++    ],
++    [
++      {
++        tenantId: "a",
++        id: "fries",
++        name: "Fries",
++        points: 150,
++        sku: "FRIES",
++        kind: "points",
++      },
++      {
++        tenantId: "a",
++        id: "beer",
++        name: "Monthly beer",
++        points: 1,
++        sku: "BEER",
++        kind: "membership",
++      },
++    ],
++  );
++const redeem = (id: string, guid: string): Order => ({
++  ...order(id, 0),
++  rewards: [{ guid, lineId: "line", discountCents: 500 }],
++});
++it("normalizes phone and isolates tenants", () => {
++  const l = make();
++  expect(normalizePhone("(714) 555-0100")).toBe("+17145550100");
++  expect(l.lookup("hammer", "+17145550100")[0]?.memberGuid).toBe("member");
++  expect(l.lookup("second", "7145550100")[0]?.memberGuid).toBe("other");
++  expect(() => l.lookup("missing", "7145550100")).toThrow("UNKNOWN_LOCATION");
++  expect(() => l.balance("hammer", "other")).toThrow("MEMBER_NOT_FOUND");
++});
++it("rejects ambiguous and invalid phones", () => {
++  expect(() => normalizePhone("hello7145550100")).toThrow();
++  const l = new LocalLoyaltyLedger(
++    { s: "a" },
++    ["1", "2"].map((id) => ({
++      tenantId: "a",
++      id,
++      name: "Test",
++      phone: "7145550100",
++      units: 0,
++    })),
++    [],
++  );
++  expect(() => l.lookup("s", "7145550100")).toThrow("AMBIGUOUS_PHONE");
++});
++it("retains fractional accrual and deduplicates purchases", () => {
++  const l = make(0),
++    p = l.submit("hammer", "member", order());
++  expect(l.balance("hammer", "member")).toBe(24.5);
++  expect(l.submit("hammer", "member", order())).toEqual(p);
++  expect(() => l.submit("hammer", "member", order("ticket", 999))).toThrow(
++    "PURCHASE_CONFLICT",
++  );
++  l.submit("hammer", "member", order("next", 50));
++  expect(l.balance("hammer", "member")).toBe(25);
++});
++it("refunds exactly once, rejects foreign and unknown refunds", () => {
++  const l = make(0),
++    p = l.submit("hammer", "member", order());
++  expect(() => l.void("second", "other", p.providerPurchaseId)).toThrow(
++    "PURCHASE_NOT_FOUND",
++  );
++  l.void("hammer", "member", p.providerPurchaseId);
++  l.void("hammer", "member", p.providerPurchaseId);
++  l.submit("hammer", "member", order());
++  expect(l.balance("hammer", "member")).toBe(0);
++  expect(() => l.void("hammer", "member", "unknown")).toThrow(
++    "PURCHASE_NOT_FOUND",
++  );
++});
++it("excludes Mug Club and unavailable items", () => {
++  const l = make(),
++    o = order();
++  o.lines[0]!.sku = "BEER";
++  expect(l.rewards("hammer", "member", o)).toEqual([]);
++});
++it("commits redemption on close and restores cost on full refund", () => {
++  const l = make(),
++    r = l.rewards("hammer", "member", order("r", 500))[0]!;
++  expect(r.guid.length).toBe(36);
++  expect(r.rewardApplication).toBe("SIMULATED");
++  expect(l.balance("hammer", "member")).toBe(300);
++  const p = l.submit("hammer", "member", redeem("r", r.guid));
++  l.submit("hammer", "member", redeem("r", r.guid));
++  expect(l.balance("hammer", "member")).toBe(150);
++  l.void("hammer", "member", p.providerPurchaseId);
++  expect(l.balance("hammer", "member")).toBe(300);
++});
++it("rejects reward reuse on another ticket", () => {
++  const l = make(),
++    r = l.rewards("hammer", "member", order("a", 500))[0]!;
++  expect(() => l.submit("hammer", "member", redeem("b", r.guid))).toThrow(
++    "INVALID_REWARD",
++  );
++  expect(l.balance("hammer", "member")).toBe(300);
++});
++it("prevents overspending across competing tickets", () => {
++  const l = make(15000),
++    a = l.rewards("hammer", "member", order("a", 500))[0]!,
++    b = l.rewards("hammer", "member", order("b", 500))[0]!;
++  l.submit("hammer", "member", redeem("a", a.guid));
++  expect(() => l.submit("hammer", "member", redeem("b", b.guid))).toThrow(
++    "INSUFFICIENT_POINTS",
++  );
++  expect(l.balance("hammer", "member")).toBe(0);
++});
++it("retains refund debt after points spent elsewhere", () => {
++  const l = make(0),
++    p = l.submit("hammer", "member", order("earn", 15000)),
++    r = l.rewards("hammer", "member", order("r", 500))[0]!;
++  l.submit("hammer", "member", redeem("r", r.guid));
++  l.void("hammer", "member", p.providerPurchaseId);
++  expect(l.balance("hammer", "member")).toBe(-150);
++  expect(l.rewards("hammer", "member", order("next"))).toEqual([]);
++});
++it("rejects malformed money and duplicate lines", () => {
++  const l = make();
++  expect(() => l.submit("hammer", "member", order("bad", 0.5))).toThrow(
++    "INVALID_ORDER",
++  );
++  const o = order();
++  o.lines.push({ ...o.lines[0]! });
++  expect(() => l.submit("hammer", "member", o)).toThrow("DUPLICATE_LINE");
++});
++import { LocalShift4Adapter } from "../src/server/pos/shift4/local-adapter";
++it("uses provider response fields and only one reward display gate", () => {
++  const l = make(),
++    a = new LocalShift4Adapter(l, ["hammer"], (raw) => raw as Order),
++    meta = { storeId: "hammer" };
++  expect(a.handle("/v1/configuration", { meta })).toMatchObject({
++    lookupOptions: [{ idType: "phoneNumber" }],
++    posFlow: { sendNonLoyaltyCheck: false },
++  });
++  expect(
++    a.handle("/v1/user", {
++      meta,
++      user: { idType: "phoneNumber", id: "7145550100" },
++    }),
++  ).toMatchObject({
++    users: [
++      { memberGuid: "member", pointBalance: { amount: 300, type: "point" } },
++    ],
++  });
++  const response = a.handle("/v1/rewards", {
++    meta,
++    memberGuid: "member",
++    order: order(),
++  }) as { rewards: { quantity: number; redeemedPoints: number }[] };
++  expect(response.rewards[0]).toMatchObject({
++    quantity: 0,
++    redeemedPoints: 150,
++  });
++  const p = a.handle("/v1/purchase/submit", {
++    meta,
++    memberGuid: "member",
++    order: order(),
++  }) as { providerPurchaseId: string };
++  a.handle("/v1/purchase/void", {
++    meta,
++    memberGuid: "member",
++    purchaseGuid: p.providerPurchaseId,
++  });
++  expect(l.balance("hammer", "member")).toBe(300);
++  expect(() =>
++    a.handle("/v1/user", { meta, user: { idType: "emailAddress", id: "x" } }),
++  ).toThrow("UNSUPPORTED_LOOKUP");
++});
++it("expires offers without spending points", () => {
++  let now = 0;
++  const l = new LocalLoyaltyLedger(
++    { s: "t" },
++    [
++      {
++        tenantId: "t",
++        id: "m",
++        name: "Test",
++        phone: "7145550100",
++        units: 15000,
++      },
++    ],
++    [
++      {
++        tenantId: "t",
++        id: "r",
++        name: "Fries",
++        points: 150,
++        sku: "FRIES",
++        kind: "points",
++      },
++    ],
++    () => now,
++  );
++  const r = l.rewards("s", "m", order("r", 500))[0]!;
++  now = 900001;
++  expect(() => l.submit("s", "m", redeem("r", r.guid))).toThrow(
++    "EXPIRED_OR_CONSUMED_REWARD",
++  );
++  expect(l.balance("s", "m")).toBe(150);
++});
++import { normalizeSimpleOrder } from "../src/server/pos/shift4/normalize-order";
++it("maps supported provider checks without awarding on tax, tip, or discounted value", () => {
++  const raw = {
++    guid: "pos-ticket",
++    totalItems: 1000,
++    totalGrand: 1280,
++    totalTax: 80,
++    totalTips: 200,
++    totalSurcharges: 0,
++    totalGratuities: 0,
++    totalDiscounts: 200,
++    serviceCharges: [],
++    appliedRewards: [],
++    items: [
++      {
++        sku: "FRIES",
++        ticketItemGuid: "line",
++        quantity: 1,
++        unitPrice: 1000,
++        originalUnitPrice: 1200,
++        modifiers: [],
++        appliedRewards: [],
++      },
++    ],
++  };
++  expect(normalizeSimpleOrder(raw).eligibleCents).toBe(1000);
++  expect(() => normalizeSimpleOrder({ ...raw, totalGrand: 1281 })).toThrow(
++    "TOTALS_REQUIRE_RECONCILIATION",
++  );
++  expect(() => normalizeSimpleOrder({ ...raw, serviceCharges: [{}] })).toThrow(
++    "UNSUPPORTED_COMPLEX_CHECK",
++  );
++  expect(() =>
++    normalizeSimpleOrder({
++      ...raw,
++      items: [{ ...raw.items[0], modifiers: [{}] }],
++    }),
++  ).toThrow("UNSUPPORTED_MODIFIERS");
++});
++it("allows future purchases to pay down refund debt", () => {
++  const l = make(-15000);
++  l.submit("hammer", "member", order("recovery", 2000));
++  expect(l.balance("hammer", "member")).toBe(-130);
++});
+diff --git a/artifacts/api-server/test/shift4-persistent.test.ts b/artifacts/api-server/test/shift4-persistent.test.ts
+new file mode 100644
+index 0000000..abe399f
+--- /dev/null
++++ b/artifacts/api-server/test/shift4-persistent.test.ts
+@@ -0,0 +1,295 @@
++import { beforeAll, afterAll, it, expect, describe } from "vitest";
++import { randomUUID } from "node:crypto";
++// Run only against an explicitly supplied disposable database with the full schema applied.
++const enabled = process.env.SHIFT4_TEST_DATABASE === "true";
++describe.skipIf(!enabled)("PostgreSQL loyalty integration", () => {
++  let pool: any, processRequest: any, app: any;
++  const tenant = randomUUID(),
++    other = randomUUID(),
++    member = randomUUID(),
++    foreign = randomUUID();
++  const store = "test-" + randomUUID(),
++    store2 = "test-" + randomUUID(),
++    foreignStore = "test-" + randomUUID();
++  const order = (id: string, cents = 15000, reward?: string) => ({
++    guid: id,
++    totalItems: cents,
++    totalGrand: cents,
++    totalTax: 0,
++    totalTips: 0,
++    totalSurcharges: 0,
++    totalGratuities: 0,
++    totalDiscounts: reward ? 500 : 0,
++    serviceCharges: [],
++    appliedRewards: [],
++    items: [
++      {
++        sku: "FRIES",
++        ticketItemGuid: "line",
++        quantity: 1,
++        unitPrice: cents,
++        originalUnitPrice: reward ? 500 : cents,
++        modifiers: [],
++        appliedRewards: reward
++          ? [{ source: "external", guid: reward, discountAmount: 500 }]
++          : [],
++      },
++    ],
++  });
++  const call = (
++    path: string,
++    body: any = {},
++    location = store,
++    signature = randomUUID(),
++  ) =>
++    processRequest(
++      "/v1/" + path,
++      { meta: { storeId: location }, memberGuid: member, ...body },
++      signature,
++    );
++  const balance = async () => {
++    const r = await pool.query(
++      "SELECT state FROM shift4_ledgers WHERE tenant_id=$1",
++      [tenant],
++    );
++    return (
++      r.rows[0]?.state.balances.find(
++        ([k]: [string, number]) => k === JSON.stringify([tenant, member]),
++      )?.[1] / 100
++    );
++  };
++  beforeAll(async () => {
++    ({ pool } = await import("@workspace/db"));
++    ({ processShift4: processRequest } =
++      await import("../src/server/pos/shift4/persistent-service"));
++    const express = (await import("express")).default;
++    app = express();
++    app.use(
++      "/api/integrations/shift4",
++      (await import("../src/routes/shift4")).default,
++    );
++    await pool.query(
++      "INSERT INTO tenants(id,name,slug) VALUES($1::uuid,'Local test',$1::text),($2::uuid,'Other local test',$2::text)",
++      [tenant, other],
++    );
++    await pool.query(
++      "INSERT INTO members(id,tenant_id,name,email,phone) VALUES($1,$2,'Test member','test@example.test','7145550100'),($3,$4,'Other member','other@example.test','7145550100')",
++      [member, tenant, foreign, other],
++    );
++    const rewards = JSON.stringify([
++      { id: "fries", name: "Fries", points: 150, sku: "FRIES", kind: "points" },
++      {
++        id: "beer",
++        name: "Mug Club",
++        points: 1,
++        sku: "BEER",
++        kind: "membership",
++      },
++    ]);
++    for (const [s, t] of [
++      [store, tenant],
++      [store2, tenant],
++      [foreignStore, other],
++    ])
++      await pool.query(
++        "INSERT INTO shift4_connections(store_id,tenant_id,enabled,certified,installed,rewards) VALUES($1,$2,true,true,true,$3)",
++        [s, t, rewards],
++      );
++  });
++  afterAll(async () => {
++    for (const table of [
++      "shift4_events",
++      "shift4_receipts",
++      "shift4_ledgers",
++      "shift4_connections",
++      "staff_users",
++      "members",
++    ])
++      await pool.query(`DELETE FROM ${table} WHERE tenant_id=ANY($1::uuid[])`, [
++        [tenant, other],
++      ]);
++    await pool.query("DELETE FROM tenants WHERE id=ANY($1::uuid[])", [
++      [tenant, other],
++    ]);
++    await pool.end();
++  });
++  it("matches real members by phone only inside the mapped tenant", async () => {
++    expect(
++      await call("user", {
++        user: { idType: "phoneNumber", id: "(714)555-0100" },
++      }),
++    ).toMatchObject({ users: [{ memberGuid: member }] });
++    expect(
++      await call(
++        "user",
++        { user: { idType: "phoneNumber", id: "7145550100" } },
++        foreignStore,
++      ),
++    ).toMatchObject({ users: [{ memberGuid: foreign }] });
++  });
++  it("serializes concurrent duplicate purchases and survives ledger reconstruction", async () => {
++    const responses = await Promise.all(
++      Array.from({ length: 8 }, () =>
++        call("purchase/submit", { order: order("earned") }),
++      ),
++    );
++    expect(new Set(responses.map((r) => r.providerPurchaseId)).size).toBe(1);
++    expect(await balance()).toBe(150);
++    await expect(
++      call("purchase/submit", { order: order("earned", 15100) }),
++    ).rejects.toThrow("PURCHASE_CONFLICT");
++  });
++  it("does not overspend across two locations and refunds once", async () => {
++    const a = await call("rewards", { order: order("a", 500) }),
++      b = await call("rewards", { order: order("b", 500) }, store2);
++    const results = await Promise.allSettled([
++      call("purchase/submit", { order: order("a", 0, a.rewards[0].guid) }),
++      call(
++        "purchase/submit",
++        { order: order("b", 0, b.rewards[0].guid) },
++        store2,
++      ),
++    ]);
++    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
++    expect(await balance()).toBe(0);
++    const winner = results.findIndex((r) => r.status === "fulfilled"),
++      purchase = (results[winner] as PromiseFulfilledResult<any>).value;
++    await Promise.all(
++      Array.from({ length: 4 }, () =>
++        call(
++          "purchase/void",
++          { purchaseGuid: purchase.providerPurchaseId },
++          winner === 0 ? store : store2,
++        ),
++      ),
++    );
++    expect(await balance()).toBe(150);
++  });
++  it("keeps replay responses stable and prevents foreign-member spending", async () => {
++    const signature = randomUUID(),
++      body = { order: order("stable", 500) };
++    expect(await call("rewards", body, store, signature)).toEqual(
++      await call("rewards", body, store, signature),
++    );
++    await expect(
++      call("purchase/submit", { memberGuid: foreign, order: order("foreign") }),
++    ).rejects.toThrow("MEMBER_NOT_FOUND");
++  });
++  it("rejects inactive locations and records failed operations", async () => {
++    await pool.query(
++      "UPDATE shift4_connections SET enabled=false WHERE store_id=$1",
++      [store2],
++    );
++    await expect(
++      call(
++        "user",
++        { user: { idType: "phoneNumber", id: "7145550100" } },
++        store2,
++      ),
++    ).rejects.toThrow("LOCATION_NOT_ACTIVE");
++    const e = await pool.query(
++      "SELECT code FROM shift4_events WHERE tenant_id=$1 AND outcome='failed'",
++      [tenant],
++    );
++    expect(e.rows.map((r: any) => r.code)).toContain("INSUFFICIENT_POINTS");
++  });
++  it("permits refunds after member deactivation, but no new earning", async () => {
++    const purchase = await call("purchase/submit", {
++      order: order("inactive-refund", 100),
++    });
++    await pool.query("UPDATE members SET status='inactive' WHERE id=$1", [
++      member,
++    ]);
++    await call("purchase/void", { purchaseGuid: purchase.providerPurchaseId });
++    expect(await balance()).toBe(150);
++    await expect(
++      call("purchase/submit", { order: order("inactive-new", 100) }),
++    ).rejects.toThrow("MEMBER_INACTIVE");
++  });
++  it("HTTP stays disabled by default, rejects tampering, accepts signed requests", async () => {
++    const request = (await import("supertest")).default,
++      { shift4Signature } =
++        await import("../src/server/pos/shift4/authentication");
++    delete process.env.SHIFT4_ENABLED;
++    await request(app)
++      .post("/api/integrations/shift4/v1/configuration")
++      .send({})
++      .expect(503);
++    process.env.SHIFT4_ENABLED = "true";
++    process.env.SHIFT4_CLIENT_ID = "local-test";
++    process.env.SHIFT4_CLIENT_SECRET = "test-secret";
++    const path = "/api/integrations/shift4/v1/configuration",
++      raw = JSON.stringify({ meta: { storeId: store } }),
++      timestamp = String(Math.floor(Date.now() / 1000));
++    const signature = shift4Signature(
++      "local-test",
++      "test-secret",
++      "POST",
++      path,
++      Buffer.from(raw),
++      timestamp,
++    );
++    await request(app)
++      .post(path)
++      .set("Content-Type", "application/json")
++      .set("x-access-key", "local-test")
++      .set("x-timestamp", timestamp)
++      .set("x-signature", signature)
++      .send(raw)
++      .expect(200);
++    await request(app)
++      .post(path)
++      .set("Content-Type", "application/json")
++      .set("x-access-key", "local-test")
++      .set("x-timestamp", timestamp)
++      .set("x-signature", signature)
++      .send("{}")
++      .expect(401);
++    delete process.env.SHIFT4_ENABLED;
++    delete process.env.SHIFT4_CLIENT_ID;
++    delete process.env.SHIFT4_CLIENT_SECRET;
++  });
++  it("protects dashboard and member balances from tenant spoofing", async () => {
++    const request = (await import("supertest")).default,
++      fullApp = (await import("../src/app")).default;
++    const bcrypt = (await import("bcryptjs")).default,
++      { tokenHash } = await import("../src/server/member-auth");
++    const email = "owner-" + tenant + "@example.test",
++      password = randomUUID();
++    await pool.query(
++      "INSERT INTO staff_users(tenant_id,name,email,role,password_hash) VALUES($1,'Test owner',$2,'owner',$3)",
++      [tenant, email, await bcrypt.hash(password, 4)],
++    );
++    const owner = request.agent(fullApp);
++    await owner.post("/api/staff/login").send({ email, password }).expect(200);
++    await request(fullApp).get("/api/admin/integrations/shift4").expect(401);
++    const result = await owner
++      .get("/api/admin/integrations/shift4")
++      .set("X-Tenant-Id", other)
++      .query({ tenantId: other })
++      .expect(200);
++    expect(result.body.connections.map((c: any) => c.store_id).sort()).toEqual(
++      [store, store2].sort(),
++    );
++    expect(result.body.events.length).toBeGreaterThan(0);
++    await request(fullApp).get("/api/member/points").expect(401);
++    const token =
++      randomUUID().replaceAll("-", "") + randomUUID().replaceAll("-", "");
++    await pool.query("UPDATE members SET status='active' WHERE id=$1", [
++      member,
++    ]);
++    await pool.query(
++      "INSERT INTO member_sessions(tenant_id,member_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '1 hour')",
++      [tenant, member, tokenHash(token)],
++    );
++    const points = await request(fullApp)
++      .get("/api/member/points")
++      .set("Authorization", "Bearer " + token)
++      .set("X-Tenant-Id", other)
++      .query({ memberId: foreign, tenantId: other })
++      .expect(200);
++    expect(points.body.balance).toBe(150);
++    expect(points.body.activity.length).toBeGreaterThan(0);
++    await owner.post("/api/staff/logout").expect(204);
++  });
++});
+diff --git a/docs/shift4/README.md b/docs/shift4/README.md
+new file mode 100644
+index 0000000..998bb02
+--- /dev/null
++++ b/docs/shift4/README.md
+@@ -0,0 +1,92 @@
++# Shift4 / SkyTab integration milestone
++
++Status: local persistent integration implemented and tested; not deployed or certified. Live traffic remains disabled.
++
++## Approved scope
++
++- Keep existing earning rate (1 point per eligible dollar) and reward thresholds.
++- Tenvo owns member identity and points; SkyTab is the source of purchase facts.
++- Staff identify a member by phone and see eligible points rewards.
++- Closed purchases accrue points; refunds and voids reconcile the original award.
++- Mug Club redemption authority is undecided. Do not expose, decrement, reserve, or synchronize its beer allowance, mug entitlement, or membership discount through this adapter until explicitly configured. Points rewards and subscription entitlements are separate.
++- Do not build ordering, payments, menus, or gift-card systems.
++
++## Access request
++
++Official application: https://www.shift4.com/marketplace-partner
++
++Company: Tenvo. Interest: Integrate with Shift4 Dine (SkyTab).
++Contact: Matthew Sandoval, matt@resident.design; technical contact confirmed. User reports submitting the amended application. No partner acceptance or credentials verified.
++Product category: choose the available loyalty/CRM category.
++POS access: read and write, because loyalty rewards apply discounts.
++POS payment processing: not part of this integration.
++
++Proposed product description:
++
++Tenvo is a multi-tenant branded membership and loyalty platform for restaurants. Our initial pilot is Hammer Burger, which uses SkyTab. We want to integrate through the Open Loyalty Platform so staff can look up a member by phone number, view and apply eligible points rewards, and automatically credit points when a purchase closes. Refunds and voids must reverse the associated points safely. Paid membership entitlements are a separate module and are excluded from the initial POS redemption scope. Please provide partner onboarding, sandbox access and credentials, test-location provisioning, HMAC requirements, installation/subscription event setup, certification scenarios, and the process for authorizing the pilot merchant location. Please also confirm partial-refund behavior, retry guarantees, phone lookup support on the merchant's installed version, coexistence with another membership redemption system, and any program fees or prerequisites.
++
++Do not state that certification, merchant authorization, or an application submission has occurred until verified.
++
++## Contract source
++
++- Overview: https://conecto-api.shift4payments.com/docs/pos/laas.html
++- Specification: https://apps-api.shift4payments.com/loyalty/givex/ola-spec
++- `open-loyalty.openapi.json` is the extracted public specification snapshot, retrieved September 17, 2026. Recheck against the version supplied during onboarding.
++- Five required operations: configuration, user lookup, rewards, purchase submit, purchase void.
++- Immediate rewards additionally require redeem and unredeem.
++- Installation must be completed before POS requests are routed. `meta.storeId` maps a Shift4 location to a tenant; never trust a client-supplied tenant identifier instead.
++
++## Implementation sequence and acceptance criteria
++
++1. Add authenticated incoming adapter with exact documented HMAC verification and request validation; reject unknown/uninstalled locations. Keep unavailable integration disabled.
++2. Add tenant-scoped phone matching; normalize country codes and reject ambiguous matches. Never select the first duplicate phone automatically.
++3. Add persistent purchase/points ledger with unique provider + location + transaction identity, atomic balance updates, and payload conflict detection. Concurrent/retried calls must not duplicate awards.
++4. Account for eligible post-discount spend in integer cents, excluding taxes/tips and free items. Preserve fractional accrual without floating-point drift. Confirm provider fields and rounding in sandbox.
++5. Add points reward reservation/commit/release with tenant/location/item eligibility and atomic sufficient-balance checks. Exclude all Mug Club benefits.
++6. Handle void-before-submit, repeated void, partial refund, and refund after points have been spent without silently discarding required reversals. Confirm partial-refund semantics with Shift4 before enabling.
++7. Add owner-visible connection state, last successful synchronization, transaction/points audit history, and actionable failures. Logs must not contain credentials or raw customer data.
++8. Verify fixtures against provider schemas; test cross-tenant lookup, tampered authentication, repeated/concurrent purchase, reward double-spend, cancellation, and refund. These local tests do not substitute for certification.
++9. Provision sandbox, certify, authorize Hammer location, then run supervised real purchase/redemption/refund before customer rollout.
++
++The current backend's PosAdapter remains manual-only. The existing app demo ledger is not a production transaction ledger and must not be connected directly to POS traffic.
++
++## Local implementation status (September 18, 2026)
++
++Implemented five incoming operation routes under `/api/integrations/shift4/v1/`, with exact-byte HMAC verification, a ten-second timestamp window, and stable replay receipts. The domain adapter is wrapped in PostgreSQL transactions. Exclusive location and tenant row locks serialize writes across processes and registers; balance changes, purchase identity, receipts, and audit events commit together.
++
++Member lookup uses existing Tenvo member records. Member IDs and balances remain tenant-scoped. Inactive accounts cannot earn or redeem, but their original purchases can still be refunded. Duplicate phone matches are rejected. Balances retain hundredths of a point; taxes and tips are excluded. Existing demo points are not imported or treated as real earned balances.
++
++Added:
++- Owner dashboard **POS connection**: location readiness, last success, last failure, latest 50 operations and point changes. Manager-or-higher access uses the authenticated tenant context.
++- `GET /api/member/points`: authenticated member balance and activity. Tenant/member query parameters cannot override the session. Wiring the member app's visible demo rewards screen to this endpoint remains a separate step; this milestone does not claim that the mobile UI already displays live POS balances.
++- `lib/db/migrations/20260918_shift4.sql`: additive schema for connections, ledger snapshots, replay receipts and audit events.
++
++Validation: 29 tests passed, including eight PostgreSQL integration tests covering concurrent duplicate purchases, competing redemptions at two locations, repeat refunds, persistence across service invocations, disabled locations, request authentication, tenant spoofing, and member deactivation. Backend/test TypeScript checks and backend/dashboard production build passed.
++
++### Local test procedure
++
++Use a disposable PostgreSQL database. Apply the existing schema with the database workspace's `drizzle-kit push`, then run from `artifacts/api-server`:
++
++```
++DATABASE_URL=<disposable-database> SHIFT4_TEST_DATABASE=true ./node_modules/.bin/vitest run test/shift4-local.test.ts test/shift4-auth.test.ts test/shift4-persistent.test.ts
++```
++
++The database suite is skipped without the explicit test flag. It creates and removes unique synthetic tenants and members. Never point it at production.
++
++### Deployment and activation gates
++
++1. Apply the additive migration to the intended environment before deploying the new API/dashboard. No migration or deployment has been performed against Replit production.
++2. Leave `SHIFT4_ENABLED` unset/false. Store partner-issued `SHIFT4_CLIENT_ID` and `SHIFT4_CLIENT_SECRET` only as environment secrets. HMAC source: https://conecto-api.shift4payments.com/docs/overview/authentication.html . Validate signing against partner fixtures before activation.
++3. Provision verified `store_id` → `tenant_id` mappings in `shift4_connections`. Every location defaults to disabled, uninstalled and uncertified. There is intentionally no public enrollment or activation endpoint. All three flags plus the global gate must pass. Do not set these based on a submitted application alone.
++4. Configure only approved points rewards with their verified POS SKU, ID, display name and existing point cost. Never add membership entitlements to this catalog.
++5. Complete sandbox verification and required installation/certification before a supervised pilot purchase/redemption/refund.
++
++### Remaining provider-dependent limitations
++
++The conservative normalizer accepts single-quantity, unmodified items with reconciled totals. Modifiers, service charges, ticket-level discounts/rewards and uncertain totals are rejected. Net-price assumptions and eligible item exclusions require actual merchant fixtures. Full purchase void is supported; partial refunds and void-before-submit reconciliation are not implemented. The published void request contains no refund amount. Do not activate a merchant until these purchase/refund scenarios are agreed and supported.
++
++Reward offers expire after 15 minutes and spend points only when the purchase commits. They do not reserve points in advance; competing offers may fail at commit if another purchase spent the balance. Immediate redemption/unredemption is not implemented. Full refunds restore redeemed points; negative point debt is preserved and later earning pays it down. Confirm these policies during sandbox acceptance.
++
++The tenant ledger is initially one transactional JSON snapshot per tenant. This provides correctness for the local pilot but is not a high-volume final storage design. Normalize/archive purchase state and establish retention/monitoring before broad rollout. Unsigned/unknown-location traffic is rejected without trusting its tenant identity; it is not included in a tenant's transaction history. Subscription installation/uninstallation callbacks still require partner onboarding.
++
++Mug Club benefits remain entirely separate. No paid beer allowance, mug entitlement or membership discount is read or changed by this integration.
+diff --git a/lib/db/migrations/20260918_shift4.sql b/lib/db/migrations/20260918_shift4.sql
+new file mode 100644
+index 0000000..c131a46
+--- /dev/null
++++ b/lib/db/migrations/20260918_shift4.sql
+@@ -0,0 +1,12 @@
++BEGIN;
++CREATE TABLE IF NOT EXISTS shift4_connections (
++ store_id text PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id), enabled boolean NOT NULL DEFAULT false,
++ certified boolean NOT NULL DEFAULT false, installed boolean NOT NULL DEFAULT false, rewards jsonb NOT NULL DEFAULT '[]',
++ last_success_at timestamptz, last_failure_at timestamptz, last_error text, created_at timestamptz NOT NULL DEFAULT now()
++);
++CREATE TABLE IF NOT EXISTS shift4_ledgers (tenant_id uuid PRIMARY KEY REFERENCES tenants(id),state jsonb NOT NULL,updated_at timestamptz NOT NULL DEFAULT now());
++CREATE TABLE IF NOT EXISTS shift4_receipts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),tenant_id uuid NOT NULL REFERENCES tenants(id),signature text NOT NULL,response jsonb NOT NULL,created_at timestamptz NOT NULL DEFAULT now());
++CREATE UNIQUE INDEX IF NOT EXISTS shift4_receipts_signature_unique ON shift4_receipts(signature);
++CREATE TABLE IF NOT EXISTS shift4_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),tenant_id uuid NOT NULL REFERENCES tenants(id),store_id text NOT NULL,operation text NOT NULL,outcome text NOT NULL,code text,member_id uuid,purchase_id text,earned_units text,spent_units text,created_at timestamptz NOT NULL DEFAULT now());
++CREATE INDEX IF NOT EXISTS shift4_events_tenant_time ON shift4_events(tenant_id,created_at DESC);
++COMMIT;
+diff --git a/lib/db/src/schema/index.ts b/lib/db/src/schema/index.ts
+index a07cb23..bcfe90b 100644
+--- a/lib/db/src/schema/index.ts
++++ b/lib/db/src/schema/index.ts
+@@ -1 +1,2 @@
+-export * from "./membership";
+\ No newline at end of file
++export * from "./membership";
++export * from "./shift4";
+diff --git a/lib/db/src/schema/shift4.ts b/lib/db/src/schema/shift4.ts
+new file mode 100644
+index 0000000..520ff57
+--- /dev/null
++++ b/lib/db/src/schema/shift4.ts
+@@ -0,0 +1,82 @@
++import {
++  pgTable,
++  text,
++  uuid,
++  jsonb,
++  timestamp,
++  boolean,
++  uniqueIndex,
++  index,
++} from "drizzle-orm/pg-core";
++import { tenants } from "./membership";
++export const shift4Connections = pgTable("shift4_connections", {
++  storeId: text("store_id").primaryKey(),
++  tenantId: uuid("tenant_id")
++    .notNull()
++    .references(() => tenants.id),
++  enabled: boolean("enabled").notNull().default(false),
++  certified: boolean("certified").notNull().default(false),
++  installed: boolean("installed").notNull().default(false),
++  rewards: jsonb("rewards").notNull().default([]),
++  lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
++  lastFailureAt: timestamp("last_failure_at", { withTimezone: true }),
++  lastError: text("last_error"),
++  createdAt: timestamp("created_at", { withTimezone: true })
++    .notNull()
++    .defaultNow(),
++});
++// One row lock serializes each tenant's points operations across all locations/workers.
++export const shift4Ledgers = pgTable("shift4_ledgers", {
++  tenantId: uuid("tenant_id")
++    .primaryKey()
++    .references(() => tenants.id),
++  state: jsonb("state").notNull(),
++  updatedAt: timestamp("updated_at", { withTimezone: true })
++    .notNull()
++    .defaultNow(),
++});
++export const shift4Receipts = pgTable(
++  "shift4_receipts",
++  {
++    id: uuid("id").primaryKey().defaultRandom(),
++    tenantId: uuid("tenant_id")
++      .notNull()
++      .references(() => tenants.id),
++    signature: text("signature").notNull(),
++    response: jsonb("response").notNull(),
++    createdAt: timestamp("created_at", { withTimezone: true })
++      .notNull()
++      .defaultNow(),
++  },
++  (t) => ({
++    signatureUnique: uniqueIndex("shift4_receipts_signature_unique").on(
++      t.signature,
++    ),
++  }),
++);
++export const shift4Events = pgTable(
++  "shift4_events",
++  {
++    id: uuid("id").primaryKey().defaultRandom(),
++    tenantId: uuid("tenant_id")
++      .notNull()
++      .references(() => tenants.id),
++    storeId: text("store_id").notNull(),
++    operation: text("operation").notNull(),
++    outcome: text("outcome").notNull(),
++    code: text("code"),
++    memberId: uuid("member_id"),
++    purchaseId: text("purchase_id"),
++    earnedUnits: text("earned_units"),
++    spentUnits: text("spent_units"),
++    createdAt: timestamp("created_at", { withTimezone: true })
++      .notNull()
++      .defaultNow(),
++  },
++  (t) => ({
++    tenantTime: index("shift4_events_tenant_time").on(
++      t.tenantId,
++      t.createdAt.desc(),
++    ),
++  }),
++);
+-- 
+2.50.1 (Apple Git-155)
+

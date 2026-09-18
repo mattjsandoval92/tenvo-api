@@ -11,8 +11,11 @@ import adminBrandRouter from "./admin-brand";
 import overviewRouter from "./admin-overview";
 import platformRouter from "./platform";
 
+import shift4StatusRouter from "./shift4-status";
+
 const router: IRouter = Router();
 
+router.use(shift4StatusRouter);
 router.use(platformRouter);
 router.use(overviewRouter);
 router.use(healthRouter);

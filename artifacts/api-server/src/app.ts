@@ -9,6 +9,7 @@ import pinoHttp from "pino-http";
 import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import router from "./routes";
+import shift4Router from "./routes/shift4";
 import { logger } from "./lib/logger";
 import { baseUrls } from "./config/base-urls";
 import { pool } from "@workspace/db";
@@ -55,6 +56,12 @@ const allowedOrigins = new Set([
   baseUrls.app,
   baseUrls.admin,
   baseUrls.api,
+  // Exact, explicitly configured browser origins only. Never allow a wildcard
+  // with credentialed staff sessions.
+  ...(process.env.CORS_ALLOWED_ORIGINS ?? "").split(",").map(value => value.trim()).filter(value => {
+    try { const parsed = new URL(value); return parsed.origin === value && ["https:", "http:"].includes(parsed.protocol); }
+    catch { return false; }
+  }),
 ]);
 
 function isConfiguredReplitOrigin(origin: string): boolean {
@@ -161,6 +168,8 @@ app.post(
   express.raw({ type: "application/json" }),
   stripeWebhookHandler,
 );
+// Must precede JSON parsing: Shift4 signs the exact request bytes.
+app.use("/api/integrations/shift4", shift4Router);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 const PgSession = connectPgSimple(session);
