@@ -10,6 +10,7 @@ declare module "express-session" {
     staffUserId?: string;
     staffTenantId?: string;
     staffRole?: "platform_admin" | "owner" | "manager" | "staff";
+    staffPasswordVersion?: number;
   }
 }
 
@@ -68,6 +69,23 @@ export function requireStaff(minRole: keyof typeof roleRank = "staff", allowUnsc
       if (!staff || roleRank[staff.role] < roleRank[minRole]) {
         res.status(403).json({ error: "STAFF_FORBIDDEN", message: "Insufficient staff permissions." });
         return;
+      }
+      const sessionPasswordVersion = req.session.staffPasswordVersion;
+      if (
+        (sessionPasswordVersion === undefined && staff.passwordVersion !== 0) ||
+        (sessionPasswordVersion !== undefined &&
+          sessionPasswordVersion !== staff.passwordVersion)
+      ) {
+        req.session.destroy(() => undefined);
+        res.clearCookie("staff.sid");
+        res.status(401).json({
+          error: "STAFF_SESSION_INVALID",
+          message: "Your session has expired. Sign in again.",
+        });
+        return;
+      }
+      if (sessionPasswordVersion === undefined) {
+        req.session.staffPasswordVersion = staff.passwordVersion;
       }
       // Roles are mutable; the database is authoritative, not session state.
       req.session.staffRole = staff.role;

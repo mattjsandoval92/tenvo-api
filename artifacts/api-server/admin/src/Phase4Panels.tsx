@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api } from "./App";
+import { api } from "./api";
 
 type AnyRow = Record<string, any>;
 

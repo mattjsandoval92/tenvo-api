@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ChangeEvent, type CSSProperties } from "react";
-import { api } from "./App";
+import { api } from "./api";
 
 type ColorKey = "primary" | "secondary" | "background" | "surface" | "text" | "mutedText";
 type Colors = Record<ColorKey | "onPrimary", string>;

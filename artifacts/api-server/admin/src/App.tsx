@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
   CalendarDays,
@@ -20,8 +20,9 @@ import {PlatformPanel} from "./PlatformPanel";
 
 import { Shift4Panel } from "./Shift4Panel";
 
-type Staff = { id: string; name: string; role: string };
-type Session = { staff: Staff; tenantId: string | null };
+import { AuthView } from "./AuthView";
+import { api, type Session } from "./api";
+
 type NavKey =
   | "integrations"
   | "overview"
@@ -50,62 +51,6 @@ const navigation: Array<{ key: NavKey; label: string; icon: typeof Users }> = [
   { key: "brand", label: "App content", icon: Palette },
   { key: "settings", label: "Tenant settings", icon: Settings },
 ];
-
-export async function api<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, {
-    credentials: "include",
-    headers: { "Content-Type": "application/json", ...init?.headers },
-    ...init,
-  });
-  if (!response.ok) {
-    const payload = await response.json().catch(() => ({}));
-    const error = new Error(payload.message ?? `Request failed (${response.status})`) as Error & { payload?: Record<string, unknown> };
-    error.payload = payload;
-    throw error;
-  }
-  return response.status === 204 ? ({} as T) : response.json();
-}
-
-function Login({ onLogin }: { onLogin: (session: Session) => void }) {
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      await api("/api/staff/login", {
-        method: "POST",
-        body: JSON.stringify({ email, password }),
-      });
-      onLogin(await api<Session>("/api/staff/me"));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Sign in failed.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <main className="login-shell">
-      <section className="login-card">
-        <div className="wordmark">tenvo<sup>®</sup></div>
-        <p className="eyebrow">YOUR TENVO WORKSPACE</p>
-        <h1>Welcome back</h1>
-        <p className="muted">Owners, staff, and platform admins sign in here.</p>
-        <form onSubmit={submit}>
-          <label>Email<input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
-          <label>Password<input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
-          {error && <p className="error">{error}</p>}
-          <button className="primary" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
-        </form>
-      </section>
-    </main>
-  );
-}
 
 function DataPanel({ endpoint, noun }: { endpoint: string; noun: string }) {
   const [data, setData] = useState<Record<string, unknown[]>>({});
@@ -146,7 +91,7 @@ export function App() {
   useEffect(()=>{if(session?.staff.role === "staff")setActive("redeem")},[session?.staff.role]);
   const activeLabel = useMemo(() => navigation.find((item) => item.key === active)!.label, [active]);
   if (session === undefined) return <main className="loading">Loading Tenvo…</main>;
-  if (!session) return <Login onLogin={setSession} />;
+  if (!session) return <AuthView onLogin={setSession} />;
 
   const showPlatform = session.staff.role === "platform_admin" && (platform || !session.tenantId);
   const content =

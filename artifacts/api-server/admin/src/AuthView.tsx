@@ -1,0 +1,334 @@
+import { useLayoutEffect, useState, type FormEvent } from "react";
+import { Eye, EyeOff, ArrowLeft, CheckCircle2, AlertCircle } from "lucide-react";
+import { api, type Session } from "./api";
+
+function PasswordInput({
+  value,
+  onChange,
+  label,
+  autoComplete,
+  testId,
+  disabled
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  label: string;
+  autoComplete: string;
+  testId: string;
+  disabled?: boolean;
+}) {
+  const [show, setShow] = useState(false);
+  return (
+    <label>
+      {label}
+      <div className="password-input-wrapper">
+        <input
+          type={show ? "text" : "password"}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          autoComplete={autoComplete}
+          required
+          disabled={disabled}
+          data-testid={testId}
+        />
+        <button
+          type="button"
+          onClick={() => setShow(!show)}
+          aria-label={show ? "Hide password" : "Show password"}
+          aria-pressed={show}
+          className="password-toggle"
+          data-testid={`${testId}-toggle`}
+          disabled={disabled}
+        >
+          {show ? <EyeOff size={20} /> : <Eye size={20} />}
+        </button>
+      </div>
+    </label>
+  );
+}
+
+function LoginForm({ onLogin, onForgot }: { onLogin: (s: Session) => void; onForgot: () => void }) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await api("/api/staff/login", {
+        method: "POST",
+        body: JSON.stringify({ email, password }),
+      });
+      onLogin(await api<Session>("/api/staff/me"));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Sign in failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="login-shell">
+      <section className="login-card">
+        <div className="wordmark">tenvo<sup>®</sup></div>
+        <p className="eyebrow">YOUR TENVO WORKSPACE</p>
+        <h1>Welcome back</h1>
+        <p className="muted">Owners, staff, and platform admins sign in here.</p>
+        <form onSubmit={submit} data-testid="form-login">
+          <label>Email
+            <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required disabled={busy} data-testid="input-login-email" />
+          </label>
+          <PasswordInput
+            label="Password"
+            value={password}
+            onChange={setPassword}
+            autoComplete="current-password"
+            testId="input-login-password"
+            disabled={busy}
+          />
+          {error && <p className="error" role="alert" aria-live="polite" data-testid="status-error">{error}</p>}
+          <button className="primary mt-2" disabled={busy} data-testid="button-login-submit">
+            {busy ? "Signing in…" : "Sign in"}
+          </button>
+        </form>
+        <div className="auth-links mt-4">
+          <button type="button" className="text-button" onClick={onForgot} data-testid="link-forgot-password">
+            Forgot your password?
+          </button>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function ForgotPasswordForm({ onBack, onSuccess }: { onBack: () => void; onSuccess: () => void }) {
+  const [email, setEmail] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await api("/api/staff/password-reset/request", {
+        method: "POST",
+        body: JSON.stringify({ email }),
+      });
+      onSuccess();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Failed to request password reset.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="login-shell">
+      <section className="login-card">
+        <button type="button" className="back-button" onClick={onBack} aria-label="Back to sign in" data-testid="button-back">
+          <ArrowLeft size={20} />
+        </button>
+        <h1 className="mt-2">Reset password</h1>
+        <p className="muted">Enter your email address and we'll send you a link to reset your password.</p>
+        <form onSubmit={submit} data-testid="form-forgot-password">
+          <label>Email
+            <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required disabled={busy} data-testid="input-forgot-email" />
+          </label>
+          {error && <p className="error" role="alert" aria-live="polite" data-testid="status-error">{error}</p>}
+          <button className="primary mt-2" disabled={busy} data-testid="button-forgot-submit">
+            {busy ? "Sending link…" : "Send reset link"}
+          </button>
+        </form>
+      </section>
+    </main>
+  );
+}
+
+function ResetPasswordForm({ token, onBack, onSuccess, onError }: { token: string; onBack: () => void; onSuccess: () => void; onError: (msg: string, reason: "expired"|"used"|"invalid"|"error") => void }) {
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (password !== confirmPassword) {
+      setError("Passwords do not match");
+      return;
+    }
+    if (password.length < 12 || password.length > 128) {
+      setError("Password must be 12 to 128 characters");
+      return;
+    }
+    
+    setBusy(true);
+    setError("");
+    try {
+      await api("/api/staff/password-reset/confirm", {
+        method: "POST",
+        body: JSON.stringify({ token, password }),
+      });
+      onSuccess();
+    } catch (cause) {
+      const err = cause as Error & { payload?: Record<string, unknown> };
+       const errorCode = typeof err.payload?.error === "string" ? err.payload.error : "";
+       if (errorCode === "RESET_LINK_EXPIRED") {
+        onError(err.message || "This password reset link has expired.", "expired");
+       } else if (errorCode === "RESET_LINK_USED") {
+        onError(err.message || "This password reset link has already been used.", "used");
+       } else if (errorCode === "RESET_LINK_INVALID" || errorCode === "INVALID_REQUEST") {
+        onError(err.message || "Invalid password reset link.", "invalid");
+      } else {
+        setError(err.message || "Failed to reset password.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="login-shell">
+      <section className="login-card">
+        <button type="button" className="back-button" onClick={onBack} aria-label="Cancel reset" data-testid="button-cancel-reset">
+          <ArrowLeft size={20} />
+        </button>
+        <h1 className="mt-2">Create new password</h1>
+        <p className="muted">Please enter your new password below.</p>
+        <form onSubmit={submit} data-testid="form-reset-password">
+          <PasswordInput
+            label="New password"
+            value={password}
+            onChange={setPassword}
+            autoComplete="new-password"
+            testId="input-reset-password"
+            disabled={busy}
+          />
+          <PasswordInput
+            label="Confirm new password"
+            value={confirmPassword}
+            onChange={setConfirmPassword}
+            autoComplete="new-password"
+            testId="input-reset-confirm"
+            disabled={busy}
+          />
+          {error && <p className="error" role="alert" aria-live="polite" data-testid="status-error">{error}</p>}
+          <button className="primary mt-2" disabled={busy} data-testid="button-reset-submit">
+            {busy ? "Resetting password…" : "Reset password"}
+          </button>
+        </form>
+      </section>
+    </main>
+  );
+}
+
+type AuthState =
+  | { type: "login" }
+  | { type: "forgot_password" }
+  | { type: "forgot_password_success" }
+  | { type: "reset_password"; token: string }
+  | { type: "reset_password_success" }
+  | { type: "reset_error"; message: string; reason: "expired" | "used" | "invalid" | "error" };
+
+function initialAuthState(): AuthState {
+    const hash = window.location.hash;
+    if (hash.startsWith("#/reset-password")) {
+      const query = hash.split("?")[1];
+      const params = new URLSearchParams(query || "");
+      const token = params.get("token");
+      if (token) {
+        return { type: "reset_password", token };
+      }
+      return {
+        type: "reset_error",
+        message: "Invalid password reset link.",
+        reason: "invalid",
+      };
+    }
+    return { type: "login" };
+}
+
+function clearResetFragment(): void {
+  window.history.replaceState(
+    null,
+    "",
+    window.location.href.split("#", 1)[0],
+  );
+}
+
+export function AuthView({ onLogin }: { onLogin: (session: Session) => void }) {
+  const [state, setState] = useState<AuthState>(initialAuthState);
+  useLayoutEffect(() => {
+    const consumeResetFragment = () => {
+      if (!window.location.hash.startsWith("#/reset-password")) return;
+      const nextState = initialAuthState();
+      clearResetFragment();
+      setState(nextState);
+    };
+    consumeResetFragment();
+    window.addEventListener("hashchange", consumeResetFragment);
+    return () => {
+      window.removeEventListener("hashchange", consumeResetFragment);
+    };
+  }, []);
+
+  if (state.type === "login") {
+    return <LoginForm onLogin={onLogin} onForgot={() => setState({ type: "forgot_password" })} />;
+  }
+  if (state.type === "forgot_password") {
+    return <ForgotPasswordForm onBack={() => setState({ type: "login" })} onSuccess={() => setState({ type: "forgot_password_success" })} />;
+  }
+  if (state.type === "forgot_password_success") {
+    return (
+      <main className="login-shell">
+        <section className="login-card status-view">
+          <CheckCircle2 size={48} className="success-icon" />
+          <h1>Check your email</h1>
+          <p className="muted" role="status" aria-live="polite" data-testid="status-reset-requested">If a matching account exists, a reset link has been sent to its registered email address.</p>
+          <button className="full-width mt-4" onClick={() => setState({ type: "login" })} data-testid="button-back-to-login">
+            Return to sign in
+          </button>
+        </section>
+      </main>
+    );
+  }
+  if (state.type === "reset_password") {
+    return <ResetPasswordForm token={state.token} onBack={() => setState({ type: "login" })} onSuccess={() => setState({ type: "reset_password_success" })} onError={(message, reason) => setState({ type: "reset_error", message, reason })} />;
+  }
+  if (state.type === "reset_password_success") {
+    return (
+      <main className="login-shell">
+        <section className="login-card status-view">
+          <CheckCircle2 size={48} className="success-icon" />
+          <h1>Password reset</h1>
+          <p className="muted">Your password has been successfully reset. You can now sign in with your new password.</p>
+          <button className="primary full-width mt-4" onClick={() => setState({ type: "login" })} data-testid="button-go-to-login">
+            Sign in
+          </button>
+        </section>
+      </main>
+    );
+  }
+  if (state.type === "reset_error") {
+    return (
+      <main className="login-shell">
+        <section className="login-card status-view">
+          <AlertCircle size={48} className="error-icon" />
+          <h1>Link {state.reason === "expired" ? "expired" : state.reason === "used" ? "already used" : "invalid"}</h1>
+          <p className="muted" role="alert" aria-live="polite" data-testid="status-error-message">{state.message}</p>
+          <button className="primary full-width mt-4" onClick={() => setState({ type: "forgot_password" })} data-testid="button-request-new-link">
+            Request new link
+          </button>
+          <button className="text-button full-width mt-2" onClick={() => setState({ type: "login" })} data-testid="button-back-to-login">
+            Return to sign in
+          </button>
+        </section>
+      </main>
+    );
+  }
+
+  return null;
+}

@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
-import {api} from './App';
+import {api} from './api';
 type Result={member:{name:string};membership:{id:string;planName:string}|null;entitlements:{id:string;benefitKey:string;quantityRemaining:number}[]};
 export function RedemptionPanel(){
  const [query,setQuery]=useState(''),[result,setResult]=useState<Result|null>(null),[locations,setLocations]=useState<{id:string;name:string}[]>([]),[location,setLocation]=useState(''),[error,setError]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);

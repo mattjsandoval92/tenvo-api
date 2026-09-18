@@ -1,6 +1,6 @@
 import {useEffect,useState} from "react";
 import {ArrowUpRight, ChevronRight, Check, RefreshCw} from "lucide-react";
-import {api} from "./App";
+import {api} from "./api";
 type Overview={tenant:{name:string};metrics:{members:number;memberships:number;redemptions:number;staff:number};members:{id:string;name:string;email:string;status:string}[];activity:{id:string;name:string;benefit_key:string;quantity:number;redeemed_at:string}[]};
 export function OverviewPanel({onMembers,onBrand}:{onMembers:()=>void;onBrand:()=>void}){
  const [data,setData]=useState<Overview>(),[error,setError]=useState("");

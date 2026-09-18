@@ -223,3 +223,91 @@ header { margin-bottom:30px; }
 @media(max-width:900px){.shell{grid-template-columns:80px minmax(0,1fr)}.workspace-sidebar{padding:24px 10px}.workspace-identity>div:last-child,.nav-caption,.sidebar-footer{display:none}.workspace-identity{justify-content:center;margin:0 0 24px}.workspace-sidebar nav button span{display:none}.workspace-sidebar nav button{justify-content:center;padding:14px}.app-topbar{padding:0 24px}.connection-label{display:none}}
 @media(max-width:560px){.app-topbar{height:68px;padding:0 18px}.wordmark{font-size:34px}.workspace-pill{font-size:12px;padding:10px 12px}.shell{display:block}.workspace-sidebar{position:static;display:block;padding:8px;border-right:0;border-bottom:1px solid var(--border)}.workspace-identity{display:none}.workspace-sidebar nav{display:flex;overflow:auto}.workspace-sidebar nav button{min-width:44px}.workspace-toolbar{height:64px;padding:0 18px}.workspace-toolbar>span{gap:7px;font-size:12px}main{padding:26px 18px}h1{font-size:30px}.metric{padding:18px}.metric strong{font-size:30px}.overview-metrics{gap:10px}.workspace-footer{gap:12px;flex-wrap:wrap}.card-heading{gap:10px;flex-wrap:wrap}.community-row{padding:16px}.refresh-label{font-size:10px}}
 @media(prefers-reduced-motion:reduce){button{transition:none}}
+
+/* Auth / Password inputs */
+.password-input-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.password-input-wrapper input {
+  padding-right: 48px;
+}
+.password-toggle {
+  position: absolute;
+  right: 1px;
+  top: 1px;
+  bottom: 1px;
+  width: 44px;
+  height: calc(100% - 2px);
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0;
+  border-radius: 0 11px 11px 0;
+}
+.password-toggle:hover {
+  color: var(--foreground);
+  background: transparent;
+}
+.password-toggle:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+.text-button {
+  background: transparent;
+  border: none;
+  color: var(--primary);
+  padding: 8px 0;
+  font-weight: 500;
+  font-size: 13px;
+  cursor: pointer;
+}
+.text-button:hover {
+  color: var(--primary-hover);
+  background: transparent;
+}
+.back-button {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  padding: 8px;
+  margin: -8px 0 16px -8px;
+  border-radius: 50%;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.back-button:hover {
+  background: var(--tertiary);
+  color: var(--foreground);
+}
+.status-view {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.success-icon {
+  color: #54ae85;
+  margin-bottom: 20px;
+}
+.error-icon {
+  color: var(--destructive);
+  margin-bottom: 20px;
+}
+.full-width {
+  width: 100%;
+}
+.mt-2 { margin-top: 8px; }
+.mt-4 { margin-top: 16px; }
+.auth-links {
+  display: flex;
+  justify-content: center;
+}

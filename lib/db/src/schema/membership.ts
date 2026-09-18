@@ -252,6 +252,7 @@ export const staffUsers = pgTable("staff_users", {
   pinHash: text("pin_hash"),
   active: boolean("active").notNull().default(true),
   lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+  passwordVersion: integer("password_version").notNull().default(0),
 });
 
 export const plans = pgTable(

@@ -1,5 +1,5 @@
 import {useEffect,useState,type FormEvent} from 'react';
-import {api} from './App';
+import {api} from './api';
 type Client={id:string;name:string;slug:string;status:string;members:number;staff:number;memberships:number};
 export function PlatformPanel({onSelect}:{onSelect:()=>Promise<void>}) {
  const [clients,setClients]=useState<Client[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false);

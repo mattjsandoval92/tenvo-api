@@ -11,11 +11,16 @@ import {
   tokenHash,
   verifyMemberCode,
 } from "../server/member-auth";
+import {
+  confirmStaffPasswordReset,
+  requestStaffPasswordReset,
+} from "../server/staff-password-reset";
 import { resolveTenant } from "../server/tenant-resolution";
 import type { TenantRequest } from "../server/request-context";
 
 const router: IRouter = Router();
 const GENERIC_CODE_RESPONSE = '{"status":"ok"}';
+const GENERIC_RESET_RESPONSE = '{"status":"ok"}';
 
 function memberView(member: AuthenticatedMemberRequest["member"]) {
   return { id: member.id, email: member.email, name: member.name, status: member.status };
@@ -107,8 +112,126 @@ router.post("/staff/login", async (req: TenantRequest, res) => {
   req.session.staffUserId = staff.id;
   req.session.staffRole = staff.role;
   req.session.staffTenantId = staff.tenantId ?? undefined;
+  req.session.staffPasswordVersion = staff.passwordVersion;
   await db.update(staffUsers).set({ lastLoginAt: new Date() }).where(eq(staffUsers.id, staff.id));
   res.status(200).json({ staff: { id: staff.id, name: staff.name, role: staff.role } });
+});
+
+router.post("/staff/password-reset/request", async (req: TenantRequest, res) => {
+  const email = normalizeEmail(req.body?.email);
+  if (!email) {
+    res.status(400).json({
+      error: "INVALID_REQUEST",
+      message: "A valid email is required.",
+    });
+    return;
+  }
+
+  try {
+    const result = await requestStaffPasswordReset(
+      email,
+      clientIp(req.ip),
+      () => {
+        req.log.error(
+          { event: "staff_password_reset_delivery_failed" },
+          "Staff password reset delivery failed",
+        );
+      },
+    );
+    if (result.outcome === "rate_limited") {
+      res.status(429).json({
+        error: "RATE_LIMITED",
+        message: "Too many reset requests. Try again later.",
+      });
+      return;
+    }
+    if (result.outcome === "delivery_unavailable") {
+      res.status(503).json({
+        error: "EMAIL_DELIVERY_UNAVAILABLE",
+        message: "Password reset email delivery is unavailable.",
+      });
+      return;
+    }
+    // Keep the exact response identical for registered and unknown addresses.
+    res.type("application/json").status(200).send(GENERIC_RESET_RESPONSE);
+  } catch {
+    req.log.error(
+      { event: "staff_password_reset_delivery_failed" },
+      "Staff password reset delivery failed",
+    );
+    res.status(503).json({
+      error: "EMAIL_DELIVERY_UNAVAILABLE",
+      message: "Password reset email delivery is unavailable.",
+    });
+  }
+});
+
+router.post("/staff/password-reset/confirm", async (req: TenantRequest, res) => {
+  const token =
+    typeof req.body?.token === "string" &&
+    /^[A-Za-z0-9_-]{43}$/.test(req.body.token)
+      ? req.body.token
+      : "";
+  const password =
+    typeof req.body?.password === "string" ? req.body.password : "";
+  if (!token || password.length < 12 || password.length > 128) {
+    res.status(400).json({
+      error: "INVALID_REQUEST",
+      message: "Use a valid reset link and a password of 12 to 128 characters.",
+    });
+    return;
+  }
+
+  try {
+    const result = await confirmStaffPasswordReset(
+      token,
+      password,
+      clientIp(req.ip),
+    );
+    if (result.outcome === "rate_limited") {
+      res.status(429).json({
+        error: "RATE_LIMITED",
+        message: "Too many reset attempts. Try again later.",
+      });
+      return;
+    }
+    if (result.outcome === "expired") {
+      res.status(410).json({
+        error: "RESET_LINK_EXPIRED",
+        message: "This reset link has expired. Request a new one.",
+      });
+      return;
+    }
+    if (result.outcome === "used") {
+      res.status(410).json({
+        error: "RESET_LINK_USED",
+        message: "This reset link has already been used. Request a new one.",
+      });
+      return;
+    }
+    if (result.outcome === "invalid") {
+      res.status(400).json({
+        error: "RESET_LINK_INVALID",
+        message: "This reset link is invalid. Request a new one.",
+      });
+      return;
+    }
+
+    await new Promise<void>((resolve) => {
+      req.session.destroy(() => resolve());
+    });
+    res.clearCookie("staff.sid");
+    res.status(200).json({ status: "ok" });
+  } catch {
+    req.log.error(
+      { event: "staff_password_reset_confirmation_failed" },
+      "Staff password reset confirmation failed",
+    );
+    res.status(503).json({
+      error: "PASSWORD_RESET_UNAVAILABLE",
+      message: "Password reset is temporarily unavailable.",
+    });
+  }
 });
 
 router.post("/staff/pin-login", requireStaff(), async (req: TenantRequest, res) => {
