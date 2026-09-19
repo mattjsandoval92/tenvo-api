@@ -2,3 +2,4 @@
 - [Membership enrollment boundary](membership-enrollment-boundary.md) — memberships originate in tenant-app signup; operations dashboards must not issue or comp them.
 - [Skytab integration boundary](skytab-integration-boundary.md) — Tenvo owns memberships and benefits; Skytab remains authoritative for restaurant commerce and broad loyalty.
 - [Tenvo dashboard visual direction](tenvo-dashboard-visual-direction.md) — use the Hospitality Workspace identity while retaining shadcn components and semantic tokens.
+- [Tenvo Twilio isolation](tenvo-twilio-isolation.md) — use dedicated restricted Verify credentials; never reuse or modify Resident Market’s shared Twilio connection.

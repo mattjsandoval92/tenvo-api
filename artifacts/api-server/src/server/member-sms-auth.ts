@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { ReplitConnectors } from "@replit/connectors-sdk";
 import { and, desc, eq, gt, isNull, ne, sql } from "drizzle-orm";
 import { db } from "@workspace/db";
 import {
@@ -14,6 +13,9 @@ const CODE_LIFETIME_MS = 10 * 60 * 1000;
 const RESEND_COOLDOWN_MS = 60 * 1000;
 const SESSION_LIFETIME_MS = 90 * 24 * 60 * 60 * 1000;
 const MAX_CODE_ATTEMPTS = 5;
+const TENVO_TWILIO_ACCOUNT_SID = "AC7dd6c45c0d0f4fcdc163eb9119311af8";
+const TENVO_TWILIO_VERIFY_SERVICE_SID = "VA69a67ae11c9b8994a2dc9ca161ea1b86";
+const TWILIO_VERIFY_API = "https://verify.twilio.com/v2";
 
 export type SmsPurpose = "login" | "link";
 
@@ -33,43 +35,94 @@ export function isMemberSmsConfigured(): boolean {
   return Boolean(
     testVerifier ||
       (
-        process.env.TWILIO_VERIFY_SERVICE_SID &&
+        process.env.TENVO_TWILIO_API_KEY_SID &&
+        process.env.TENVO_TWILIO_API_KEY_SECRET &&
         process.env.TWILIO_SMS_READY === "true"
       ),
   );
 }
 
+function tenvoTwilioAuthorization(): string {
+  const keySid = process.env.TENVO_TWILIO_API_KEY_SID;
+  const keySecret = process.env.TENVO_TWILIO_API_KEY_SECRET;
+  if (!keySid || !keySecret) {
+    throw new Error("Tenvo Twilio Verify credentials are not configured");
+  }
+  return `Basic ${Buffer.from(`${keySid}:${keySecret}`).toString("base64")}`;
+}
+
+async function tenvoTwilioRequest(
+  path: string,
+  init: RequestInit = {},
+): Promise<Record<string, unknown>> {
+  const response = await fetch(`${TWILIO_VERIFY_API}${path}`, {
+    ...init,
+    headers: {
+      Authorization: tenvoTwilioAuthorization(),
+      ...(init.headers ?? {}),
+    },
+  });
+  const result = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) {
+    throw new Error(`Twilio Verify request failed (${response.status})`);
+  }
+  return result;
+}
+
+export type TenvoTwilioReadiness =
+  | { ready: true; accountMatches: true; serviceMatches: true }
+  | {
+      ready: false;
+      reason: "credentials_missing" | "provider_unavailable" | "account_mismatch" | "service_mismatch";
+    };
+
+/**
+ * Uses only the restricted Verify service-read permission. It never calls
+ * Twilio account-management APIs and never exposes credential values.
+ */
+export async function checkTenvoTwilioVerifyReadiness(): Promise<TenvoTwilioReadiness> {
+  if (
+    !process.env.TENVO_TWILIO_API_KEY_SID ||
+    !process.env.TENVO_TWILIO_API_KEY_SECRET
+  ) {
+    return { ready: false, reason: "credentials_missing" };
+  }
+  try {
+    const service = await tenvoTwilioRequest(
+      `/Services/${TENVO_TWILIO_VERIFY_SERVICE_SID}`,
+    );
+    if (service.sid !== TENVO_TWILIO_VERIFY_SERVICE_SID) {
+      return { ready: false, reason: "service_mismatch" };
+    }
+    if (service.account_sid !== TENVO_TWILIO_ACCOUNT_SID) {
+      return { ready: false, reason: "account_mismatch" };
+    }
+    return { ready: true, accountMatches: true, serviceMatches: true };
+  } catch {
+    return { ready: false, reason: "provider_unavailable" };
+  }
+}
+
 function twilioVerifier(): MemberSmsVerifier {
-  const serviceSid = process.env.TWILIO_VERIFY_SERVICE_SID;
-  if (!serviceSid) throw new Error("Twilio Verify is not configured");
-  const connectors = new ReplitConnectors();
   const request = async (path: string, body: URLSearchParams) => {
-    const response = await connectors.proxy("twilio", path, {
+    const result = await tenvoTwilioRequest(path, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body,
     });
-    const result = (await response.json().catch(() => ({}))) as {
-      sid?: string;
-      status?: string;
-      message?: string;
-    };
-    if (!response.ok) {
-      throw new Error(`Twilio Verify request failed (${response.status})`);
-    }
     return result;
   };
   return {
     async start(phone) {
       const result = await request(
-        `/v2/Services/${encodeURIComponent(serviceSid)}/Verifications`,
+        `/Services/${TENVO_TWILIO_VERIFY_SERVICE_SID}/Verifications`,
         new URLSearchParams({ To: phone, Channel: "sms" }),
       );
-      return { sid: result.sid };
+      return { sid: typeof result.sid === "string" ? result.sid : undefined };
     },
     async check(phone, code) {
       const result = await request(
-        `/v2/Services/${encodeURIComponent(serviceSid)}/VerificationCheck`,
+        `/Services/${TENVO_TWILIO_VERIFY_SERVICE_SID}/VerificationCheck`,
         new URLSearchParams({ To: phone, Code: code }),
       );
       return result.status === "approved" ? "approved" : "invalid";
