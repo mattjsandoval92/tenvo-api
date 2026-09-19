@@ -161,8 +161,9 @@ export const members = pgTable(
       .notNull()
       .references(() => tenants.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
-    email: text("email").notNull(),
+    email: text("email"),
     phone: text("phone"),
+    phoneVerifiedAt: timestamp("phone_verified_at", { withTimezone: true }),
     memberSince: timestamp("member_since", { withTimezone: true }),
     status: text("status").notNull().default("active"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -173,6 +174,9 @@ export const members = pgTable(
       table.tenantId,
       table.email,
     ),
+    tenantVerifiedPhoneUnique: uniqueIndex("members_tenant_verified_phone_idx")
+      .on(table.tenantId, table.phone)
+      .where(sql`${table.phoneVerifiedAt} IS NOT NULL`),
   }),
 );
 
@@ -195,6 +199,38 @@ export const memberAuthCodes = pgTable(
       table.tenantId,
       table.email,
       table.createdAt,
+    ),
+  }),
+);
+
+export const memberPhoneChallenges = pgTable(
+  "member_phone_challenges",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    memberId: uuid("member_id").references(() => members.id, {
+      onDelete: "cascade",
+    }),
+    phone: text("phone").notNull(),
+    purpose: text("purpose").notNull(),
+    providerVerificationSid: text("provider_verification_sid"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    consumedAt: timestamp("consumed_at", { withTimezone: true }),
+    attempts: integer("attempts").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    tenantPhonePurposeCreated: index(
+      "member_phone_challenges_tenant_phone_purpose_created_idx",
+    ).on(table.tenantId, table.phone, table.purpose, table.createdAt),
+    memberPurposeCreated: index(
+      "member_phone_challenges_member_purpose_created_idx",
+    ).on(table.memberId, table.purpose, table.createdAt),
+    validPurpose: check(
+      "member_phone_challenges_purpose_check",
+      sql`${table.purpose} IN ('login', 'link')`,
     ),
   }),
 );
@@ -577,6 +613,7 @@ export type Location = typeof locations.$inferSelect;
 export type LocationSchedule = typeof locationSchedule.$inferSelect;
 export type Member = typeof members.$inferSelect;
 export type MemberAuthCode = typeof memberAuthCodes.$inferSelect;
+export type MemberPhoneChallenge = typeof memberPhoneChallenges.$inferSelect;
 export type MemberSession = typeof memberSessions.$inferSelect;
 export type StaffUser = typeof staffUsers.$inferSelect;
 export type Plan = typeof plans.$inferSelect;

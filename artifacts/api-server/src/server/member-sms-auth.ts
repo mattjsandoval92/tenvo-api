@@ -1,0 +1,360 @@
+import { randomBytes } from "node:crypto";
+import { ReplitConnectors } from "@replit/connectors-sdk";
+import { and, desc, eq, gt, isNull, ne, sql } from "drizzle-orm";
+import { db } from "@workspace/db";
+import {
+  authRateLimits,
+  memberPhoneChallenges,
+  memberSessions,
+  members,
+} from "@workspace/db/schema";
+import { normalizeMemberPhone, tokenHash } from "./member-auth";
+
+const CODE_LIFETIME_MS = 10 * 60 * 1000;
+const RESEND_COOLDOWN_MS = 60 * 1000;
+const SESSION_LIFETIME_MS = 90 * 24 * 60 * 60 * 1000;
+const MAX_CODE_ATTEMPTS = 5;
+
+export type SmsPurpose = "login" | "link";
+
+export type MemberSmsVerifier = {
+  start(phone: string): Promise<{ sid?: string }>;
+  check(phone: string, code: string): Promise<"approved" | "invalid">;
+};
+
+let testVerifier: MemberSmsVerifier | undefined;
+
+/** Test seam. No real provider is called while this is set. */
+export function setMemberSmsVerifierForTests(verifier?: MemberSmsVerifier): void {
+  testVerifier = verifier;
+}
+
+export function isMemberSmsConfigured(): boolean {
+  return Boolean(testVerifier || process.env.TWILIO_VERIFY_SERVICE_SID);
+}
+
+function twilioVerifier(): MemberSmsVerifier {
+  const serviceSid = process.env.TWILIO_VERIFY_SERVICE_SID;
+  if (!serviceSid) throw new Error("Twilio Verify is not configured");
+  const connectors = new ReplitConnectors();
+  const request = async (path: string, body: URLSearchParams) => {
+    const response = await connectors.proxy("twilio", path, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body,
+    });
+    const result = (await response.json().catch(() => ({}))) as {
+      sid?: string;
+      status?: string;
+      message?: string;
+    };
+    if (!response.ok) {
+      throw new Error(`Twilio Verify request failed (${response.status})`);
+    }
+    return result;
+  };
+  return {
+    async start(phone) {
+      const result = await request(
+        `/v2/Services/${encodeURIComponent(serviceSid)}/Verifications`,
+        new URLSearchParams({ To: phone, Channel: "sms" }),
+      );
+      return { sid: result.sid };
+    },
+    async check(phone, code) {
+      const result = await request(
+        `/v2/Services/${encodeURIComponent(serviceSid)}/VerificationCheck`,
+        new URLSearchParams({ To: phone, Code: code }),
+      );
+      return result.status === "approved" ? "approved" : "invalid";
+    },
+  };
+}
+
+function verifier(): MemberSmsVerifier {
+  return testVerifier ?? twilioVerifier();
+}
+
+async function consumeRateLimit(
+  scope: string,
+  key: string,
+  maximum: number,
+): Promise<boolean> {
+  const now = new Date();
+  const windowStartedAt = new Date(now);
+  windowStartedAt.setMinutes(0, 0, 0);
+  const result = await db
+    .insert(authRateLimits)
+    .values({ scope, key, windowStartedAt, count: 1 })
+    .onConflictDoUpdate({
+      target: [
+        authRateLimits.scope,
+        authRateLimits.key,
+        authRateLimits.windowStartedAt,
+      ],
+      set: { count: sql`${authRateLimits.count} + 1` },
+    })
+    .returning({ count: authRateLimits.count });
+  return (result[0]?.count ?? maximum + 1) <= maximum;
+}
+
+export async function requestMemberSmsCode(input: {
+  tenantId: string;
+  phone: string;
+  ip: string;
+  purpose: SmsPurpose;
+  memberId?: string;
+}): Promise<"ok" | "rate_limited" | "cooldown"> {
+  if (!isMemberSmsConfigured()) throw new Error("SMS verification unavailable");
+  const [phoneAllowed, ipAllowed, tenantAllowed] = await Promise.all([
+    consumeRateLimit(
+      "member_sms_request_phone",
+      `${input.tenantId}:${input.phone}`,
+      5,
+    ),
+    consumeRateLimit("member_sms_request_ip", input.ip, 20),
+    consumeRateLimit("member_sms_request_tenant", input.tenantId, 100),
+  ]);
+  if (!phoneAllowed || !ipAllowed || !tenantAllowed) return "rate_limited";
+
+  return db.transaction(async (tx) => {
+    const lockKey = [
+      input.tenantId,
+      input.phone,
+      input.purpose,
+      input.memberId ?? "anonymous",
+    ].join(":");
+    await tx.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`,
+    );
+    const [latest] = await tx
+      .select()
+      .from(memberPhoneChallenges)
+      .where(
+        and(
+          eq(memberPhoneChallenges.tenantId, input.tenantId),
+          eq(memberPhoneChallenges.phone, input.phone),
+          eq(memberPhoneChallenges.purpose, input.purpose),
+          input.memberId
+            ? eq(memberPhoneChallenges.memberId, input.memberId)
+            : isNull(memberPhoneChallenges.memberId),
+        ),
+      )
+      .orderBy(desc(memberPhoneChallenges.createdAt))
+      .limit(1);
+    if (
+      latest &&
+      latest.createdAt > new Date(Date.now() - RESEND_COOLDOWN_MS)
+    ) {
+      return "cooldown";
+    }
+
+    const delivery = await verifier().start(input.phone);
+    await tx
+      .update(memberPhoneChallenges)
+      .set({ consumedAt: new Date() })
+      .where(
+        and(
+          eq(memberPhoneChallenges.tenantId, input.tenantId),
+          eq(memberPhoneChallenges.phone, input.phone),
+          eq(memberPhoneChallenges.purpose, input.purpose),
+          input.memberId
+            ? eq(memberPhoneChallenges.memberId, input.memberId)
+            : isNull(memberPhoneChallenges.memberId),
+          isNull(memberPhoneChallenges.consumedAt),
+        ),
+      );
+    await tx.insert(memberPhoneChallenges).values({
+      tenantId: input.tenantId,
+      memberId: input.memberId,
+      phone: input.phone,
+      purpose: input.purpose,
+      providerVerificationSid: delivery.sid,
+      expiresAt: new Date(Date.now() + CODE_LIFETIME_MS),
+    });
+    return "ok";
+  });
+}
+
+export type VerifySmsResult =
+  | { ok: true; token: string; member: typeof members.$inferSelect }
+  | { ok: true; member: typeof members.$inferSelect; linked: true }
+  | {
+      ok: false;
+      reason:
+        | "invalid"
+        | "expired"
+        | "rate_limited"
+        | "link_required"
+        | "phone_in_use";
+    };
+
+export async function verifyMemberSmsCode(input: {
+  tenantId: string;
+  phone: string;
+  code: string;
+  ip: string;
+  purpose: SmsPurpose;
+  memberId?: string;
+  deviceLabel?: string;
+}): Promise<VerifySmsResult> {
+  const [phoneAllowed, ipAllowed] = await Promise.all([
+    consumeRateLimit(
+      "member_sms_verify_phone",
+      `${input.tenantId}:${input.phone}`,
+      20,
+    ),
+    consumeRateLimit("member_sms_verify_ip", input.ip, 50),
+  ]);
+  if (!phoneAllowed || !ipAllowed) return { ok: false, reason: "rate_limited" };
+
+  return db.transaction(async (tx) => {
+    const [challenge] = await tx
+      .select()
+      .from(memberPhoneChallenges)
+      .where(
+        and(
+          eq(memberPhoneChallenges.tenantId, input.tenantId),
+          eq(memberPhoneChallenges.phone, input.phone),
+          eq(memberPhoneChallenges.purpose, input.purpose),
+          input.memberId
+            ? eq(memberPhoneChallenges.memberId, input.memberId)
+            : isNull(memberPhoneChallenges.memberId),
+        ),
+      )
+      .orderBy(desc(memberPhoneChallenges.createdAt))
+      .limit(1)
+      .for("update");
+
+    const now = new Date();
+    if (
+      !challenge ||
+      challenge.consumedAt ||
+      challenge.expiresAt <= now ||
+      challenge.attempts >= MAX_CODE_ATTEMPTS
+    ) {
+      return { ok: false as const, reason: "expired" as const };
+    }
+
+    const status = await verifier().check(input.phone, input.code);
+    if (status !== "approved") {
+      const attempts = challenge.attempts + 1;
+      await tx
+        .update(memberPhoneChallenges)
+        .set({
+          attempts,
+          ...(attempts >= MAX_CODE_ATTEMPTS ? { consumedAt: now } : {}),
+        })
+        .where(eq(memberPhoneChallenges.id, challenge.id));
+      return { ok: false as const, reason: "invalid" as const };
+    }
+
+    await tx
+      .update(memberPhoneChallenges)
+      .set({ consumedAt: now })
+      .where(
+        and(
+          eq(memberPhoneChallenges.id, challenge.id),
+          isNull(memberPhoneChallenges.consumedAt),
+        ),
+      );
+
+    await tx.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${input.tenantId}:${input.phone}`}, 0))`,
+    );
+
+    if (input.purpose === "link") {
+      if (!input.memberId) return { ok: false as const, reason: "invalid" as const };
+      const conflict = await tx.execute(sql`
+        SELECT id FROM members
+        WHERE tenant_id = ${input.tenantId}
+          AND id <> ${input.memberId}
+          AND phone IS NOT NULL
+          AND right(regexp_replace(phone, '[^0-9]', '', 'g'), 10) =
+              right(regexp_replace(${input.phone}, '[^0-9]', '', 'g'), 10)
+        LIMIT 1
+      `);
+      if (conflict.rows.length) {
+        return { ok: false as const, reason: "phone_in_use" as const };
+      }
+      const [member] = await tx
+        .update(members)
+        .set({
+          phone: input.phone,
+          phoneVerifiedAt: now,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(members.id, input.memberId),
+            eq(members.tenantId, input.tenantId),
+          ),
+        )
+        .returning();
+      if (!member) return { ok: false as const, reason: "invalid" as const };
+      return { ok: true as const, linked: true as const, member };
+    }
+
+    const verified = await tx.query.members.findFirst({
+      where: and(
+        eq(members.tenantId, input.tenantId),
+        eq(members.phone, input.phone),
+        gt(members.phoneVerifiedAt, new Date(0)),
+      ),
+    });
+    let member = verified;
+    if (!member) {
+      const pendingLink = await tx.query.memberPhoneChallenges.findFirst({
+        where: and(
+          eq(memberPhoneChallenges.tenantId, input.tenantId),
+          eq(memberPhoneChallenges.phone, input.phone),
+          eq(memberPhoneChallenges.purpose, "link"),
+          gt(memberPhoneChallenges.expiresAt, now),
+          isNull(memberPhoneChallenges.consumedAt),
+        ),
+      });
+      if (pendingLink) {
+        return { ok: false as const, reason: "link_required" as const };
+      }
+      const legacyConflict = await tx.execute(sql`
+        SELECT id FROM members
+        WHERE tenant_id = ${input.tenantId}
+          AND phone IS NOT NULL
+          AND phone_verified_at IS NULL
+          AND right(regexp_replace(phone, '[^0-9]', '', 'g'), 10) =
+              right(regexp_replace(${input.phone}, '[^0-9]', '', 'g'), 10)
+        LIMIT 1
+      `);
+      if (legacyConflict.rows.length) {
+        return { ok: false as const, reason: "link_required" as const };
+      }
+      [member] = await tx
+        .insert(members)
+        .values({
+          tenantId: input.tenantId,
+          email: null,
+          name: "",
+          phone: input.phone,
+          phoneVerifiedAt: now,
+          memberSince: now,
+        })
+        .returning();
+    }
+    const token = randomBytes(32).toString("base64url");
+    await tx.insert(memberSessions).values({
+      tenantId: input.tenantId,
+      memberId: member!.id,
+      tokenHash: tokenHash(token),
+      expiresAt: new Date(now.getTime() + SESSION_LIFETIME_MS),
+      deviceLabel:
+        typeof input.deviceLabel === "string"
+          ? input.deviceLabel.slice(0, 120)
+          : null,
+    });
+    return { ok: true as const, token, member: member! };
+  });
+}
+
+export function normalizeSmsPhone(value: unknown): string | undefined {
+  return normalizeMemberPhone(value);
+}

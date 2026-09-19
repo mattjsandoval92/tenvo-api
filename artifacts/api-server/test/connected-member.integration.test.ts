@@ -6,6 +6,7 @@ import { sql } from "drizzle-orm";
 import { db } from "@workspace/db";
 import app from "../src/app";
 import { setMemberMailerForTests } from "../src/server/member-auth";
+import { setMemberSmsVerifierForTests } from "../src/server/member-sms-auth";
 
 /*
  * This suite is deliberately opt-in: it writes synthetic tenants and is never
@@ -54,6 +55,14 @@ describe.skipIf(!enabled)("connected member milestone", () => {
         codes.set(address, code);
       },
     });
+    setMemberSmsVerifierForTests({
+      async start() {
+        return { sid: `verify-${suffix}` };
+      },
+      async check(_phone, code) {
+        return code === "246810" ? "approved" : "invalid";
+      },
+    });
     const inserted = await db.execute(sql`
       INSERT INTO tenants (slug,name) VALUES (${tenantSlug},'Connected test'),(${otherSlug},'Connected other')
       RETURNING id,slug
@@ -85,6 +94,7 @@ describe.skipIf(!enabled)("connected member milestone", () => {
 
   afterAll(async () => {
     setMemberMailerForTests();
+    setMemberSmsVerifierForTests();
     if (tenant) {
       await db.execute(sql`DELETE FROM pos_test_transactions WHERE tenant_id IN (${tenant},${otherTenant})`);
       await db.execute(sql`DELETE FROM pos_test_members WHERE tenant_id IN (${tenant},${otherTenant})`);
@@ -105,9 +115,14 @@ describe.skipIf(!enabled)("connected member milestone", () => {
 
   it("normalizes profile and exposes the member in overview", async () => {
     const patch = await request(app).patch("/api/me/profile")
-      .set("Authorization", `Bearer ${memberToken}`).send({ name: "  Ada Member  ", phone: "(415) 555-0101" });
+      .set("Authorization", `Bearer ${memberToken}`).send({ name: "  Ada Member  " });
     expect(patch.status).toBe(200);
-    expect(patch.body.member).toMatchObject({ name: "Ada Member", phone, profileComplete: true });
+    expect(patch.body.member).toMatchObject({ name: "Ada Member", phone: null, profileComplete: false });
+    await request(app).post("/api/me/phone/request-code")
+      .set("Authorization", `Bearer ${memberToken}`).send({ phone }).expect(200);
+    const linked = await request(app).post("/api/me/phone/verify-code")
+      .set("Authorization", `Bearer ${memberToken}`).send({ phone, code: "246810" }).expect(200);
+    expect(linked.body.member).toMatchObject({ name: "Ada Member", phone, phoneVerified: true, profileComplete: true });
     const me = await request(app).get("/api/me").set("Authorization", `Bearer ${memberToken}`).expect(200);
     expect(me.body.member).toMatchObject({ name: "Ada Member", phone });
     const overview = await manager.get("/api/admin/overview").expect(200);
@@ -123,15 +138,22 @@ describe.skipIf(!enabled)("connected member milestone", () => {
       expect((await request(app).patch("/api/me/profile").set("Authorization", `Bearer ${memberToken}`).send(body)).status).toBe(400);
     }
     const secondToken = await memberLogin(tenant, `second-${suffix}@example.test`);
-    expect((await request(app).patch("/api/me/profile").set("Authorization", `Bearer ${secondToken}`).send({ name: "Second", phone })).status).toBe(409);
+    await request(app).post("/api/me/phone/request-code")
+      .set("Authorization", `Bearer ${secondToken}`).send({ phone }).expect(200);
+    expect((await request(app).post("/api/me/phone/verify-code")
+      .set("Authorization", `Bearer ${secondToken}`).send({ phone, code: "246810" })).status).toBe(409);
     const [thirdToken, fourthToken] = await Promise.all([
       memberLogin(tenant, `third-${suffix}@example.test`),
       memberLogin(tenant, `fourth-${suffix}@example.test`),
     ]);
     const claimedPhone = "(415) 555-0199";
+    await Promise.all([
+      request(app).post("/api/me/phone/request-code").set("Authorization", `Bearer ${thirdToken}`).send({ phone: claimedPhone }),
+      request(app).post("/api/me/phone/request-code").set("Authorization", `Bearer ${fourthToken}`).send({ phone: claimedPhone }),
+    ]);
     const claims = await Promise.all([
-      request(app).patch("/api/me/profile").set("Authorization", `Bearer ${thirdToken}`).send({ name: "Third", phone: claimedPhone }),
-      request(app).patch("/api/me/profile").set("Authorization", `Bearer ${fourthToken}`).send({ name: "Fourth", phone: claimedPhone }),
+      request(app).post("/api/me/phone/verify-code").set("Authorization", `Bearer ${thirdToken}`).send({ phone: claimedPhone, code: "246810" }),
+      request(app).post("/api/me/phone/verify-code").set("Authorization", `Bearer ${fourthToken}`).send({ phone: claimedPhone, code: "246810" }),
     ]);
     expect(claims.map((response) => response.status).sort()).toEqual([200, 409]);
   });

@@ -13,6 +13,12 @@ import {
   verifyMemberCode,
 } from "../server/member-auth";
 import {
+  isMemberSmsConfigured,
+  normalizeSmsPhone,
+  requestMemberSmsCode,
+  verifyMemberSmsCode,
+} from "../server/member-sms-auth";
+import {
   confirmStaffPasswordReset,
   requestStaffPasswordReset,
 } from "../server/staff-password-reset";
@@ -31,10 +37,19 @@ function memberView(member: AuthenticatedMemberRequest["member"]) {
     email: member.email,
     name: member.name,
     phone,
+    phoneVerified: Boolean(member.phoneVerifiedAt),
     status: member.status,
     profileComplete: name.length >= 2 && name.length <= 80 && Boolean(normalizeMemberPhone(phone)),
   };
 }
+
+router.get("/auth/methods", resolveTenant, (req: TenantRequest, res) => {
+  if (!req.tenant) return;
+  res.json({
+    email: { available: true },
+    sms: { available: isMemberSmsConfigured() },
+  });
+});
 
 router.post("/auth/request-code", resolveTenant, async (req: TenantRequest, res) => {
   const email = normalizeEmail(req.body?.email);
@@ -84,6 +99,81 @@ router.post("/auth/verify-code", resolveTenant, async (req: TenantRequest, res) 
   }
 });
 
+router.post("/auth/phone/request-code", resolveTenant, async (req: TenantRequest, res) => {
+  const phone = normalizeSmsPhone(req.body?.phone);
+  if (!phone || !req.tenant) {
+    res.status(400).json({ error: "INVALID_REQUEST", message: "A valid phone number is required." });
+    return;
+  }
+  if (!isMemberSmsConfigured()) {
+    res.status(503).json({ error: "SMS_NOT_CONFIGURED", message: "SMS sign-in is not available." });
+    return;
+  }
+  try {
+    const outcome = await requestMemberSmsCode({
+      tenantId: req.tenant.id,
+      phone,
+      ip: clientIp(req.ip),
+      purpose: "login",
+    });
+    if (outcome !== "ok") {
+      res.status(429).json({
+        error: outcome === "cooldown" ? "RESEND_COOLDOWN" : "RATE_LIMITED",
+        message: outcome === "cooldown"
+          ? "Wait before requesting another code."
+          : "Too many code requests. Try again later.",
+      });
+      return;
+    }
+    res.type("application/json").status(200).send(GENERIC_CODE_RESPONSE);
+  } catch {
+    req.log.error({ event: "member_sms_request_failed" }, "Member SMS request failed");
+    res.status(503).json({ error: "SMS_DELIVERY_UNAVAILABLE", message: "Unable to send a phone sign-in code." });
+  }
+});
+
+router.post("/auth/phone/verify-code", resolveTenant, async (req: TenantRequest, res) => {
+  const phone = normalizeSmsPhone(req.body?.phone);
+  const code = typeof req.body?.code === "string" && /^\d{4,10}$/.test(req.body.code)
+    ? req.body.code
+    : undefined;
+  if (!phone || !code || !req.tenant) {
+    res.status(400).json({ error: "INVALID_REQUEST", message: "A valid phone and verification code are required." });
+    return;
+  }
+  try {
+    const result = await verifyMemberSmsCode({
+      tenantId: req.tenant.id,
+      phone,
+      code,
+      ip: clientIp(req.ip),
+      purpose: "login",
+      deviceLabel: req.body?.deviceLabel,
+    });
+    if (!result.ok) {
+      if (result.reason === "rate_limited") {
+        res.status(429).json({ error: "RATE_LIMITED", message: "Too many verification attempts. Try again later." });
+      } else if (result.reason === "link_required") {
+        res.status(409).json({
+          error: "PHONE_LINK_REQUIRED",
+          message: "Sign in with email and verify this phone from your account before using phone sign-in.",
+        });
+      } else {
+        res.status(401).json({ error: "CODE_INVALID", message: "The verification code is invalid or expired." });
+      }
+      return;
+    }
+    if (!("token" in result)) {
+      res.status(500).json({ error: "AUTH_VERIFICATION_FAILED", message: "Unable to verify the phone sign-in code." });
+      return;
+    }
+    res.json({ token: result.token, member: memberView(result.member as AuthenticatedMemberRequest["member"]) });
+  } catch {
+    req.log.error({ event: "member_sms_verification_failed" }, "Member SMS verification failed");
+    res.status(503).json({ error: "SMS_VERIFICATION_UNAVAILABLE", message: "Unable to verify the phone sign-in code." });
+  }
+});
+
 router.post("/auth/logout", requireMember, async (req: AuthenticatedMemberRequest, res) => {
   const token = (req.get("Authorization") ?? "").slice(7);
   await db.update(memberSessions).set({ revokedAt: new Date() }).where(eq(memberSessions.tokenHash, tokenHash(token)));
@@ -94,6 +184,75 @@ router.get("/me", requireMember, (req: AuthenticatedMemberRequest, res) => {
   res.json({ member: memberView(req.member) });
 });
 
+router.post("/me/phone/request-code", requireMember, async (req: AuthenticatedMemberRequest, res) => {
+  const phone = normalizeSmsPhone(req.body?.phone);
+  if (!phone) {
+    res.status(400).json({ error: "INVALID_PHONE", message: "A valid phone number is required." });
+    return;
+  }
+  if (!isMemberSmsConfigured()) {
+    res.status(503).json({ error: "SMS_NOT_CONFIGURED", message: "SMS verification is not available." });
+    return;
+  }
+  try {
+    const outcome = await requestMemberSmsCode({
+      tenantId: req.tenantId!,
+      memberId: req.memberId!,
+      phone,
+      ip: clientIp(req.ip),
+      purpose: "link",
+    });
+    if (outcome !== "ok") {
+      res.status(429).json({
+        error: outcome === "cooldown" ? "RESEND_COOLDOWN" : "RATE_LIMITED",
+        message: outcome === "cooldown"
+          ? "Wait before requesting another code."
+          : "Too many code requests. Try again later.",
+      });
+      return;
+    }
+    res.type("application/json").status(200).send(GENERIC_CODE_RESPONSE);
+  } catch {
+    req.log.error({ event: "member_phone_link_request_failed", memberId: req.memberId }, "Member phone link request failed");
+    res.status(503).json({ error: "SMS_DELIVERY_UNAVAILABLE", message: "Unable to send a phone verification code." });
+  }
+});
+
+router.post("/me/phone/verify-code", requireMember, async (req: AuthenticatedMemberRequest, res) => {
+  const phone = normalizeSmsPhone(req.body?.phone);
+  const code = typeof req.body?.code === "string" && /^\d{4,10}$/.test(req.body.code)
+    ? req.body.code
+    : undefined;
+  if (!phone || !code) {
+    res.status(400).json({ error: "INVALID_REQUEST", message: "A valid phone and verification code are required." });
+    return;
+  }
+  try {
+    const result = await verifyMemberSmsCode({
+      tenantId: req.tenantId!,
+      memberId: req.memberId!,
+      phone,
+      code,
+      ip: clientIp(req.ip),
+      purpose: "link",
+    });
+    if (!result.ok) {
+      if (result.reason === "phone_in_use") {
+        res.status(409).json({ error: "PHONE_IN_USE", message: "That phone number is already associated with another member." });
+      } else if (result.reason === "rate_limited") {
+        res.status(429).json({ error: "RATE_LIMITED", message: "Too many verification attempts. Try again later." });
+      } else {
+        res.status(401).json({ error: "CODE_INVALID", message: "The verification code is invalid or expired." });
+      }
+      return;
+    }
+    res.json({ member: memberView(result.member as AuthenticatedMemberRequest["member"]) });
+  } catch {
+    req.log.error({ event: "member_phone_link_verification_failed", memberId: req.memberId }, "Member phone link verification failed");
+    res.status(503).json({ error: "SMS_VERIFICATION_UNAVAILABLE", message: "Unable to verify the phone verification code." });
+  }
+});
+
 router.patch("/me/profile", requireMember, async (req: AuthenticatedMemberRequest, res) => {
   const body = req.body;
   if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -102,7 +261,7 @@ router.patch("/me/profile", requireMember, async (req: AuthenticatedMemberReques
   }
   const keys = Object.keys(body);
   if (!keys.length || keys.some((key) => key !== "name" && key !== "phone")) {
-    res.status(400).json({ error: "INVALID_PROFILE", message: "Only name and phone may be updated." });
+    res.status(400).json({ error: "INVALID_PROFILE", message: "Only name may be updated directly; use phone verification to link a phone." });
     return;
   }
   const update: { name?: string; phone?: string } = {};
@@ -119,41 +278,20 @@ router.patch("/me/profile", requireMember, async (req: AuthenticatedMemberReques
     update.name = name;
   }
   if (Object.hasOwn(body, "phone")) {
-    const phone = normalizeMemberPhone(body.phone);
-    if (!phone) {
-      res.status(400).json({ error: "INVALID_PHONE", message: "Phone must be a valid 10 or 11 digit number." });
-      return;
-    }
-    update.phone = phone;
+    res.status(400).json({
+      error: "PHONE_VERIFICATION_REQUIRED",
+      message: "Use the authenticated phone verification flow to update a phone number.",
+    });
+    return;
   }
   const outcome = await db.transaction(async (tx) => {
-    if (update.phone) {
-      // Serialize claims for the same tenant + canonical phone without relying on legacy formatting.
-      await tx.execute(
-        sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${req.tenantId}:${update.phone}`}, 0))`,
-      );
-      const conflict = await tx.execute(sql`
-        SELECT id FROM members
-        WHERE tenant_id = ${req.tenantId}
-          AND id <> ${req.memberId}
-          AND phone IS NOT NULL
-          AND regexp_replace(phone, '[^0-9]', '', 'g') =
-              regexp_replace(${update.phone}, '[^0-9]', '', 'g')
-        LIMIT 1
-      `);
-      if (conflict.rows.length) return { conflict: true as const };
-    }
     const [updated] = await tx
       .update(members)
       .set({ ...update, updatedAt: new Date() })
       .where(and(eq(members.id, req.memberId!), eq(members.tenantId, req.tenantId!)))
       .returning();
-    return { conflict: false as const, updated };
+    return { updated };
   });
-  if (outcome.conflict) {
-    res.status(409).json({ error: "PHONE_IN_USE", message: "That phone number is already associated with another member." });
-    return;
-  }
   const updated = outcome.updated;
   if (!updated) {
     res.status(404).json({ error: "MEMBER_NOT_FOUND", message: "Member profile was not found." });

@@ -11,7 +11,7 @@
   "private": true,
   "dependencies": {
     "@google-cloud/storage": "^8.0.1",
-    "@replit/connectors-sdk": "^0.4.1",
+    "@replit/connectors-sdk": "^0.4.3",
     "@replit/vite-plugin-cartographer": "catalog:",
     "@replit/vite-plugin-dev-banner": "catalog:",
     "@replit/vite-plugin-runtime-error-modal": "catalog:",
