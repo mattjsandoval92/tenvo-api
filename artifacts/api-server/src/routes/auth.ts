@@ -1,12 +1,13 @@
 import { Router, type IRouter } from "express";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { db } from "@workspace/db";
-import { adminAuditLogs, memberSessions, staffUsers, tenants } from "@workspace/db/schema";
+import { adminAuditLogs, memberSessions, members, staffUsers, tenants } from "@workspace/db/schema";
 import { requireMember, requireStaff, type AuthenticatedMemberRequest } from "../middlewares/auth";
 import {
   clientIp,
   normalizeEmail,
+  normalizeMemberPhone,
   requestMemberCode,
   tokenHash,
   verifyMemberCode,
@@ -23,7 +24,16 @@ const GENERIC_CODE_RESPONSE = '{"status":"ok"}';
 const GENERIC_RESET_RESPONSE = '{"status":"ok"}';
 
 function memberView(member: AuthenticatedMemberRequest["member"]) {
-  return { id: member.id, email: member.email, name: member.name, status: member.status };
+  const name = member.name.trim();
+  const phone = member.phone ?? null;
+  return {
+    id: member.id,
+    email: member.email,
+    name: member.name,
+    phone,
+    status: member.status,
+    profileComplete: name.length >= 2 && name.length <= 80 && Boolean(normalizeMemberPhone(phone)),
+  };
 }
 
 router.post("/auth/request-code", resolveTenant, async (req: TenantRequest, res) => {
@@ -82,6 +92,74 @@ router.post("/auth/logout", requireMember, async (req: AuthenticatedMemberReques
 
 router.get("/me", requireMember, (req: AuthenticatedMemberRequest, res) => {
   res.json({ member: memberView(req.member) });
+});
+
+router.patch("/me/profile", requireMember, async (req: AuthenticatedMemberRequest, res) => {
+  const body = req.body;
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    res.status(400).json({ error: "INVALID_PROFILE", message: "A profile object is required." });
+    return;
+  }
+  const keys = Object.keys(body);
+  if (!keys.length || keys.some((key) => key !== "name" && key !== "phone")) {
+    res.status(400).json({ error: "INVALID_PROFILE", message: "Only name and phone may be updated." });
+    return;
+  }
+  const update: { name?: string; phone?: string } = {};
+  if (Object.hasOwn(body, "name")) {
+    if (typeof body.name !== "string") {
+      res.status(400).json({ error: "INVALID_NAME", message: "Name must be 2 to 80 characters." });
+      return;
+    }
+    const name = body.name.trim();
+    if (name.length < 2 || name.length > 80) {
+      res.status(400).json({ error: "INVALID_NAME", message: "Name must be 2 to 80 characters." });
+      return;
+    }
+    update.name = name;
+  }
+  if (Object.hasOwn(body, "phone")) {
+    const phone = normalizeMemberPhone(body.phone);
+    if (!phone) {
+      res.status(400).json({ error: "INVALID_PHONE", message: "Phone must be a valid 10 or 11 digit number." });
+      return;
+    }
+    update.phone = phone;
+  }
+  const outcome = await db.transaction(async (tx) => {
+    if (update.phone) {
+      // Serialize claims for the same tenant + canonical phone without relying on legacy formatting.
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${req.tenantId}:${update.phone}`}, 0))`,
+      );
+      const conflict = await tx.execute(sql`
+        SELECT id FROM members
+        WHERE tenant_id = ${req.tenantId}
+          AND id <> ${req.memberId}
+          AND phone IS NOT NULL
+          AND regexp_replace(phone, '[^0-9]', '', 'g') =
+              regexp_replace(${update.phone}, '[^0-9]', '', 'g')
+        LIMIT 1
+      `);
+      if (conflict.rows.length) return { conflict: true as const };
+    }
+    const [updated] = await tx
+      .update(members)
+      .set({ ...update, updatedAt: new Date() })
+      .where(and(eq(members.id, req.memberId!), eq(members.tenantId, req.tenantId!)))
+      .returning();
+    return { conflict: false as const, updated };
+  });
+  if (outcome.conflict) {
+    res.status(409).json({ error: "PHONE_IN_USE", message: "That phone number is already associated with another member." });
+    return;
+  }
+  const updated = outcome.updated;
+  if (!updated) {
+    res.status(404).json({ error: "MEMBER_NOT_FOUND", message: "Member profile was not found." });
+    return;
+  }
+  res.json({ member: memberView(updated) });
 });
 
 router.get("/members/:memberId", requireMember, (req: AuthenticatedMemberRequest, res) => {

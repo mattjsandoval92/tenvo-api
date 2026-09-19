@@ -7,8 +7,10 @@ import {
   boolean,
   uniqueIndex,
   index,
+  integer,
 } from "drizzle-orm/pg-core";
-import { tenants } from "./membership";
+import { sql } from "drizzle-orm";
+import { staffUsers, tenants } from "./membership";
 export const shift4Connections = pgTable("shift4_connections", {
   storeId: text("store_id").primaryKey(),
   tenantId: uuid("tenant_id")
@@ -78,5 +80,61 @@ export const shift4Events = pgTable(
       t.tenantId,
       t.createdAt.desc(),
     ),
+  }),
+);
+
+/** Explicit, auditable staff changes to purchase points (never entitlements). */
+export const purchasePointAdjustments = pgTable(
+  "purchase_point_adjustments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+    memberId: uuid("member_id").notNull(),
+    staffUserId: uuid("staff_user_id").references(() => staffUsers.id, { onDelete: "set null" }),
+    deltaUnits: integer("delta_units").notNull(),
+    reason: text("reason").notNull(),
+    beforeUnits: integer("before_units").notNull(),
+    afterUnits: integer("after_units").notNull(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    idempotency: uniqueIndex("purchase_point_adjustments_tenant_idem_idx").on(t.tenantId, t.idempotencyKey),
+    memberTime: index("purchase_point_adjustments_member_time_idx").on(t.tenantId, t.memberId, t.createdAt),
+  }),
+);
+
+export const posTestMembers = pgTable(
+  "pos_test_members",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+    phone: text("phone").notNull(),
+    name: text("name").notNull(),
+    points: integer("points").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({ tenantPhone: uniqueIndex("pos_test_members_tenant_phone_idx").on(t.tenantId, t.phone) }),
+);
+
+export const posTestTransactions = pgTable(
+  "pos_test_transactions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+    memberId: uuid("member_id").notNull().references(() => posTestMembers.id, { onDelete: "cascade" }),
+    action: text("action").notNull(),
+    orderId: text("order_id"),
+    deltaPoints: integer("delta_points").notNull(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    fingerprint: text("fingerprint").notNull().default(""),
+    details: text("details").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    tenantIdempotency: uniqueIndex("pos_test_transactions_tenant_idem_idx").on(t.tenantId, t.idempotencyKey),
+    tenantOrder: uniqueIndex("pos_test_transactions_tenant_order_idx").on(t.tenantId, t.orderId).where(sql`${t.action} = 'accrue'`),
+    memberTime: index("pos_test_transactions_member_time_idx").on(t.tenantId, t.memberId, t.createdAt),
   }),
 );

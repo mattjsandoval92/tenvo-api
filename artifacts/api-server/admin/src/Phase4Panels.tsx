@@ -11,8 +11,10 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   return <label>{label}{children}</label>;
 }
 
-export function MembersPanel() {
+export function MembersPanel({ role = "staff" }: { role?: string }) {
+  const [tab, setTab] = useState<"directory" | "points">("directory");
   const [query, setQuery] = useState("");
+
   const [rows, setRows] = useState<AnyRow[]>([]);
   const [profile, setProfile] = useState<AnyRow>();
   const [error, setError] = useState("");
@@ -60,37 +62,199 @@ export function MembersPanel() {
     } catch (cause) { setError((cause as Error).message); }
   }
 
-  return <div className="workspace-grid">
-    <section className="card">
-      <div className="card-heading"><div><p className="eyebrow">MEMBER DIRECTORY</p><h2>Members</h2></div></div>
-      <div className="inline-form"><input aria-label="Search members" placeholder="Search name, email, or phone" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Enter" && search()} /><button className="primary" onClick={search}>Search</button></div>
-      <Notice error={error} success={message} />
-      <div className="record-list">{rows.map((row) => <button key={row.id} className={profile?.member?.id === row.id ? "selected" : ""} onClick={() => select(row.id)}><strong>{row.name}</strong><span>{row.email}{row.phone ? ` · ${row.phone}` : ""}</span><small>{row.status}</small></button>)}</div>
-    </section>
-    <section className="card">
-      {!profile ? <div className="empty"><h3>Select a member</h3><p>View value, visits, activity, and staff actions.</p></div> : <>
-        <div className="card-heading"><div><p className="eyebrow">MEMBER PROFILE</p><h2>{profile.member.name}</h2><p className="muted">{profile.member.email}</p></div><button className="danger" onClick={deactivate}>Deactivate</button></div>
-        <div className="stats">
-          <div><span>Lifetime value</span><strong>${(profile.member.lifetime_value_cents / 100).toFixed(2)}</strong></div>
-          <div><span>Visits</span><strong>{profile.member.visit_count}</strong></div>
-          <div><span>Avg. days</span><strong>{profile.member.average_days_between_visits ?? "—"}</strong></div>
-          <div><span>Last seen</span><strong>{profile.member.last_seen ? new Date(profile.member.last_seen).toLocaleDateString() : "—"}</strong></div>
-          <div><span>Preferred location</span><strong>{profile.member.preferred_location ?? "—"}</strong></div>
+  return <div>
+    {role !== "staff" && (
+      <div className="filters">
+        <div className="segment-control" style={{ gridTemplateColumns: "1fr 1fr" }}>
+          <button className={tab === "directory" ? "selected" : ""} onClick={() => setTab("directory")}>Directory</button>
+          <button className={tab === "points" ? "selected" : ""} onClick={() => setTab("points")}>Purchase Points</button>
         </div>
-        <div className="action-grid">
-          <form onSubmit={adjust} className="form-grid">
-            <h3>Adjust balance</h3>
-            <Field label="Benefit key"><input required value={adjustment.benefitKey} onChange={(e) => setAdjustment({ ...adjustment, benefitKey: e.target.value })} /></Field>
-            <Field label="Amount"><input required type="number" value={adjustment.delta} onChange={(e) => setAdjustment({ ...adjustment, delta: Number(e.target.value) })} /></Field>
-            <Field label="Reason"><input required minLength={3} value={adjustment.reason} onChange={(e) => setAdjustment({ ...adjustment, reason: e.target.value })} /></Field>
-            <button className="primary">Record adjustment</button>
-          </form>
-        </div>
-        <h3>Redemption timeline</h3>
-        <div className="timeline">{profile.redemptions.length === 0 ? <p className="muted">No redemptions yet.</p> : profile.redemptions.map((item: AnyRow) => <div key={item.id}><strong>{item.benefit_key} × {item.quantity}</strong><span>{item.location_name}</span><time>{new Date(item.redeemed_at).toLocaleString()}</time></div>)}</div>
-      </>}
-    </section>
+      </div>
+    )}
+    {tab === "directory" ? (
+    <div className="workspace-grid">
+      <section className="card">
+        <div className="card-heading"><div><p className="eyebrow">MEMBER DIRECTORY</p><h2>Members</h2></div></div>
+        <div className="inline-form"><input aria-label="Search members" placeholder="Search name, email, or phone" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Enter" && search()} /><button className="primary" onClick={search}>Search</button></div>
+        <Notice error={error} success={message} />
+        <div className="record-list">{rows.map((row) => <button key={row.id} className={profile?.member?.id === row.id ? "selected" : ""} onClick={() => select(row.id)}><strong>{row.name}</strong><span>{row.email}{row.phone ? ` · ${row.phone}` : ""}</span><small>{row.status}</small></button>)}</div>
+      </section>
+      <section className="card">
+        {!profile ? <div className="empty"><h3>Select a member</h3><p>View value, visits, activity, and staff actions.</p></div> : <>
+          <div className="card-heading"><div><p className="eyebrow">MEMBER PROFILE</p><h2>{profile.member.name}</h2><p className="muted">{profile.member.email}</p></div><button className="danger" onClick={deactivate}>Deactivate</button></div>
+          <div className="stats">
+            <div><span>Lifetime value</span><strong>${(profile.member.lifetime_value_cents / 100).toFixed(2)}</strong></div>
+            <div><span>Visits</span><strong>{profile.member.visit_count}</strong></div>
+            <div><span>Avg. days</span><strong>{profile.member.average_days_between_visits ?? "—"}</strong></div>
+            <div><span>Last seen</span><strong>{profile.member.last_seen ? new Date(profile.member.last_seen).toLocaleDateString() : "—"}</strong></div>
+            <div><span>Preferred location</span><strong>{profile.member.preferred_location ?? "—"}</strong></div>
+          </div>
+          <div className="action-grid">
+            <form onSubmit={adjust} className="form-grid">
+              <h3>Mug Club entitlement</h3>
+              <Field label="Benefit key"><input required value={adjustment.benefitKey} onChange={(e) => setAdjustment({ ...adjustment, benefitKey: e.target.value })} /></Field>
+              <Field label="Amount"><input required type="number" value={adjustment.delta} onChange={(e) => setAdjustment({ ...adjustment, delta: Number(e.target.value) })} /></Field>
+              <Field label="Reason"><input required minLength={3} value={adjustment.reason} onChange={(e) => setAdjustment({ ...adjustment, reason: e.target.value })} /></Field>
+              <button className="primary">Record adjustment</button>
+            </form>
+          </div>
+          <h3>Redemption timeline</h3>
+          <div className="timeline">{profile.redemptions.length === 0 ? <p className="muted">No redemptions yet.</p> : profile.redemptions.map((item: AnyRow) => <div key={item.id}><strong>{item.benefit_key} × {item.quantity}</strong><span>{item.location_name}</span><time>{new Date(item.redeemed_at).toLocaleString()}</time></div>)}</div>
+        </>}
+      </section>
+    </div>
+    ) : (
+      <PointsManager />
+    )}
   </div>;
+}
+
+function PointsManager() {
+  const [phone, setPhone] = useState("");
+  const [member, setMember] = useState<AnyRow>();
+  const [history, setHistory] = useState<AnyRow[]>([]);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [amount, setAmount] = useState(0);
+  const [reason, setReason] = useState("");
+  const [staged, setStaged] = useState(false);
+  const [idemKey, setIdemKey] = useState("");
+
+  async function lookup(e: FormEvent) {
+    e.preventDefault();
+    if (!phone) return;
+    setBusy(true); setError(""); setMessage(""); setMember(undefined); setHistory([]); setStaged(false);
+    try {
+      const result = await api<{ member: AnyRow }>(`/api/admin/points/lookup?phone=${encodeURIComponent(phone)}`);
+      setMember(result.member);
+      const detail = await api<{ history: AnyRow[] }>(`/api/admin/points/members/${result.member.id}`);
+      setHistory(detail.history || []);
+      setIdemKey(crypto.randomUUID());
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function stageAdjustment(e: FormEvent) {
+    e.preventDefault();
+    if (amount === 0) {
+      setError("Amount cannot be zero");
+      return;
+    }
+    setStaged(true);
+    setError("");
+    setMessage("");
+  }
+
+  async function confirmAdjustment() {
+    if (!member) return;
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const response = await api<{ before: number; after: number; delta: number }>(`/api/admin/points/members/${member.id}/adjustments`, {
+        method: "POST",
+        body: JSON.stringify({ delta: amount, reason, idempotencyKey: idemKey, confirm: true }),
+      });
+      setMessage(`Successfully adjusted ${response.delta > 0 ? '+' : ''}${response.delta} points (Balance: ${response.before} → ${response.after}).`);
+      setAmount(0);
+      setReason("");
+      setStaged(false);
+      // Refresh
+      const result = await api<{ member: AnyRow }>(`/api/admin/points/lookup?phone=${encodeURIComponent(member.phone)}`);
+      setMember(result.member);
+      const detail = await api<{ history: AnyRow[] }>(`/api/admin/points/members/${result.member.id}`);
+      setHistory(detail.history || []);
+      setIdemKey(crypto.randomUUID());
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="workspace-grid">
+      <section className="card">
+        <div className="card-heading">
+          <div><p className="eyebrow">POINTS SYSTEM</p><h2>Lookup Member</h2></div>
+        </div>
+        <form className="inline-form" onSubmit={lookup}>
+          <input
+            required
+            aria-label="Phone number"
+            placeholder="Exact phone number"
+            type="tel"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            disabled={busy}
+          />
+          <button className="primary" disabled={busy}>Lookup</button>
+        </form>
+        <Notice error={error} success={message} />
+        {!member && !busy && !error && <div className="empty" style={{marginTop: 20}}><h3>No member selected</h3><p>Enter an exact phone number to view points.</p></div>}
+        {busy && !member && <p style={{marginTop: 20}} className="muted">Looking up member...</p>}
+      </section>
+
+      {member && (
+        <section className="card">
+          <div className="card-heading">
+            <div>
+              <p className="eyebrow">POINTS BALANCE</p>
+              <h2>{member.name}</h2>
+              <p className="muted">{member.phone}</p>
+            </div>
+          </div>
+
+          <div className="metric-grid">
+            <div className="metric">
+              <span>Current points</span>
+              <strong>{member.points_balance ?? 0}</strong>
+            </div>
+          </div>
+
+          <div className="action-grid">
+            {!staged ? (
+              <form onSubmit={stageAdjustment} className="form-grid">
+                <h3>Adjust points</h3>
+                <Field label="Amount (positive to add, negative to deduct)"><input required type="number" step="1" value={amount} onChange={(e) => setAmount(Number(e.target.value))} disabled={busy} /></Field>
+                <Field label="Reason (mandatory)"><input required minLength={3} value={reason} onChange={(e) => setReason(e.target.value)} disabled={busy} /></Field>
+                <button className="primary" disabled={busy || !amount || !reason}>Stage adjustment</button>
+              </form>
+            ) : (
+              <div className="form-grid" style={{background: 'var(--accent-soft)', padding: 16, borderRadius: 8}}>
+                <h3>Confirm adjustment</h3>
+                <p>Are you sure you want to <strong>{amount > 0 ? "add" : "deduct"} {Math.abs(amount)} points</strong> for <em>{member.name}</em>?</p>
+                <p className="muted">Reason: {reason}</p>
+                <div className="inline-form">
+                  <button type="button" onClick={() => setStaged(false)} disabled={busy}>Cancel</button>
+                  <button type="button" className="primary" onClick={confirmAdjustment} disabled={busy}>
+                    {busy ? "Applying..." : "Confirm & Apply"}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <h3>Points History</h3>
+          <div className="timeline">
+            {history.length === 0 ? (
+              <p className="muted">No points history.</p>
+            ) : (
+              history.map((item: AnyRow) => (
+                <div key={item.id}>
+                  <strong>{item.delta > 0 ? `+${item.delta}` : item.delta} pts</strong>
+                  <span>{item.reason}</span>
+                  <time>{new Date(item.created_at).toLocaleString()}</time>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+      )}
+    </div>
+  );
 }
 
 type Benefit = { key: string; label: string; type: string; quantity?: number; period?: string; windowCap?: number; value?: string };

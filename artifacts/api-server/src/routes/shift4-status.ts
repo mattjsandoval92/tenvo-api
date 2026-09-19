@@ -47,13 +47,27 @@ router.get("/member/points", requireMember, async (req, res) => {
     "SELECT id,operation,earned_units,spent_units,created_at FROM shift4_events WHERE tenant_id=$1 AND member_id=$2 AND outcome='applied' ORDER BY created_at DESC LIMIT 50",
     [member.tenantId, member.memberId],
   );
+  const adjustments = await pool.query(
+    "SELECT id,delta_units / 100 AS delta,reason,created_at FROM purchase_point_adjustments WHERE tenant_id=$1 AND member_id=$2 ORDER BY created_at DESC LIMIT 100",
+    [member.tenantId, member.memberId],
+  );
+  const history = [
+    ...activity.rows.map((row) => ({
+      id: row.id,
+      delta: (Number(row.earned_units ?? 0) - Number(row.spent_units ?? 0)) / 100,
+      reason: row.operation,
+      created_at: row.created_at,
+    })),
+    ...adjustments.rows,
+  ].sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at)).slice(0, 100);
   res.set("Cache-Control", "no-store");
   res.json({
     balance: units / 100,
     lifetimePoints: (state?.purchases || []).reduce((sum, [, purchase]) => sum + (purchase.member === member.memberId && !purchase.voided ? purchase.earned : 0), 0) / 100,
     pointsPerDollar: 1,
     source: "purchase-ledger",
-    activity: activity.rows,
+    history,
+    activity: history,
   });
 });
 export default router;

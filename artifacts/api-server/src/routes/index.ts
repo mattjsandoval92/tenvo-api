@@ -12,10 +12,12 @@ import overviewRouter from "./admin-overview";
 import platformRouter from "./platform";
 
 import shift4StatusRouter from "./shift4-status";
+import purchasePointsRouter from "./purchase-points";
 
 const router: IRouter = Router();
 
 router.use(shift4StatusRouter);
+router.use(purchasePointsRouter);
 router.use(platformRouter);
 router.use(overviewRouter);
 router.use(healthRouter);

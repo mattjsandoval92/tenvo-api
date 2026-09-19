@@ -9,8 +9,9 @@ import {
   Palette,
   Settings,
   ShieldCheck,
-  Users, Sun, Moon, ChevronRight, Monitor, LogOut, ScanLine,
+  Users, Sun, Moon, ChevronRight, Monitor, LogOut, ScanLine, Terminal,
 } from "lucide-react";
+import { PosTestConsole } from "./PosTestConsole";
 import { LocationsPanel, MembersPanel, PlansPanel, ReportsPanel, SettingsPanel, StaffPanel } from "./Phase4Panels";
 import { BrandPanel } from "./BrandPanel";
 
@@ -35,9 +36,10 @@ type NavKey =
   | "staff"
   | "reports"
   | "brand"
-  | "settings";
+  | "settings"
+  | "pos-test";
 
-const navigation: Array<{ key: NavKey; label: string; icon: typeof Users }> = [
+const navigation: Array<{ key: NavKey; label: string; icon: any }> = [
   { key: "integrations", label: "POS connection", icon: Settings },
   { key: "overview", label: "Overview", icon: LayoutDashboard },
   { key: "redeem", label: "Lookup & redeem", icon: ScanLine },
@@ -51,6 +53,9 @@ const navigation: Array<{ key: NavKey; label: string; icon: typeof Users }> = [
   { key: "brand", label: "App content", icon: Palette },
   { key: "settings", label: "Tenant settings", icon: Settings },
 ];
+if (import.meta.env.DEV) {
+  navigation.push({ key: "pos-test", label: "POS Test Console — Development Only", icon: Terminal });
+}
 
 function DataPanel({ endpoint, noun }: { endpoint: string; noun: string }) {
   const [data, setData] = useState<Record<string, unknown[]>>({});
@@ -101,7 +106,8 @@ export function App() {
     active === "catalog" ? <DataPanel endpoint="/api/admin/catalog" noun="Catalog" /> :
     active === "events" ? <DataPanel endpoint="/api/admin/events" noun="Events" /> :
     active === "reports" ? <ReportsPanel /> :
-    active === "members" ? <MembersPanel /> :
+    active === "members" ? <MembersPanel role={session.staff.role} /> :
+    active === "pos-test" && import.meta.env.DEV ? <PosTestConsole /> :
     active === "plans" ? <PlansPanel /> :
     active === "locations" ? <LocationsPanel /> :
     active === "staff" ? <StaffPanel /> :
