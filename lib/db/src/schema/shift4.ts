@@ -10,7 +10,7 @@ import {
   integer,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import { staffUsers, tenants } from "./membership";
+import { locations, members, staffUsers, tenants } from "./membership";
 export const shift4Connections = pgTable("shift4_connections", {
   storeId: text("store_id").primaryKey(),
   tenantId: uuid("tenant_id")
@@ -89,7 +89,7 @@ export const purchasePointAdjustments = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     tenantId: uuid("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
-    memberId: uuid("member_id").notNull(),
+    memberId: uuid("member_id").notNull().references(() => members.id, { onDelete: "cascade" }),
     staffUserId: uuid("staff_user_id").references(() => staffUsers.id, { onDelete: "set null" }),
     deltaUnits: integer("delta_units").notNull(),
     reason: text("reason").notNull(),
@@ -136,5 +136,26 @@ export const posTestTransactions = pgTable(
     tenantIdempotency: uniqueIndex("pos_test_transactions_tenant_idem_idx").on(t.tenantId, t.idempotencyKey),
     tenantOrder: uniqueIndex("pos_test_transactions_tenant_order_idx").on(t.tenantId, t.orderId).where(sql`${t.action} = 'accrue'`),
     memberTime: index("pos_test_transactions_member_time_idx").on(t.tenantId, t.memberId, t.createdAt),
+  }),
+);
+
+/** Durable purchase-points redemptions, independent of memberships. */
+export const purchasePointRedemptions = pgTable(
+  "purchase_point_redemptions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+    memberId: uuid("member_id").notNull().references(() => members.id, { onDelete: "cascade" }),
+    locationId: uuid("location_id").notNull().references(() => locations.id, { onDelete: "restrict" }),
+    staffUserId: uuid("staff_user_id").references(() => staffUsers.id, { onDelete: "set null" }),
+    rewardId: text("reward_id").notNull(),
+    points: integer("points").notNull(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    tenantIdempotency: uniqueIndex("purchase_point_redemptions_tenant_idem_idx").on(t.tenantId, t.idempotencyKey),
+    memberTime: index("purchase_point_redemptions_member_time_idx").on(t.tenantId, t.memberId, t.createdAt),
   }),
 );

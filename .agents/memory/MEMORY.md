@@ -4,3 +4,4 @@
 - [Tenvo dashboard visual direction](tenvo-dashboard-visual-direction.md) — use the Hospitality Workspace identity while retaining shadcn components and semantic tokens.
 - [Tenvo Twilio isolation](tenvo-twilio-isolation.md) — use dedicated restricted Verify credentials; never reuse or modify Resident Market’s shared Twilio connection.
 - [Destructive integration-test isolation](integration-test-isolation.md) — run opt-in database suites in a temporary database, never against the development dataset.
+- [Dashboard entrypoint verification](dashboard-entrypoint-verification.md) — verify the served module graph before editing a dashboard; artifact directories may wrap another app’s source.

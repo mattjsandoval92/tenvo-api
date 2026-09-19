@@ -67,13 +67,13 @@ const baseline = [
       timezone: "America/Los_Angeles",
       supportEmail: "hello@hammerburger.example",
       brandTokens: {
-        brand: { background: "#0B0B0B", surface: "#141414", primary: "#E23B2E", onPrimary: "auto", onSurface: "#F4F1EA", accent: "#F2C14E" },
+        brand: { background: "#000000", surface: "#252524", primary: "#F1D123", onPrimary: "#000000", onSurface: "#FFFFFF", accent: "#409546" },
         type: { displayFamily: "Anton", bodyFamily: "Inter", displayCase: "upper", displayTracking: "-0.005em" },
         shape: { radius: 2, cardRadius: 4, buttonStyle: "square" },
         assets: {
-          logoMark: "https://placehold.co/160x160/E23B2E/FFFFFF?text=HB",
-          logoWord: "https://placehold.co/480x120/E23B2E/FFFFFF?text=Hammer+Burger",
-          passArt: "https://placehold.co/1200x630/F2C14E/0B0B0B?text=Hammer+Card",
+          logoMark: "https://placehold.co/160x160/F1D123/000000?text=HB",
+          logoWord: "https://placehold.co/480x120/F1D123/000000?text=Hammer+Burger",
+          passArt: "https://placehold.co/1200x630/409546/FFFFFF?text=Hammer+Card",
         },
       },
       vocabulary: { venue: "shop", venuePlural: "shops", catalog: "Menu", catalogItem: "item", member: "member", memberPlural: "members", benefit: "perk", pass: "Hammer Card" },

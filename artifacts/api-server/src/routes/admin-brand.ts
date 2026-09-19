@@ -67,18 +67,20 @@ router.get("/admin/tenant/preview", requireStaff("manager"), async (req: TenantR
   res.json({
     tenantId: tenant.id,
     name: tenant.name,
-    draft: normalizeBrandTokens(tenant.draftTokens),
-    published: normalizeBrandTokens(tenant.brandTokens),
+    draft: normalizeBrandTokens(tenant.draftTokens, tenant.slug),
+    published: normalizeBrandTokens(tenant.brandTokens, tenant.slug),
     configVersion: tenant.configVersion,
-    contrastFailures: contrastFailures(normalizeBrandTokens(tenant.draftTokens)),
+    contrastFailures: contrastFailures(normalizeBrandTokens(tenant.draftTokens, tenant.slug)),
   });
 });
 
 router.patch("/admin/tenant/preview", requireStaff("owner"), async (req: TenantRequest, res): Promise<void> => {
-  const draft = normalizeBrandTokens(req.body as BrandTokens);
-  const [tenant] = await db.update(tenants).set({ draftTokens: draft, updatedAt: new Date() })
+  const tenant = await tenantFor(req, res);
+  if (!tenant) return;
+  const draft = normalizeBrandTokens(req.body as BrandTokens, tenant.slug);
+  const [updated] = await db.update(tenants).set({ draftTokens: draft, updatedAt: new Date() })
     .where(eq(tenants.id, req.tenantId!)).returning();
-  res.json({ draft: normalizeBrandTokens(tenant!.draftTokens), contrastFailures: contrastFailures(draft) });
+  res.json({ draft: normalizeBrandTokens(updated!.draftTokens, updated!.slug), contrastFailures: contrastFailures(draft) });
 });
 
 router.post("/admin/tenant/discard", requireStaff("owner"), async (req: TenantRequest, res): Promise<void> => {
@@ -86,13 +88,13 @@ router.post("/admin/tenant/discard", requireStaff("owner"), async (req: TenantRe
   if (!tenant) return;
   const [updated] = await db.update(tenants).set({ draftTokens: tenant.brandTokens, updatedAt: new Date() })
     .where(eq(tenants.id, tenant.id)).returning();
-  res.json({ draft: normalizeBrandTokens(updated!.draftTokens), configVersion: updated!.configVersion });
+  res.json({ draft: normalizeBrandTokens(updated!.draftTokens, tenant.slug), configVersion: updated!.configVersion });
 });
 
 router.post("/admin/tenant/publish", requireStaff("owner"), async (req: TenantRequest, res): Promise<void> => {
   const tenant = await tenantFor(req, res);
   if (!tenant) return;
-  const draft = normalizeBrandTokens(tenant.draftTokens);
+  const draft = normalizeBrandTokens(tenant.draftTokens, tenant.slug);
   const failures = contrastFailures(draft);
   const override = req.body?.overrideContrast === true;
   const reason = typeof req.body?.overrideReason === "string" ? req.body.overrideReason.trim() : "";
@@ -124,7 +126,7 @@ router.post("/admin/tenant/publish", requireStaff("owner"), async (req: TenantRe
     return published!;
   });
   req.log.info({ tenantId: tenant.id, configVersion: updated.configVersion, contrastOverride: failures.length > 0 }, "Brand configuration published");
-  res.json({ brand: normalizeBrandTokens(updated.brandTokens), configVersion: updated.configVersion });
+  res.json({ brand: normalizeBrandTokens(updated.brandTokens, tenant.slug), configVersion: updated.configVersion });
 });
 
 const assetUpload = upload.fields(ASSET_KINDS.map((name) => ({ name, maxCount: 1 })));
@@ -151,7 +153,7 @@ router.post("/admin/assets", requireStaff(), assetUpload, async (req: TenantRequ
     }
     const tenant = await tenantFor(req, res);
     if (!tenant) return;
-    const draft = normalizeBrandTokens(tenant.draftTokens);
+    const draft = normalizeBrandTokens(tenant.draftTokens, tenant.slug);
     draft.assets[kind] = { url: publicUrl(originalPath), variants };
     await db.update(tenants).set({ draftTokens: draft, updatedAt: new Date() }).where(eq(tenants.id, tenant.id));
     res.status(201).json({ kind, hash, url: publicUrl(originalPath), variants, draft });

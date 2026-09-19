@@ -510,9 +510,13 @@ router.get("/staff/me", requireStaff("staff", true), async (req: TenantRequest, 
     res.status(401).json({ error: "STAFF_AUTH_REQUIRED", message: "Staff authentication is required." });
     return;
   }
+  const tenant = req.session.staffTenantId
+    ? await db.query.tenants.findFirst({ where: eq(tenants.id, req.session.staffTenantId) })
+    : undefined;
   res.json({
     staff: { id: staff.id, name: staff.name, role: staff.role },
     tenantId: req.session.staffTenantId ?? null,
+    tenantSlug: tenant?.slug ?? null,
   });
 });
 

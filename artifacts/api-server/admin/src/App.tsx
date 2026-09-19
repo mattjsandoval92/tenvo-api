@@ -9,7 +9,7 @@ import {
   Palette,
   Settings,
   ShieldCheck,
-  Users, Sun, Moon, ChevronRight, Monitor, LogOut, ScanLine, Terminal,
+  Users, Sun, Moon, ChevronRight, Monitor, LogOut, ScanLine, Terminal, Star,
 } from "lucide-react";
 import { PosTestConsole } from "./PosTestConsole";
 import { LocationsPanel, MembersPanel, PlansPanel, ReportsPanel, SettingsPanel, StaffPanel } from "./Phase4Panels";
@@ -20,6 +20,7 @@ import {OverviewPanel} from "./OverviewPanel";
 import {PlatformPanel} from "./PlatformPanel";
 
 import { Shift4Panel } from "./Shift4Panel";
+import { PointsPanel } from "./PointsPanel";
 
 import { AuthView } from "./AuthView";
 import { api, type Session } from "./api";
@@ -28,6 +29,7 @@ type NavKey =
   | "integrations"
   | "overview"
   | "redeem"
+  | "points"
   | "members"
   | "plans"
   | "locations"
@@ -43,6 +45,7 @@ const navigation: Array<{ key: NavKey; label: string; icon: any }> = [
   { key: "integrations", label: "POS connection", icon: Settings },
   { key: "overview", label: "Overview", icon: LayoutDashboard },
   { key: "redeem", label: "Lookup & redeem", icon: ScanLine },
+  { key: "points", label: "Points (Hammer)", icon: Star },
   { key: "members", label: "Members", icon: Users },
   { key: "plans", label: "Memberships", icon: CreditCard },
   { key: "locations", label: "Locations", icon: MapPin },
@@ -93,15 +96,17 @@ export function App() {
     if (session?.tenantId) api<{tenant:{name:string}}>("/api/admin/overview").then(d=>{if(current)setTenantName(d.tenant.name)}).catch(()=>{});
     return ()=>{current=false};
   }, [session?.tenantId]);
-  useEffect(()=>{if(session?.staff.role === "staff")setActive("redeem")},[session?.staff.role]);
+  useEffect(()=>{if(session?.staff.role === "staff")setActive(session.tenantSlug === "hammer-burger" ? "points" : "redeem")},[session?.staff.role, session?.tenantSlug]);
   const activeLabel = useMemo(() => navigation.find((item) => item.key === active)!.label, [active]);
   if (session === undefined) return <main className="loading">Loading Tenvo…</main>;
   if (!session) return <AuthView onLogin={setSession} />;
 
   const showPlatform = session.staff.role === "platform_admin" && (platform || !session.tenantId);
+  const isHammerPilot = session.tenantSlug === "hammer-burger";
   const content =
     showPlatform ? <PlatformPanel onSelect={async()=>{setSession(await api<Session>("/api/staff/me"));setPlatform(false);setActive("overview")}}/> :
-    (active === "redeem" || session.staff.role === "staff") ? <RedemptionPanel/> :
+    active === "points" && isHammerPilot ? <PointsPanel session={session} /> :
+    (active === "redeem" || (session.staff.role === "staff" && !isHammerPilot)) ? <RedemptionPanel/> :
     active === "integrations" ? <Shift4Panel /> :
     active === "catalog" ? <DataPanel endpoint="/api/admin/catalog" noun="Catalog" /> :
     active === "events" ? <DataPanel endpoint="/api/admin/events" noun="Events" /> :
@@ -122,7 +127,7 @@ export function App() {
       <aside className="workspace-sidebar">
         <div className="workspace-identity"><div className="workspace-avatar">{showPlatform ? "T" : tenantName.slice(0,2).toUpperCase()}</div><div><strong>{showPlatform?"Tenvo platform":tenantName}</strong><small>{showPlatform?"All client workspaces":"Client workspace"}</small></div></div>
         <p className="nav-caption">WORKSPACE</p>
-        <nav aria-label="Workspace">{session.staff.role === "platform_admin" && <button className={showPlatform?"active":""} onClick={()=>setPlatform(true)}><ShieldCheck size={20}/><span>All clients</span></button>}{navigation.filter(item=>session.staff.role!=="staff" || item.key==="redeem").map(({ key, label, icon: Icon }) => <button key={key} disabled={!session.tenantId} className={!showPlatform && active === key ? "active" : ""} onClick={() => {setActive(key);setPlatform(false)}}><Icon size={20} /><span>{label}</span></button>)}</nav>
+        <nav aria-label="Workspace">{session.staff.role === "platform_admin" && <button className={showPlatform?"active":""} onClick={()=>setPlatform(true)}><ShieldCheck size={20}/><span>All clients</span></button>}{navigation.filter(item=>(item.key!=="points" || isHammerPilot) && (session.staff.role!=="staff" || item.key==="redeem" || (item.key==="points" && isHammerPilot))).map(({ key, label, icon: Icon }) => <button key={key} disabled={!session.tenantId} className={!showPlatform && active === key ? "active" : ""} onClick={() => {setActive(key);setPlatform(false)}}><Icon size={20} /><span>{label}</span></button>)}</nav>
         <div className="sidebar-footer"><strong>{session.staff.name}</strong><small>{session.staff.role.replaceAll("_"," ")}</small><button onClick={async()=>{await api("/api/staff/logout",{method:"POST"});setSession(null);setPlatform(true)}}><LogOut size={16}/>Sign out</button></div>
       </aside>
       <div className="workspace-main">

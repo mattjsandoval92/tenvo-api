@@ -16,7 +16,7 @@ const enabled =
   process.env.CONNECTED_MEMBER_TEST_DATABASE === "true" &&
   process.env.NODE_ENV !== "production";
 const suffix = randomUUID();
-const tenantSlug = `connected-${suffix}`;
+const tenantSlug = "hammer-burger";
 const otherSlug = `connected-other-${suffix}`;
 const email = `member-${suffix}@example.test`;
 const otherEmail = `other-${suffix}@example.test`;
@@ -32,6 +32,9 @@ describe.skipIf(!enabled)("connected member milestone", () => {
   let member = "";
   let otherMember = "";
   let managerId = "";
+  let staffId = "";
+  let locationId = "";
+  let passId = "";
   let manager: ReturnType<typeof request.agent>;
   let staff: ReturnType<typeof request.agent>;
   let memberToken = "";
@@ -83,6 +86,13 @@ describe.skipIf(!enabled)("connected member milestone", () => {
       RETURNING id,email
     `);
     managerId = rows<{ id: string; email: string }>(users).find((r) => r.email.startsWith("manager-"))!.id;
+    staffId = rows<{ id: string; email: string }>(users).find((r) => r.email.startsWith("staff-"))!.id;
+    const location = await db.execute(sql`
+      INSERT INTO locations (tenant_id,name,kind,timezone,active)
+      VALUES (${tenant},'Connected counter','fixed','America/Los_Angeles',true)
+      RETURNING id
+    `);
+    locationId = (location.rows[0] as { id: string }).id;
     manager = request.agent(app);
     staff = request.agent(app);
     await manager.post("/api/staff/login").send({ email: `manager-${suffix}@example.test`, password }).expect(200);
@@ -90,6 +100,11 @@ describe.skipIf(!enabled)("connected member milestone", () => {
     memberToken = await memberLogin(tenant, email);
     const enrolled = await db.execute(sql`SELECT id FROM members WHERE tenant_id=${tenant} AND email=${email}`);
     member = (enrolled.rows[0] as { id: string }).id;
+    passId = `PASS-${suffix}`;
+    await db.execute(sql`
+      INSERT INTO passes (tenant_id,member_id,public_id,pin)
+      VALUES (${tenant},${member},${passId},${suffix.slice(0, 12)})
+    `);
   }, 30_000);
 
   afterAll(async () => {
@@ -99,6 +114,7 @@ describe.skipIf(!enabled)("connected member milestone", () => {
       await db.execute(sql`DELETE FROM pos_test_transactions WHERE tenant_id IN (${tenant},${otherTenant})`);
       await db.execute(sql`DELETE FROM pos_test_members WHERE tenant_id IN (${tenant},${otherTenant})`);
       await db.execute(sql`DELETE FROM purchase_point_adjustments WHERE tenant_id IN (${tenant},${otherTenant})`);
+      await db.execute(sql`DELETE FROM purchase_point_redemptions WHERE tenant_id IN (${tenant},${otherTenant})`);
       await db.execute(sql`DELETE FROM admin_audit_logs WHERE tenant_id IN (${tenant},${otherTenant})`);
       await db.execute(sql`DELETE FROM shift4_ledgers WHERE tenant_id IN (${tenant},${otherTenant})`);
       await db.execute(sql`DELETE FROM member_sessions WHERE tenant_id IN (${tenant},${otherTenant})`);
@@ -167,7 +183,7 @@ describe.skipIf(!enabled)("connected member milestone", () => {
     expect((await request(app).get("/api/member/points").set("Authorization", `Bearer ${memberToken}`).set("X-Tenant-Id", otherTenant)).status).toBe(200);
     expect((await manager.get("/api/admin/points/lookup").query({ phone: otherPhone }).set("X-Tenant-Id", otherTenant)).status).toBe(404);
     expect((await manager.get(`/api/admin/points/members/${otherMember}`).set("X-Tenant-Id", tenant)).status).toBe(404);
-    expect((await staff.get("/api/admin/points/lookup").query({ phone })).status).toBe(403);
+    expect((await staff.get("/api/admin/points/lookup").query({ phone })).body.member.id).toBe(member);
   });
 
   it("supports exact lookup, audited idempotent adjustments, and prevents overspend", async () => {
@@ -195,6 +211,77 @@ describe.skipIf(!enabled)("connected member milestone", () => {
     expect((audit.rows[0] as { details: { deltaPoints: number } }).details.deltaPoints).toBe(12);
   });
 
+  it("redeems catalog rewards exactly once with canonical staff/member activity", async () => {
+    expect((await staff.post(`/api/admin/points/members/${member}/adjustments`).send({
+      delta: 500, reason: "not allowed", idempotencyKey: `staff-adjust-${suffix}`, confirm: true,
+    })).status).toBe(403);
+    expect((await manager.post(`/api/admin/points/members/${member}/adjustments`).send({
+      delta: 1, reason: "x", idempotencyKey: `short-reason-${suffix}`, confirm: true,
+    })).status).toBe(400);
+    await manager.post(`/api/admin/points/members/${member}/adjustments`).send({
+      delta: 500, reason: "pilot reward balance", idempotencyKey: `reward-balance-${suffix}`, confirm: true,
+    }).expect(200);
+
+    for (const query of [{ email }, { pass: passId }, { phone }]) {
+      const lookup = await staff.get("/api/admin/points/lookup").query(query).expect(200);
+      expect(lookup.body.member).toMatchObject({ id: member, spendableBalance: 515, lifetimeEarned: 0 });
+      expect(lookup.body.rewards).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: "fries", points: 150, available: true }),
+        expect.objectContaining({ id: "classic-burger", points: 300, available: true }),
+      ]));
+    }
+
+    const fries = {
+      memberId: member,
+      rewardId: "fries",
+      locationId,
+      idempotencyKey: `fries-${suffix}`,
+    };
+    const first = await staff.post("/api/admin/points/redeem").send(fries).expect(200);
+    expect(first.body).toMatchObject({ rewardId: "fries", points: 150, spendableBalance: 365 });
+    expect((await staff.post("/api/admin/points/redeem").send(fries).expect(200)).body.id).toBe(first.body.id);
+    expect((await staff.post("/api/admin/points/redeem").send({ ...fries, rewardId: "classic-burger" })).status).toBe(409);
+
+    const burger = {
+      memberId: member,
+      rewardId: "classic-burger",
+      locationId,
+      idempotencyKey: `burger-${suffix}`,
+    };
+    const concurrent = await Promise.all(Array.from({ length: 6 }, () =>
+      staff.post("/api/admin/points/redeem").send(burger)
+    ));
+    expect(concurrent.every((response) => response.status === 200)).toBe(true);
+    expect(new Set(concurrent.map((response) => response.body.id)).size).toBe(1);
+    expect(concurrent[0]!.body.spendableBalance).toBe(65);
+    expect((await staff.post("/api/admin/points/redeem").send({
+      ...fries, idempotencyKey: `insufficient-${suffix}`,
+    })).status).toBe(409);
+    expect((await staff.post("/api/admin/points/redeem").send({
+      ...fries, memberId: otherMember, idempotencyKey: `cross-tenant-${suffix}`,
+    })).status).toBe(404);
+
+    const points = await request(app).get("/api/member/points").set("Authorization", `Bearer ${memberToken}`).expect(200);
+    expect(points.body).toMatchObject({ balance: 65, spendableBalance: 65, lifetimePoints: 0, lifetimeEarned: 0 });
+    expect(points.body.history).toEqual(expect.arrayContaining([
+      expect.objectContaining({ reason: "reward_redemption", rewardId: "fries", pointsSpent: 150, staffUserId: staffId, locationId }),
+    ]));
+    const catalog = await request(app).get("/api/member/points/catalog").set("Authorization", `Bearer ${memberToken}`).expect(200);
+    expect(catalog.body).toMatchObject({ spendableBalance: 65 });
+    expect(catalog.body.catalog.every((reward: { available: boolean }) => reward.available === false)).toBe(true);
+    const history = await request(app).get("/api/member/points/history").set("Authorization", `Bearer ${memberToken}`).expect(200);
+    expect(history.body.history).toEqual(expect.arrayContaining([
+      expect.objectContaining({ rewardId: "classic-burger", rewardName: "Classic Burger", delta: -300 }),
+    ]));
+    const audit = await db.execute(sql`
+      SELECT staff_user_id,details FROM admin_audit_logs
+      WHERE tenant_id=${tenant} AND action='purchase_points.redeemed' AND entity_id=${member}
+    `);
+    expect(audit.rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ staff_user_id: staffId, details: expect.objectContaining({ locationId }) }),
+    ]));
+  });
+
   it("runs isolated development POS sandbox without touching real members", async () => {
     const before = await db.execute(sql`SELECT count(*)::int AS count FROM shift4_events WHERE tenant_id=${tenant}`);
     await manager.post("/api/admin/pos-test/init-members").expect(200);
@@ -203,16 +290,38 @@ describe.skipIf(!enabled)("connected member milestone", () => {
     const orderId = `order-${suffix}`;
     expect((await manager.post("/api/admin/pos-test/accrue").send({ phone: "+15550000001", eligibleDollars: 25, orderId, idempotencyKey: `pos-${suffix}` })).body.points).toBe(25);
     expect((await manager.post("/api/admin/pos-test/accrue").send({ phone: "+15550000001", eligibleDollars: 25, orderId, idempotencyKey: `pos-${suffix}` })).body.points).toBe(25);
+    expect((await manager.post("/api/admin/pos-test/accrue").send({ phone: "+15550000001", eligibleDollars: 25, orderId, idempotencyKey: `pos-other-${suffix}` })).body).toMatchObject({ points: 25, duplicate: true });
+    expect((await manager.post("/api/admin/pos-test/accrue").send({ phone: "+15550000001", eligibleDollars: 24, orderId, idempotencyKey: `pos-conflict-${suffix}` })).status).toBe(409);
     expect((await manager.post("/api/admin/pos-test/accrue").send({ phone: "+15550000001", eligibleDollars: 26, orderId, idempotencyKey: `pos-${suffix}` })).status).toBe(409);
     expect((await manager.post("/api/admin/pos-test/redeem").send({ phone: "+15550000001", points: 10, orderId, idempotencyKey: `redeem-${suffix}` })).body.points).toBe(15);
     expect((await manager.post("/api/admin/pos-test/redeem").send({ phone: "+15550000001", points: 100, orderId, idempotencyKey: `over-${suffix}` })).status).toBe(409);
     const refund = { orderId, idempotencyKey: `refund-${suffix}` };
     expect((await manager.post("/api/admin/pos-test/refund").send(refund)).body.points).toBe(0);
     expect((await manager.post("/api/admin/pos-test/refund").send(refund)).body.points).toBe(0);
+    expect((await manager.post("/api/admin/pos-test/refund").send({ orderId, idempotencyKey: `refund-other-${suffix}` })).body).toMatchObject({ points: 0, duplicate: true });
+    expect((await manager.post("/api/admin/pos-test/accrue").send({ phone: "+15550000001", eligibleDollars: 2.5, orderId: `fractional-${suffix}`, idempotencyKey: `fractional-${suffix}` })).status).toBe(409);
     expect((await manager.post("/api/admin/pos-test/refund").send({ orderId: "none", idempotencyKey: `missing-${suffix}` })).status).toBe(404);
     const after = await db.execute(sql`SELECT count(*)::int AS count FROM shift4_events WHERE tenant_id=${tenant}`);
     expect(after.rows[0]).toEqual(before.rows[0]);
     expect((await request(app).post("/api/integrations/shift4/v1/configuration").send({})).status).toBe(503);
+  });
+
+  it("keeps every live Shift4 route disabled without mutations", async () => {
+    const beforeEvents = await db.execute(sql`SELECT count(*)::int AS count FROM shift4_events WHERE tenant_id=${tenant}`);
+    const beforeLedger = await db.execute(sql`SELECT state FROM shift4_ledgers WHERE tenant_id=${tenant}`);
+    delete process.env.SHIFT4_ENABLED;
+    for (const path of ["configuration", "user", "rewards", "purchase/submit", "purchase/void"]) {
+      await request(app)
+        .post(`/api/integrations/shift4/v1/${path}`)
+        .set("Content-Type", "application/json")
+        .set("x-access-key", "not-live")
+        .send(JSON.stringify({ tenantId: tenant }))
+        .expect(503);
+    }
+    const afterEvents = await db.execute(sql`SELECT count(*)::int AS count FROM shift4_events WHERE tenant_id=${tenant}`);
+    const afterLedger = await db.execute(sql`SELECT state FROM shift4_ledgers WHERE tenant_id=${tenant}`);
+    expect(afterEvents.rows).toEqual(beforeEvents.rows);
+    expect(afterLedger.rows).toEqual(beforeLedger.rows);
   });
 
   it("allows only explicit development/test environments for every POS sandbox route", async () => {

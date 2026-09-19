@@ -1,4 +1,5 @@
 import { db, pool } from "@workspace/db";
+import { eq } from "drizzle-orm";
 import {
   entitlements,
   locationSchedule,
@@ -126,12 +127,12 @@ const seedTenants = [
     supportEmail: "hello@hammerburger.example",
     brandTokens: {
       brand: {
-        primary: "#E23B2E",
-        onPrimary: "auto",
-        surface: "#141414",
-        onSurface: "#F4F1EA",
-        background: "#0B0B0B",
-        accent: "#F2C14E",
+         primary: "#F1D123",
+         onPrimary: "#000000",
+         surface: "#252524",
+         onSurface: "#FFFFFF",
+         background: "#000000",
+         accent: "#409546",
       },
       type: {
         displayFamily: "Anton",
@@ -193,9 +194,6 @@ async function seed(): Promise<void> {
           status: tenant.status,
           timezone: tenant.timezone,
           supportEmail: tenant.supportEmail,
-          brandTokens: tenant.brandTokens,
-          draftTokens: tenant.draftTokens,
-          configVersion: tenant.configVersion,
           vocabulary: tenant.vocabulary,
           features: tenant.features,
           homeLayout: tenant.homeLayout,
@@ -205,6 +203,24 @@ async function seed(): Promise<void> {
           updatedAt: new Date(),
         },
       });
+  }
+
+  // Never rewrite an existing tenant's customer or brand data as part of the
+  // general seed. A developer can opt into this narrowly-scoped repair.
+  if (process.env.HAMMER_BRAND_UPDATE === "true") {
+    await db.update(tenants).set({
+      brandTokens: {
+        brand: {
+          primary: "#F1D123",
+          onPrimary: "#000000",
+          surface: "#252524",
+          onSurface: "#FFFFFF",
+          background: "#000000",
+          accent: "#409546",
+        },
+      },
+      updatedAt: new Date(),
+    }).where(eq(tenants.slug, "hammer-burger"));
   }
 
   const locationsToSeed = [

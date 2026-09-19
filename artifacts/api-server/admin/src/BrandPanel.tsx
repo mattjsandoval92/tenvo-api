@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ChangeEvent, type CSSProperties } from "react";
 import { api } from "./api";
 
-type ColorKey = "primary" | "secondary" | "background" | "surface" | "text" | "mutedText";
+type ColorKey = "primary" | "secondary" | "success" | "background" | "surface" | "text" | "mutedText" | "foundationBlack" | "foundationWhite";
 type Colors = Record<ColorKey | "onPrimary", string>;
 type AssetKind = "logoMark" | "logoWord" | "passArt" | "heroImage";
 type Brand = {
@@ -23,15 +23,18 @@ type Preview = {
 const colorFields: Array<[ColorKey, string]> = [
   ["primary", "Primary"],
   ["secondary", "Secondary"],
+  ["success", "Success"],
   ["background", "Background"],
   ["surface", "Surface"],
   ["text", "Text"],
   ["mutedText", "Muted text"],
+  ["foundationBlack", "Foundation black"],
+  ["foundationWhite", "Foundation white"],
 ];
 const fonts = ["Switzer", "Anton", "Inter", "Playfair Display", "Space Mono"];
 const radii = ["none", "sm", "md", "lg", "xl"];
 const radiusPx: Record<string, number> = { none: 0, sm: 4, md: 8, lg: 16, xl: 24 };
-const presets: Array<{ name: string; colors: Omit<Colors, "onPrimary"> }> = [
+const presets: Array<{ name: string; colors: Partial<Omit<Colors, "onPrimary">> }> = [
   { name: "Dark and bold", colors: { primary: "#FF5A36", secondary: "#FBBF24", background: "#09090B", surface: "#18181B", text: "#FAFAFA", mutedText: "#A1A1AA" } },
   { name: "Light and clean", colors: { primary: "#2563EB", secondary: "#0F766E", background: "#F8FAFC", surface: "#FFFFFF", text: "#0F172A", mutedText: "#475569" } },
   { name: "Warm and muted", colors: { primary: "#8C4A2F", secondary: "#657153", background: "#F7F1E7", surface: "#FFFDF8", text: "#352D28", mutedText: "#6D5F56" } },
@@ -56,6 +59,7 @@ function ThemePreview({ brand }: { brand: Brand }) {
   const style = {
     "--preview-primary": brand.colors.primary,
     "--preview-secondary": brand.colors.secondary,
+    "--preview-success": brand.colors.success,
     "--preview-bg": brand.colors.background,
     "--preview-surface": brand.colors.surface,
     "--preview-text": brand.colors.text,

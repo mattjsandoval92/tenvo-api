@@ -19,6 +19,9 @@ export type BrandConfig = {
     text: string;
     mutedText: string;
     onPrimary: string;
+    success: string;
+    foundationBlack: string;
+    foundationWhite: string;
   };
   fonts: { display: (typeof FONT_OPTIONS)[number]; body: (typeof FONT_OPTIONS)[number] };
   radius: (typeof RADIUS_OPTIONS)[number];
@@ -35,11 +38,28 @@ export const DEFAULT_BRAND: BrandConfig = {
     text: "#0F172A",
     mutedText: "#475569",
     onPrimary: "#FFFFFF",
+    success: "#16A34A",
+    foundationBlack: "#000000",
+    foundationWhite: "#FFFFFF",
   },
   fonts: { display: "Switzer", body: "Inter" },
   radius: "md",
   cardRadius: "lg",
   assets: {},
+};
+
+/** The canonical Hammer Burger palette. Keep this tenant-specific. */
+export const HAMMER_BURGER_COLORS: BrandConfig["colors"] = {
+  primary: "#F1D123",
+  secondary: "#409546",
+  background: "#000000",
+  surface: "#252524",
+  text: "#FFFFFF",
+  mutedText: "#FFFFFF",
+  onPrimary: "#000000",
+  success: "#338F3C",
+  foundationBlack: "#000000",
+  foundationWhite: "#FFFFFF",
 };
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -48,33 +68,70 @@ function object(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
-export function normalizeBrandTokens(tokens: BrandTokens): BrandConfig {
+export function normalizeBrandTokens(tokens: BrandTokens, tenantSlug?: string): BrandConfig {
   const source = object(tokens);
   const colors = object(source.colors);
+  // Older tenants stored the same semantic roles under brand.*. Read both
+  // shapes, preferring the current flat representation when it is valid.
+  const legacyBrand = object(source.brand);
   const fonts = object(source.fonts);
+  const legacyType = object(source.type);
+  const shape = object(source.shape);
   const assets = object(source.assets);
+  const legacyColorKeys: Record<keyof BrandConfig["colors"], string> = {
+    primary: "primary", secondary: "accent", background: "background", surface: "surface",
+    text: "onSurface", mutedText: "onSurface", onPrimary: "onPrimary",
+    success: "success", foundationBlack: "foundationBlack", foundationWhite: "foundationWhite",
+  };
   const color = (key: keyof BrandConfig["colors"]) =>
     typeof colors[key] === "string" && HEX.test(colors[key] as string)
       ? (colors[key] as string).toUpperCase()
-      : DEFAULT_BRAND.colors[key];
-  const display = FONT_OPTIONS.includes(fonts.display as never) ? fonts.display as BrandConfig["fonts"]["display"] : DEFAULT_BRAND.fonts.display;
-  const body = FONT_OPTIONS.includes(fonts.body as never) ? fonts.body as BrandConfig["fonts"]["body"] : DEFAULT_BRAND.fonts.body;
-  const radius = RADIUS_OPTIONS.includes(source.radius as never) ? source.radius as BrandConfig["radius"] : DEFAULT_BRAND.radius;
-  const cardRadius = RADIUS_OPTIONS.includes(source.cardRadius as never) ? source.cardRadius as BrandConfig["cardRadius"] : DEFAULT_BRAND.cardRadius;
+      : typeof legacyBrand[
+          legacyColorKeys[key]
+        ] === "string" &&
+          HEX.test(legacyBrand[
+            legacyColorKeys[key]
+          ] as string)
+        ? (legacyBrand[
+            legacyColorKeys[key]
+          ] as string).toUpperCase()
+        : DEFAULT_BRAND.colors[key];
+  const normalizedColors = {
+    primary: color("primary"),
+    secondary: color("secondary"),
+    background: color("background"),
+    surface: color("surface"),
+    text: color("text"),
+    mutedText: color("mutedText"),
+    onPrimary: bestOnColor(color("primary")),
+    success: color("success"),
+    foundationBlack: color("foundationBlack"),
+    foundationWhite: color("foundationWhite"),
+  };
+  // Hammer is intentionally the only tenant with enforced palette defaults.
+  // This also repairs records written in either legacy or flat token format.
+  if (tenantSlug === "hammer-burger") Object.assign(normalizedColors, HAMMER_BURGER_COLORS);
+  const displayValue = fonts.display ?? legacyType.displayFamily;
+  const bodyValue = fonts.body ?? legacyType.bodyFamily;
+  const display = FONT_OPTIONS.includes(displayValue as never) ? displayValue as BrandConfig["fonts"]["display"] : DEFAULT_BRAND.fonts.display;
+  const body = FONT_OPTIONS.includes(bodyValue as never) ? bodyValue as BrandConfig["fonts"]["body"] : DEFAULT_BRAND.fonts.body;
+  const radiusValue = source.radius ?? (typeof shape.radius === "string" ? shape.radius : undefined);
+  const cardRadiusValue = source.cardRadius ?? (typeof shape.cardRadius === "string" ? shape.cardRadius : undefined);
+  const radius = RADIUS_OPTIONS.includes(radiusValue as never) ? radiusValue as BrandConfig["radius"] : DEFAULT_BRAND.radius;
+  const cardRadius = RADIUS_OPTIONS.includes(cardRadiusValue as never) ? cardRadiusValue as BrandConfig["cardRadius"] : DEFAULT_BRAND.cardRadius;
+  const normalizedAssets = Object.fromEntries(
+    Object.entries(assets).flatMap(([kind, value]) => {
+      if (typeof value === "string") return [[kind, { url: value }]];
+      if (value && typeof value === "object") return [[kind, value]];
+      return [];
+    }),
+  ) as BrandConfig["assets"];
   return {
-    colors: {
-      primary: color("primary"),
-      secondary: color("secondary"),
-      background: color("background"),
-      surface: color("surface"),
-      text: color("text"),
-      mutedText: color("mutedText"),
-      onPrimary: bestOnColor(color("primary")),
-    },
+    colors: normalizedColors,
     fonts: { display, body },
     radius,
     cardRadius,
-    assets: assets as BrandConfig["assets"],
+    assets: normalizedAssets,
   };
 }
 

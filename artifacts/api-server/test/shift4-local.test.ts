@@ -94,6 +94,17 @@ it("refunds exactly once, rejects foreign and unknown refunds", () => {
     "PURCHASE_NOT_FOUND",
   );
 });
+it("preserves purchase and refund duplicate protection across export and restore", () => {
+  const first = make(0);
+  const purchase = first.submit("hammer", "member", order("persisted", 2450));
+  const restored = make(0);
+  restored.restoreState(first.exportState());
+  expect(restored.submit("hammer", "member", order("persisted", 2450))).toEqual(purchase);
+  expect(() => restored.submit("hammer", "member", order("persisted", 2400))).toThrow("PURCHASE_CONFLICT");
+  restored.void("hammer", "member", purchase.providerPurchaseId);
+  restored.void("hammer", "member", purchase.providerPurchaseId);
+  expect(restored.balance("hammer", "member")).toBe(0);
+});
 it("excludes Mug Club and unavailable items", () => {
   const l = make(),
     o = order();

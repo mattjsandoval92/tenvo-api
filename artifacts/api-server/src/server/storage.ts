@@ -10,6 +10,7 @@ import {
   type Tenant,
 } from "@workspace/db/schema";
 import type { PublicTenantConfig } from "../shared/types";
+import { normalizeBrandTokens } from "./brand-manager";
 
 function compatibleHomeLayout(homeLayout: string): string {
   if (homeLayout === "sunlit-welcome") return "hero_pass";
@@ -50,7 +51,7 @@ export async function getPublicTenantConfig(
 
   return {
     name: tenant.name,
-    brand_tokens: tenant.brandTokens,
+    brand_tokens: normalizeBrandTokens(tenant.brandTokens, tenant.slug),
     vocabulary: tenant.vocabulary,
     features: tenant.features,
     home_layout: compatibleHomeLayout(tenant.homeLayout),

@@ -7,48 +7,176 @@ import { normalizeMemberPhone } from "../server/member-auth";
 
 const router = Router();
 const emptyState = { version: 1, balances: [], offers: [], purchases: [] };
+const rewardCatalog = [
+  { id: "fries", sku: "FRIES", name: "Fries", points: 150, active: true },
+  { id: "classic-burger", sku: "CLASSIC_BURGER", name: "Classic Burger", points: 300, active: true },
+] as const;
+const availableRewards = (balance: number) =>
+  rewardCatalog.map((reward) => ({ ...reward, available: balance >= reward.points }));
 const fingerprint = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const sandboxAllowed = () =>
   process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test";
 function bad(res: any, error: string, message: string, status = 400) { res.status(status).json({ error, message }); }
+async function hammerPilotEnabled(tenantId: string | undefined, query = pool): Promise<boolean> {
+  if (!tenantId) return false;
+  const result = await query.query("SELECT slug FROM tenants WHERE id=$1", [tenantId]);
+  return result.rows[0]?.slug === "hammer-burger";
+}
 
-router.get("/admin/points/lookup", requireStaff("manager"), async (req: TenantRequest, res) => {
-  const phone = normalizeMemberPhone(req.query.phone);
-  if (!phone) return bad(res, "INVALID_PHONE", "A valid phone number is required.");
+router.get("/admin/points/lookup", requireStaff("staff"), async (req: TenantRequest, res) => {
+  const phone = typeof req.query.phone === "string" ? normalizeMemberPhone(req.query.phone) : "";
+  const email = typeof req.query.email === "string" ? req.query.email.trim().toLowerCase() : "";
+  const pass = typeof req.query.pass === "string" ? req.query.pass.trim() : "";
+  if (!phone && !email && !pass) return bad(res, "INVALID_LOOKUP", "Phone, email, or pass is required.");
   const result = await pool.query(
     `SELECT m.id,m.name,m.email,m.phone,m.status,
       COALESCE((SELECT (b->>1)::bigint FROM jsonb_array_elements(l.state->'balances') b
         WHERE (b->>0)::jsonb = jsonb_build_array(m.tenant_id::text,m.id::text)),0) AS points_units
-     FROM members m LEFT JOIN shift4_ledgers l ON l.tenant_id=m.tenant_id
-     WHERE m.tenant_id=$1 AND m.phone IS NOT NULL
-       AND regexp_replace(m.phone,'[^0-9]','','g')=regexp_replace($2,'[^0-9]','','g')
-     `, [req.tenantId, phone]);
+      FROM members m LEFT JOIN shift4_ledgers l ON l.tenant_id=m.tenant_id
+      LEFT JOIN passes p ON p.member_id=m.id AND p.tenant_id=m.tenant_id
+      WHERE m.tenant_id=$1 AND (
+        ($2 <> '' AND m.phone IS NOT NULL AND regexp_replace(m.phone,'[^0-9]','','g')=regexp_replace($2,'[^0-9]','','g'))
+        OR ($3 <> '' AND lower(COALESCE(m.email,''))=$3)
+        OR ($4 <> '' AND p.public_id=$4)
+      )
+      `, [req.tenantId, phone, email, pass]);
   if (result.rows.length > 1) return bad(res, "AMBIGUOUS_PHONE", "More than one member matches that phone number.", 409);
   const member = result.rows[0];
   if (!member) return bad(res, "MEMBER_NOT_FOUND", "No member matched that phone number.", 404);
-  member.points_balance = Number(member.points_units) / 100;
+  const balance = Number(member.points_units) / 100;
+  member.points_balance = balance;
+  member.spendableBalance = balance;
+  const earned = await pool.query(
+    `SELECT COALESCE(sum(COALESCE(earned_units::bigint,0)),0)::bigint AS earned
+       FROM shift4_events WHERE tenant_id=$1 AND member_id=$2 AND outcome='applied'`,
+    [req.tenantId, member.id],
+  );
+  member.lifetimeEarned = Number(earned.rows[0]?.earned ?? 0) / 100;
   delete member.points_units;
-  res.json({ member });
+  res.json({ member, rewards: availableRewards(balance) });
 });
 
-router.get("/admin/points/members/:memberId", requireStaff("manager"), async (req: TenantRequest, res) => {
+router.get("/admin/points/members/:memberId", requireStaff("staff"), async (req: TenantRequest, res) => {
   const member = await pool.query("SELECT id,name,email,phone,status FROM members WHERE id=$1 AND tenant_id=$2", [req.params.memberId, req.tenantId]);
   if (!member.rows[0]) return bad(res, "MEMBER_NOT_FOUND", "Member was not found.", 404);
   const history = await pool.query(
-    `SELECT id,delta_units/100 AS delta,reason,created_at FROM purchase_point_adjustments
+    `SELECT id::text,delta_units/100 AS delta,reason,created_at,
+            NULL::text AS reward_id,NULL::text AS reward_name,
+            NULL::int AS points_spent,NULL::uuid AS staff_user_id,NULL::uuid AS location_id
+       FROM purchase_point_adjustments
        WHERE tenant_id=$1 AND member_id=$2
      UNION ALL
-     SELECT id,
+      SELECT id::text,
        (COALESCE(earned_units::bigint,0)-COALESCE(spent_units::bigint,0))/100 AS delta,
-       operation AS reason,created_at
+        operation AS reason,created_at,NULL::text,NULL::text,NULL::int,NULL::uuid,NULL::uuid
        FROM shift4_events
        WHERE tenant_id=$1 AND member_id=$2 AND outcome='applied'
+      UNION ALL
+      SELECT r.id::text,-r.points,r.reward_id,
+             r.created_at,r.reward_id,
+             CASE r.reward_id WHEN 'fries' THEN 'Fries' WHEN 'classic-burger' THEN 'Classic Burger' ELSE r.reward_id END,
+             r.points,r.staff_user_id,r.location_id
+        FROM purchase_point_redemptions r
+       WHERE r.tenant_id=$1 AND r.member_id=$2
      ORDER BY created_at DESC LIMIT 100`, [req.tenantId, req.params.memberId]);
   const ledger = await pool.query("SELECT state FROM shift4_ledgers WHERE tenant_id=$1", [req.tenantId]);
   const state = ledger.rows[0]?.state ?? emptyState;
   const key = JSON.stringify([req.tenantId, req.params.memberId]);
   const units = (state.balances ?? []).find((item: any[]) => item[0] === key)?.[1] ?? 0;
-  res.json({ member: { ...member.rows[0], points_balance: Number(units) / 100 }, history: history.rows });
+  const earned = await pool.query(
+    `SELECT COALESCE(sum(COALESCE(earned_units::bigint,0)),0)::bigint AS earned
+       FROM shift4_events WHERE tenant_id=$1 AND member_id=$2 AND outcome='applied'`,
+    [req.tenantId, req.params.memberId],
+  );
+  const spendableBalance = Number(units) / 100;
+  res.json({
+    member: {
+      ...member.rows[0],
+      points_balance: spendableBalance,
+      spendableBalance,
+      lifetimeEarned: Number(earned.rows[0]?.earned ?? 0) / 100,
+    },
+    history: history.rows,
+    rewards: availableRewards(spendableBalance),
+  });
+});
+
+router.post("/admin/points/redeem", requireStaff("staff"), async (req: TenantRequest, res) => {
+  if (!(await hammerPilotEnabled(req.tenantId))) {
+    return bad(res, "PILOT_NOT_AVAILABLE", "Points reward redemption is not available for this tenant.", 404);
+  }
+  const { memberId, rewardId, locationId, idempotencyKey } = req.body ?? {};
+  const rewards = Object.fromEntries(
+    rewardCatalog.map(({ id, name, points }) => [id, { name, points }]),
+  ) as Record<string, { name: string; points: number }>;
+  const reward = typeof rewardId === "string" ? rewards[rewardId] : undefined;
+  if (typeof memberId !== "string" || !reward || typeof locationId !== "string" ||
+      typeof idempotencyKey !== "string" || idempotencyKey.trim().length < 8 ||
+      idempotencyKey.length > 128) {
+    return bad(res, "INVALID_REDEMPTION", "memberId, rewardId, locationId, and idempotencyKey are required.");
+  }
+  const fp = fingerprint({ memberId, rewardId, locationId });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+      `${req.tenantId}:${idempotencyKey}`,
+    ]);
+    const member = (await client.query(
+      "SELECT id FROM members WHERE id=$1 AND tenant_id=$2 AND status='active'",
+      [memberId, req.tenantId],
+    )).rows[0];
+    if (!member) { await client.query("ROLLBACK"); return bad(res, "MEMBER_NOT_FOUND", "Member was not found.", 404); }
+    const location = (await client.query(
+      "SELECT id FROM locations WHERE id=$1 AND tenant_id=$2 AND active=true",
+      [locationId, req.tenantId],
+    )).rows[0];
+    if (!location) { await client.query("ROLLBACK"); return bad(res, "INVALID_LOCATION", "An active tenant location is required."); }
+    await client.query(
+      "INSERT INTO shift4_ledgers(tenant_id,state) VALUES($1,$2) ON CONFLICT DO NOTHING",
+      [req.tenantId, emptyState],
+    );
+    const prior = (await client.query(
+      "SELECT * FROM purchase_point_redemptions WHERE tenant_id=$1 AND idempotency_key=$2",
+      [req.tenantId, idempotencyKey],
+    )).rows[0];
+    if (prior) {
+      if (prior.fingerprint !== fp) { await client.query("ROLLBACK"); return bad(res, "IDEMPOTENCY_CONFLICT", "Idempotency key was already used.", 409); }
+      const priorLedger = (await client.query("SELECT state FROM shift4_ledgers WHERE tenant_id=$1", [req.tenantId])).rows[0]?.state;
+      const priorKey = JSON.stringify([req.tenantId, memberId]);
+      const priorUnits = (priorLedger?.balances ?? []).find((item: any[]) => item[0] === priorKey)?.[1] ?? 0;
+      await client.query("COMMIT");
+      return res.json({ id: prior.id, rewardId: prior.reward_id, points: prior.points, spendableBalance: Number(priorUnits) / 100 });
+    }
+    const ledger = (await client.query(
+      "SELECT state FROM shift4_ledgers WHERE tenant_id=$1 FOR UPDATE", [req.tenantId],
+    )).rows[0];
+    const state = ledger.state;
+    const key = JSON.stringify([req.tenantId, memberId]);
+    const index = state.balances.findIndex((item: any[]) => item[0] === key);
+    const before = index < 0 ? 0 : Number(state.balances[index][1]);
+    const cost = reward.points * 100;
+    if (before < cost) { await client.query("ROLLBACK"); return bad(res, "INSUFFICIENT_POINTS", "Insufficient point balance.", 409); }
+    const after = before - cost;
+    if (index < 0) state.balances.push([key, after]); else state.balances[index][1] = after;
+    await client.query("UPDATE shift4_ledgers SET state=$2,updated_at=now() WHERE tenant_id=$1", [req.tenantId, state]);
+    const inserted = (await client.query(
+      `INSERT INTO purchase_point_redemptions
+       (tenant_id,member_id,location_id,staff_user_id,reward_id,points,idempotency_key,fingerprint)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+      [req.tenantId, memberId, locationId, req.principal?.staffUserId, rewardId, reward.points, idempotencyKey, fp],
+    )).rows[0];
+    await client.query(
+      `INSERT INTO admin_audit_logs(tenant_id,staff_user_id,action,entity_type,entity_id,reason,details)
+       VALUES($1,$2,'purchase_points.redeemed','member',$3,$4,$5)`,
+      [req.tenantId, req.principal?.staffUserId, memberId, reward.name, { rewardId, points: reward.points, locationId }],
+    );
+    await client.query("COMMIT");
+    return res.json({ id: inserted.id, rewardId, reward: reward.name, points: reward.points, spendableBalance: after / 100 });
+  } catch {
+    await client.query("ROLLBACK");
+    return bad(res, "REDEMPTION_FAILED", "Unable to redeem reward.", 500);
+  } finally { client.release(); }
 });
 
 router.post("/admin/points/members/:memberId/adjustments", requireStaff("manager"), async (req: TenantRequest, res) => {
@@ -139,12 +267,26 @@ async function sandboxMutation(req: TenantRequest, res: any, action: string) {
       if (prior.fingerprint !== fp) { await client.query("ROLLBACK"); return bad(res, "IDEMPOTENCY_CONFLICT", "Idempotency key was already used.", 409); }
       await client.query("COMMIT"); return res.json({ status: "ok", points: member.points });
     }
+    if (action === "accrue") {
+      const sameOrder = (await client.query(
+        "SELECT * FROM pos_test_transactions WHERE tenant_id=$1 AND order_id=$2 AND action='accrue'",
+        [req.tenantId, body.orderId],
+      )).rows[0];
+      if (sameOrder) {
+        if (sameOrder.fingerprint !== fp) {
+          await client.query("ROLLBACK");
+          return bad(res, "ORDER_CONFLICT", "Sandbox order was already submitted with different values.", 409);
+        }
+        await client.query("COMMIT");
+        return res.json({ status: "ok", points: member.points, duplicate: true });
+      }
+    }
     let delta = action === "accrue" ? body.eligibleDollars : -body.points;
     if (action === "refund") {
       const original = (await client.query("SELECT * FROM pos_test_transactions WHERE tenant_id=$1 AND order_id=$2 AND action='accrue'", [req.tenantId, body.orderId])).rows[0];
       if (!original) { await client.query("ROLLBACK"); return bad(res, "ORDER_NOT_FOUND", "Sandbox order was not found.", 404); }
       const refunded = await client.query("SELECT 1 FROM pos_test_transactions WHERE tenant_id=$1 AND order_id=$2 AND action='refund'", [req.tenantId, body.orderId]);
-      if (refunded.rows[0]) { await client.query("COMMIT"); return res.json({ status: "ok", points: member.points }); }
+      if (refunded.rows[0]) { await client.query("COMMIT"); return res.json({ status: "ok", points: member.points, duplicate: true }); }
       delta = -original.delta_points;
       const redemptions = (await client.query("SELECT COALESCE(sum(-delta_points),0) AS points FROM pos_test_transactions WHERE tenant_id=$1 AND member_id=$2 AND action='redeem' AND order_id=$3", [req.tenantId, member.id, body.orderId])).rows[0].points;
       delta += Number(redemptions);
