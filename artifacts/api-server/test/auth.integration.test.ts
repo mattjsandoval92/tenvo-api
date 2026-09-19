@@ -220,6 +220,35 @@ describe("member authentication tenant isolation", () => {
     }
   });
 
+  it("keeps SMS hidden when a Verify service exists but provider readiness is not approved", async () => {
+    const previousServiceSid = process.env.TWILIO_VERIFY_SERVICE_SID;
+    const previousReady = process.env.TWILIO_SMS_READY;
+    process.env.TWILIO_VERIFY_SERVICE_SID = "VA_test_service";
+    delete process.env.TWILIO_SMS_READY;
+    try {
+      const methods = await request(app)
+        .get("/api/auth/methods")
+        .set("X-Tenant-Id", tenantOneId);
+      expect(methods.status).toBe(200);
+      expect(methods.body).toEqual({
+        email: { available: true },
+        sms: { available: false },
+      });
+
+      const requestCode = await request(app)
+        .post("/api/auth/phone/request-code")
+        .set("X-Tenant-Id", tenantOneId)
+        .send({ phone: "+14155550199" });
+      expect(requestCode.status).toBe(503);
+      expect(requestCode.body.error).toBe("SMS_NOT_CONFIGURED");
+    } finally {
+      if (previousServiceSid === undefined) delete process.env.TWILIO_VERIFY_SERVICE_SID;
+      else process.env.TWILIO_VERIFY_SERVICE_SID = previousServiceSid;
+      if (previousReady === undefined) delete process.env.TWILIO_SMS_READY;
+      else process.env.TWILIO_SMS_READY = previousReady;
+    }
+  });
+
   it("mounts public slug resolution only on the public tenant route", async () => {
     const publicResponse = await request(app).get(`/api/tenant/${tenantOne.slug}`);
     expect(publicResponse.status).toBe(200);

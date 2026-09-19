@@ -30,7 +30,13 @@ export function setMemberSmsVerifierForTests(verifier?: MemberSmsVerifier): void
 }
 
 export function isMemberSmsConfigured(): boolean {
-  return Boolean(testVerifier || process.env.TWILIO_VERIFY_SERVICE_SID);
+  return Boolean(
+    testVerifier ||
+      (
+        process.env.TWILIO_VERIFY_SERVICE_SID &&
+        process.env.TWILIO_SMS_READY === "true"
+      ),
+  );
 }
 
 function twilioVerifier(): MemberSmsVerifier {
