@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build as esbuild } from "esbuild";
 import esbuildPluginPino from "esbuild-plugin-pino";
-import { rm } from "node:fs/promises";
+import { copyFile, rm } from "node:fs/promises";
 import { build as viteBuild } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -15,6 +15,22 @@ const artifactDir = path.dirname(fileURLToPath(import.meta.url));
 async function buildAll() {
   const distDir = path.resolve(artifactDir, "dist");
   await rm(distDir, { recursive: true, force: true });
+  await viteBuild({
+    root: path.resolve(artifactDir, "site"),
+    base: "/",
+    build: {
+      outDir: path.resolve(distDir, "site"),
+      emptyOutDir: false,
+    },
+  });
+  await Promise.all(
+    ["robots.txt", "sitemap.xml"].map((file) =>
+      copyFile(
+        path.resolve(artifactDir, "site", file),
+        path.resolve(distDir, "site", file),
+      ),
+    ),
+  );
   await viteBuild({
     root: path.resolve(artifactDir, "admin"),
     base: "/admin/",

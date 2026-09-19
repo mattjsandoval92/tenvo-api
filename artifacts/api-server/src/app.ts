@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 
 const app: Express = express();
 const adminDist = path.join(path.dirname(fileURLToPath(import.meta.url)), "admin");
+const siteDist = path.join(path.dirname(fileURLToPath(import.meta.url)), "site");
 
 app.set("trust proxy", 1);
 
@@ -200,6 +201,13 @@ app.use(
 );
 
 app.use("/api", router);
+
+// Keep the public marketing site behind the API and admin route boundaries so
+// root assets can never shadow authenticated or integration endpoints.
+app.use(express.static(siteDist, { index: false }));
+app.get("/", (_req, res) => {
+  res.sendFile(path.join(siteDist, "index.html"));
+});
 
 app.use(
   (
