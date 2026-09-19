@@ -115,9 +115,14 @@ describe.skipIf(!enabled)("connected member milestone", () => {
 
   it("normalizes profile and exposes the member in overview", async () => {
     const patch = await request(app).patch("/api/me/profile")
-      .set("Authorization", `Bearer ${memberToken}`).send({ name: "  Ada Member  " });
+      .set("Authorization", `Bearer ${memberToken}`).send({ name: "  Ada Member  ", phone: "(415) 555-0101" });
     expect(patch.status).toBe(200);
-    expect(patch.body.member).toMatchObject({ name: "Ada Member", phone: null, profileComplete: false });
+    expect(patch.body.member).toMatchObject({
+      name: "Ada Member",
+      phone,
+      phoneVerified: false,
+      profileComplete: true,
+    });
     await request(app).post("/api/me/phone/request-code")
       .set("Authorization", `Bearer ${memberToken}`).send({ phone }).expect(200);
     const linked = await request(app).post("/api/me/phone/verify-code")

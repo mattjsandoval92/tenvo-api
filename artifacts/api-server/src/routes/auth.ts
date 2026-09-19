@@ -261,7 +261,7 @@ router.patch("/me/profile", requireMember, async (req: AuthenticatedMemberReques
   }
   const keys = Object.keys(body);
   if (!keys.length || keys.some((key) => key !== "name" && key !== "phone")) {
-    res.status(400).json({ error: "INVALID_PROFILE", message: "Only name may be updated directly; use phone verification to link a phone." });
+    res.status(400).json({ error: "INVALID_PROFILE", message: "Only name and an unverified contact phone may be updated directly." });
     return;
   }
   const update: { name?: string; phone?: string } = {};
@@ -278,13 +278,35 @@ router.patch("/me/profile", requireMember, async (req: AuthenticatedMemberReques
     update.name = name;
   }
   if (Object.hasOwn(body, "phone")) {
-    res.status(400).json({
-      error: "PHONE_VERIFICATION_REQUIRED",
-      message: "Use the authenticated phone verification flow to update a phone number.",
-    });
-    return;
+    const phone = normalizeMemberPhone(body.phone);
+    if (!phone) {
+      res.status(400).json({ error: "INVALID_PHONE", message: "Phone must be a valid 10 or 11 digit number." });
+      return;
+    }
+    update.phone = phone;
   }
   const outcome = await db.transaction(async (tx) => {
+    const [current] = await tx
+      .select()
+      .from(members)
+      .where(and(eq(members.id, req.memberId!), eq(members.tenantId, req.tenantId!)))
+      .limit(1)
+      .for("update");
+    if (!current) return { updated: undefined };
+    if (
+      update.phone &&
+      current.phoneVerifiedAt &&
+      normalizeMemberPhone(current.phone) !== update.phone
+    ) {
+      return { updated: undefined, phoneVerificationRequired: true as const };
+    }
+    if (
+      update.phone &&
+      current.phoneVerifiedAt &&
+      normalizeMemberPhone(current.phone) === update.phone
+    ) {
+      delete update.phone;
+    }
     const [updated] = await tx
       .update(members)
       .set({ ...update, updatedAt: new Date() })
@@ -292,6 +314,13 @@ router.patch("/me/profile", requireMember, async (req: AuthenticatedMemberReques
       .returning();
     return { updated };
   });
+  if (outcome.phoneVerificationRequired) {
+    res.status(400).json({
+      error: "PHONE_VERIFICATION_REQUIRED",
+      message: "Use the authenticated phone verification flow to change a verified phone number.",
+    });
+    return;
+  }
   const updated = outcome.updated;
   if (!updated) {
     res.status(404).json({ error: "MEMBER_NOT_FOUND", message: "Member profile was not found." });
