@@ -103,7 +103,7 @@ export async function checkTenvoTwilioVerifyReadiness(): Promise<TenvoTwilioRead
   }
 }
 
-function twilioVerifier(): MemberSmsVerifier {
+export function createTenvoTwilioVerifier(): MemberSmsVerifier {
   const request = async (path: string, body: URLSearchParams) => {
     const result = await tenvoTwilioRequest(path, {
       method: "POST",
@@ -131,7 +131,7 @@ function twilioVerifier(): MemberSmsVerifier {
 }
 
 function verifier(): MemberSmsVerifier {
-  return testVerifier ?? twilioVerifier();
+  return testVerifier ?? createTenvoTwilioVerifier();
 }
 
 async function consumeRateLimit(

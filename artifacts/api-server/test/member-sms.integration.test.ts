@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { and, eq, like, or } from "drizzle-orm";
+import { and, eq, like, or, sql } from "drizzle-orm";
 import { db } from "@workspace/db";
 import {
   authRateLimits,
@@ -30,6 +30,7 @@ const lockedPhone = "+14155550124";
 const throttlePhone = "+14155550125";
 const providerFailurePhone = "+14155550126";
 const claimRacePhone = "+14155550127";
+const sharedTenantPhone = "+14155550188";
 const ip = `192.0.2.${(Number.parseInt(suffix.slice(0, 2), 16) % 200) + 1}`;
 
 describe.skipIf(!enabled)("member SMS verification", () => {
@@ -40,10 +41,14 @@ describe.skipIf(!enabled)("member SMS verification", () => {
   let failStart = false;
   let failCheck = false;
   const emailCodes = new Map<string, string>();
+  const startedPhones: string[] = [];
+  let preservedMembershipId = "";
+  let preservedEntitlementId = "";
 
   const smsVerifier: MemberSmsVerifier = {
-    async start() {
+    async start(phone) {
       if (failStart) throw new Error("synthetic provider start failure");
+      startedPhones.push(phone);
       return { sid: `VE${randomUUID().replaceAll("-", "")}` };
     },
     async check(_phone, code) {
@@ -52,19 +57,23 @@ describe.skipIf(!enabled)("member SMS verification", () => {
     },
   };
 
-  async function emailLogin(): Promise<string> {
+  async function emailLogin(
+    targetTenant = tenantId,
+    address = email,
+    forwarded = `${ip}-email`,
+  ): Promise<string> {
     await request(app)
       .post("/api/auth/request-code")
-      .set("X-Tenant-Id", tenantId)
-      .set("X-Forwarded-For", `${ip}-email`)
-      .send({ email })
+      .set("X-Tenant-Id", targetTenant)
+      .set("X-Forwarded-For", forwarded)
+      .send({ email: address })
       .expect(200);
-    const code = emailCodes.get(email);
+    const code = emailCodes.get(address);
     expect(code).toMatch(/^\d{6}$/);
     const response = await request(app)
       .post("/api/auth/verify-code")
-      .set("X-Tenant-Id", tenantId)
-      .send({ email, code })
+      .set("X-Tenant-Id", targetTenant)
+      .send({ email: address, code })
       .expect(200);
     return response.body.token as string;
   }
@@ -121,6 +130,53 @@ describe.skipIf(!enabled)("member SMS verification", () => {
       .returning();
     existingMemberId = member!.id;
     existingToken = await emailLogin();
+    const preserved = await db.execute(sql`
+      WITH inserted_plan AS (
+        INSERT INTO plans (
+          tenant_id, name, price_cents, billing_cadence, benefits
+        ) VALUES (
+          ${tenantId}, ${`Preserved plan ${suffix}`}, 2500, 'monthly',
+          ${JSON.stringify([{ key: "visit", type: "countable", quantity: 4, period: "monthly" }])}::jsonb
+        )
+        RETURNING id
+      ), inserted_membership AS (
+        INSERT INTO memberships (
+          tenant_id, member_id, plan_id, status, payment_source,
+          current_period_start, current_period_end, consecutive_periods
+        )
+        SELECT
+          ${tenantId}, ${existingMemberId}, id, 'active', 'pos',
+          now() - interval '2 days', now() + interval '28 days', 3
+        FROM inserted_plan
+        RETURNING id
+      )
+      INSERT INTO entitlements (
+        tenant_id, membership_id, period_start, period_end, balances, version
+      )
+      SELECT
+        ${tenantId}, id, now() - interval '2 days', now() + interval '28 days',
+        ${JSON.stringify({ visit: { remaining: 3, used: 1 } })}::jsonb, 7
+      FROM inserted_membership
+      RETURNING id, membership_id
+    `);
+    const preservedRow = preserved.rows[0] as {
+      id: string;
+      membership_id: string;
+    };
+    preservedEntitlementId = preservedRow.id;
+    preservedMembershipId = preservedRow.membership_id;
+    await db.execute(sql`
+      INSERT INTO shift4_ledgers (tenant_id, state)
+      VALUES (
+        ${tenantId},
+        ${JSON.stringify({
+          version: 1,
+          balances: [[JSON.stringify([tenantId, existingMemberId]), 4200]],
+          offers: [],
+          purchases: [],
+        })}::jsonb
+      )
+    `);
   }, 30_000);
 
   afterAll(async () => {
@@ -135,6 +191,10 @@ describe.skipIf(!enabled)("member SMS verification", () => {
       ),
     );
     if (tenantId) {
+      await db.execute(sql`
+        DELETE FROM shift4_ledgers
+        WHERE tenant_id IN (${tenantId}, ${otherTenantId})
+      `);
       await db.delete(tenants).where(eq(tenants.id, tenantId));
       await db.delete(tenants).where(eq(tenants.id, otherTenantId));
     }
@@ -187,6 +247,109 @@ describe.skipIf(!enabled)("member SMS verification", () => {
     );
     expect(login.status).toBe(200);
     expect(login.body.member.id).toBe(existingMemberId);
+    const points = await request(app)
+      .get("/api/member/points")
+      .set("Authorization", `Bearer ${login.body.token}`)
+      .expect(200);
+    expect(points.body.balance).toBe(42);
+    const preserved = await db.execute(sql`
+      SELECT
+        m.id AS member_id,
+        ms.id AS membership_id,
+        ms.status::text AS membership_status,
+        ms.consecutive_periods,
+        e.id AS entitlement_id,
+        e.balances,
+        e.version,
+        l.state
+      FROM members m
+      JOIN memberships ms ON ms.member_id = m.id AND ms.tenant_id = m.tenant_id
+      JOIN entitlements e ON e.membership_id = ms.id AND e.tenant_id = m.tenant_id
+      JOIN shift4_ledgers l ON l.tenant_id = m.tenant_id
+      WHERE m.id = ${existingMemberId}
+        AND m.tenant_id = ${tenantId}
+    `);
+    expect(preserved.rows).toHaveLength(1);
+    expect(preserved.rows[0]).toMatchObject({
+      member_id: existingMemberId,
+      membership_id: preservedMembershipId,
+      membership_status: "active",
+      consecutive_periods: 3,
+      entitlement_id: preservedEntitlementId,
+      balances: { visit: { remaining: 3, used: 1 } },
+      version: 7,
+    });
+  });
+
+  it("normalizes SMS inputs, rejects malformed phones, and scopes uniqueness by tenant", async () => {
+    const firstEmail = `shared-first-${suffix}@example.test`;
+    const secondEmail = `shared-second-${suffix}@example.test`;
+    const duplicateEmail = `shared-duplicate-${suffix}@example.test`;
+    const [firstToken, secondToken, duplicateToken] = await Promise.all([
+      emailLogin(tenantId, firstEmail, `${ip}-shared-first-email`),
+      emailLogin(otherTenantId, secondEmail, `${ip}-shared-second-email`),
+      emailLogin(tenantId, duplicateEmail, `${ip}-shared-duplicate-email`),
+    ]);
+    const beforeStarts = startedPhones.length;
+
+    await request(app)
+      .post("/api/me/phone/request-code")
+      .set("Authorization", `Bearer ${firstToken}`)
+      .set("X-Forwarded-For", `${ip}-shared-first`)
+      .send({ phone: "(415) 555-0188" })
+      .expect(200);
+    await request(app)
+      .post("/api/me/phone/verify-code")
+      .set("Authorization", `Bearer ${firstToken}`)
+      .set("X-Forwarded-For", `${ip}-shared-first`)
+      .send({ phone: sharedTenantPhone, code: passwordlessCode })
+      .expect(200);
+
+    await request(app)
+      .post("/api/me/phone/request-code")
+      .set("Authorization", `Bearer ${secondToken}`)
+      .set("X-Forwarded-For", `${ip}-shared-second`)
+      .send({ phone: sharedTenantPhone })
+      .expect(200);
+    await request(app)
+      .post("/api/me/phone/verify-code")
+      .set("Authorization", `Bearer ${secondToken}`)
+      .set("X-Forwarded-For", `${ip}-shared-second`)
+      .send({ phone: "1-415-555-0188", code: passwordlessCode })
+      .expect(200);
+
+    await request(app)
+      .post("/api/me/phone/request-code")
+      .set("Authorization", `Bearer ${duplicateToken}`)
+      .set("X-Forwarded-For", `${ip}-shared-duplicate`)
+      .send({ phone: "415.555.0188" })
+      .expect(200);
+    const duplicate = await request(app)
+      .post("/api/me/phone/verify-code")
+      .set("Authorization", `Bearer ${duplicateToken}`)
+      .set("X-Forwarded-For", `${ip}-shared-duplicate`)
+      .send({ phone: sharedTenantPhone, code: passwordlessCode });
+    expect(duplicate.status).toBe(409);
+    expect(duplicate.body.error).toBe("PHONE_IN_USE");
+
+    expect(startedPhones.slice(beforeStarts)).toEqual([
+      sharedTenantPhone,
+      sharedTenantPhone,
+      sharedTenantPhone,
+    ]);
+
+    for (const phone of ["not-phone", "+44 20 7946 0958", "41555"]) {
+      await request(app)
+        .post("/api/auth/phone/request-code")
+        .set("X-Tenant-Id", tenantId)
+        .send({ phone })
+        .expect(400);
+      await request(app)
+        .post("/api/auth/phone/verify-code")
+        .set("X-Tenant-Id", tenantId)
+        .send({ phone, code: passwordlessCode })
+        .expect(400);
+    }
   });
 
   it("creates a phone-only member without fabricating an email and prevents code reuse", async () => {
