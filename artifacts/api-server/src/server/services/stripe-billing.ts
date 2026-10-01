@@ -2,12 +2,64 @@ import Stripe from "stripe";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { absoluteUrl } from "../../config/base-urls";
-import { issueEntitlement, rollPeriod } from "./entitlements";
+import { issueEntitlement } from "./entitlements";
 import { getStripeClient } from "../stripe-client";
+import { TAPPASS_CONNECTED_TEST_ACCOUNT_ID } from "../stripe-client";
 
 type Executor = Pick<typeof db, "execute">;
-type StripeClient = Pick<Stripe, "accounts" | "accountLinks" | "checkout" | "subscriptions">;
+export type StripeBillingClient = Pick<
+  Stripe,
+  "accounts" | "accountLinks" | "checkout" | "prices" | "subscriptions"
+>;
 type Metadata = Record<string, string>;
+type MembershipIdentity = {
+  tenant_id: string;
+  tenant_slug: string;
+  member_id: string;
+  plan_id: string;
+  plan_name: string;
+  operating_mode: "loyalty" | "club";
+  program: "loyalty" | "club";
+  price_cents: number;
+  billing_cadence: "monthly" | "annual";
+  stripe_price_id: string | null;
+};
+
+const hammerPaidProducts: Record<string, string> = {
+  "Mug Club (Paid)": "prod_VMar6oRCYxm91b",
+  "Burger Club (Paid)": "prod_VMarNhKJl1hlKV",
+  "Hammer Head VIP (Paid)": "prod_VMasW7pG3DTwGT",
+};
+type ConnectedAccountProperties = {
+  id?: string;
+  type?: string;
+  deleted?: boolean | void;
+  details_submitted?: boolean;
+  charges_enabled?: boolean;
+  payouts_enabled?: boolean;
+  metadata?: Record<string, string>;
+  controller?: {
+    losses?: { payments?: string };
+    fees?: { payer?: string };
+    stripe_dashboard?: { type?: string };
+    requirement_collection?: string;
+  };
+};
+type SubscriptionMembership = {
+  id: string;
+  tenant_id: string;
+  member_id: string;
+  plan_id: string;
+  stripe_price_id: string | null;
+  stripe_paid_event_created_at: Date | string | null;
+  stripe_status_event_created_at: Date | string | null;
+  stripe_subscription_event_created_at: Date | string | null;
+  current_period_start: Date | string;
+  current_period_end: Date | string;
+  stripe_last_paid_invoice_id: string | null;
+  cancel_at_period_end: boolean;
+  status: string;
+};
 type FreeSubscriptionResult = {
   membership: Record<string, unknown>;
   entitlement: Record<string, unknown>;
@@ -25,27 +77,38 @@ function subscriptionId(value: unknown): string | undefined {
   return undefined;
 }
 
-function subscriptionPeriod(subscription: Stripe.Subscription): {
-  start: Date;
-  end: Date;
-} {
-  const item = subscription.items.data[0] as Stripe.SubscriptionItem | undefined;
-  const raw = subscription as Stripe.Subscription & {
-    current_period_start?: number;
-    current_period_end?: number;
-  };
-  const start = item?.current_period_start ?? raw.current_period_start;
-  const end = item?.current_period_end ?? raw.current_period_end;
-  if (!start || !end) throw new Error("Stripe subscription period is missing.");
-  return { start: toDate(start), end: toDate(end) };
+function approvedHammerProduct(planName: string, tenantSlug: string): string | undefined {
+  return tenantSlug === "hammer-burger" ? hammerPaidProducts[planName] : undefined;
 }
 
-function invoicePeriod(invoice: Stripe.Invoice): { start: Date; end: Date } | undefined {
-  const recurringLine = invoice.lines.data.find(
-    (line) => line.period?.start && line.period?.end,
+function invoiceLinePriceId(line: Stripe.InvoiceLineItem): string | undefined {
+  const raw = line as unknown as {
+    price?: unknown;
+    pricing?: { price_details?: { price?: unknown } };
+  };
+  const legacyPrice = raw.price;
+  if (typeof legacyPrice === "string") return legacyPrice;
+  if (
+    legacyPrice &&
+    typeof legacyPrice === "object" &&
+    "id" in legacyPrice &&
+    typeof legacyPrice.id === "string"
+  ) {
+    return legacyPrice.id;
+  }
+  const details = raw.pricing?.price_details;
+  return subscriptionId(details?.price);
+}
+
+function paidInvoicePeriod(
+  invoice: Stripe.Invoice,
+  priceId: string,
+): { start: Date; end: Date } | undefined {
+  const line = invoice.lines.data.find(
+    (item) => invoiceLinePriceId(item) === priceId && item.period?.start && item.period?.end,
   );
-  return recurringLine?.period
-    ? { start: toDate(recurringLine.period.start), end: toDate(recurringLine.period.end) }
+  return line?.period
+    ? { start: toDate(line.period.start), end: toDate(line.period.end) }
     : undefined;
 }
 
@@ -58,28 +121,146 @@ function invoiceSubscriptionId(invoice: Stripe.Invoice): string | undefined {
   return details ? subscriptionId(details.subscription) : undefined;
 }
 
+function assertBillingTestRuntime(operation: "checkout" | "connect"): void {
+  if (
+    process.env.NODE_ENV === "development" &&
+    process.env.STRIPE_BILLING_TEST_MODE !== "true"
+  ) {
+    throw new BillingRequestError(
+      "STRIPE_TEST_MODE_REQUIRED",
+      `Set STRIPE_BILLING_TEST_MODE=true to use Stripe ${operation} in development.`,
+      503,
+    );
+  }
+}
+
+export function buildStandardConnectAccountCreateParams(
+  tenantId: string,
+): Stripe.AccountCreateParams {
+  // Standard Connect accounts map to full Dashboard access, account-paid Stripe
+  // fees, and Stripe payment-loss liability. Billing never adds platform fees.
+  return { type: "standard", metadata: { tenantId } };
+}
+
+export async function createStandardConnectAccount(
+  tenantId: string,
+  stripe: StripeBillingClient,
+): Promise<Stripe.Account> {
+  assertBillingTestRuntime("connect");
+  const account = await stripe.accounts.create(
+    buildStandardConnectAccountCreateParams(tenantId),
+  );
+  if (
+    !isDirectChargeAccountCompatible(
+      account as ConnectedAccountProperties,
+      tenantId,
+    )
+  ) {
+    throw new BillingRequestError(
+      "STRIPE_ACCOUNT_INCOMPATIBLE",
+      "Stripe did not create a Standard-compatible direct-charge account.",
+      502,
+    );
+  }
+  return account;
+}
+
+/**
+ * Standard accounts use direct charges, pay their own Stripe fees, have full
+ * Dashboard access, and leave payment negative-balance liability with Stripe.
+ * Controller properties are checked too, including for legacy Standard accounts.
+ */
+export function isDirectChargeAccountCompatible(
+  account: ConnectedAccountProperties,
+  expectedTenantId?: string,
+): boolean {
+  const controller = account.controller;
+  return (
+    account.deleted !== true &&
+    (!expectedTenantId ||
+      account.metadata?.tenantId === expectedTenantId ||
+      // The explicitly selected TapPass test merchant is associated with its
+      // tenant in our database. Do not mutate its Stripe metadata merely to
+      // satisfy Tenvo's internally-owned tenant mapping.
+      account.id === TAPPASS_CONNECTED_TEST_ACCOUNT_ID) &&
+    (account.type === "standard" || Boolean(controller)) &&
+    controller?.losses?.payments === "stripe" &&
+    controller.fees?.payer === "account" &&
+    controller.stripe_dashboard?.type === "full" &&
+    controller.requirement_collection === "stripe"
+  );
+}
+
+export function buildDirectChargeCheckoutParams(input: {
+  tenantId: string;
+  memberId: string;
+  planId: string;
+  stripePriceId: string;
+  returnState?: string;
+}): Stripe.Checkout.SessionCreateParams {
+  const metadata = {
+    tenantId: input.tenantId,
+    memberId: input.memberId,
+    planId: input.planId,
+  };
+  const checkoutUrl = (checkout: "return" | "cancelled") => {
+    const query = new URLSearchParams({ member: "1", checkout });
+    if (input.returnState) query.set("return_state", input.returnState);
+    return absoluteUrl("admin", `/admin?${query.toString()}`);
+  };
+  return {
+    mode: "subscription",
+    line_items: [{ price: input.stripePriceId, quantity: 1 }],
+    success_url: checkoutUrl("return"),
+    cancel_url: checkoutUrl("cancelled"),
+    metadata,
+    subscription_data: { metadata },
+  };
+}
+
+export async function createDirectChargeCheckoutSession(
+  stripe: StripeBillingClient,
+  input: {
+    tenantId: string;
+    memberId: string;
+    planId: string;
+    stripePriceId: string;
+    stripeAccountId: string;
+    returnState?: string;
+  },
+): Promise<Stripe.Checkout.Session> {
+  assertBillingTestRuntime("checkout");
+  assertSelectedTapPassMerchantAccount(input.stripeAccountId);
+  return stripe.checkout.sessions.create(
+    buildDirectChargeCheckoutParams(input),
+    { stripeAccount: input.stripeAccountId },
+  );
+}
+
+export function assertSelectedTapPassMerchantAccount(accountId: string): void {
+  if (accountId !== TAPPASS_CONNECTED_TEST_ACCOUNT_ID) {
+    throw new BillingRequestError("TAPPASS_MERCHANT_ACCOUNT_MISMATCH",
+      "Sandbox billing is restricted to the selected TapPass test merchant. No other account was changed.", 409);
+  }
+}
+
 async function tenantForAccount(
   tx: Executor,
-  stripeAccountId: string | undefined,
+  stripeAccountId: string,
 ): Promise<{ id: string } | undefined> {
-  if (!stripeAccountId) return undefined;
   const result = await tx.execute(sql`
     SELECT id FROM tenants
     WHERE stripe_account_id = ${stripeAccountId}
-      AND stripe_onboarding_complete = true
     LIMIT 1
   `);
   return rows<{ id: string }>(result)[0];
 }
 
-async function upsertMembershipFromSubscription(
+async function membershipIdentity(
   tx: Executor,
   stripeAccountId: string,
-  subscription: Stripe.Subscription,
-  status: "active" | "past_due" | "canceled",
-  eventCreatedAt: Date,
-): Promise<{ id: string; tenant_id: string }> {
-  const metadata = subscription.metadata as Metadata;
+  metadata: Metadata,
+): Promise<MembershipIdentity> {
   const tenant = await tenantForAccount(tx, stripeAccountId);
   if (
     !tenant ||
@@ -87,58 +268,85 @@ async function upsertMembershipFromSubscription(
     !metadata.memberId ||
     !metadata.planId
   ) {
-    throw new Error("Stripe subscription metadata does not match a connected tenant.");
+    throw new Error("Stripe subscription metadata does not match its connected tenant.");
   }
-  const period = subscriptionPeriod(subscription);
   const result = await tx.execute(sql`
-    INSERT INTO memberships (
-      tenant_id, member_id, plan_id, status, payment_source,
-      external_subscription_id, current_period_start, current_period_end,
-      next_billing_date, canceled_at, consecutive_periods, stripe_event_created_at
-    )
     SELECT
-      ${tenant.id}, m.id, p.id, ${status}::membership_status, 'stripe',
-      ${subscription.id}, ${period.start}, ${period.end},
-      ${status === "active" ? period.end : null},
-      ${status === "canceled" ? new Date() : null},
-      1, ${eventCreatedAt}
-    FROM members m
-    JOIN plans p ON p.id = ${metadata.planId} AND p.tenant_id = m.tenant_id
-    WHERE m.id = ${metadata.memberId} AND m.tenant_id = ${tenant.id}
-    ON CONFLICT (external_subscription_id) DO UPDATE SET
-      status = EXCLUDED.status,
-      current_period_start = EXCLUDED.current_period_start,
-      current_period_end = EXCLUDED.current_period_end,
-      next_billing_date = EXCLUDED.next_billing_date,
-      canceled_at = EXCLUDED.canceled_at,
-      stripe_event_created_at = EXCLUDED.stripe_event_created_at,
-      updated_at = now()
-    WHERE memberships.stripe_event_created_at IS NULL
-       OR memberships.stripe_event_created_at <= EXCLUDED.stripe_event_created_at
-    RETURNING id, tenant_id
+      t.id AS tenant_id, m.id AS member_id, p.id AS plan_id,
+      t.slug AS tenant_slug, p.name AS plan_name,
+      t.operating_mode, p.program, p.price_cents, p.billing_cadence,
+      p.stripe_price_id
+    FROM tenants t
+    JOIN members m ON m.tenant_id = t.id AND m.id = ${metadata.memberId}
+    JOIN plans p ON p.tenant_id = t.id AND p.id = ${metadata.planId}
+    WHERE t.id = ${tenant.id} AND t.stripe_account_id = ${stripeAccountId}
+    LIMIT 1
   `);
-  let membership = rows<{ id: string; tenant_id: string }>(result)[0];
-  if (!membership) {
-    const existing = await tx.execute(sql`
-      SELECT m.id, m.tenant_id
-      FROM memberships m
-      JOIN tenants t ON t.id = m.tenant_id
-      WHERE m.external_subscription_id = ${subscription.id}
-        AND t.stripe_account_id = ${stripeAccountId}
-      LIMIT 1
-    `);
-    membership = rows<{ id: string; tenant_id: string }>(existing)[0];
-    if (!membership) throw new Error("Stripe membership identity is invalid.");
-    return membership;
+  const identity = rows<MembershipIdentity>(result)[0];
+  if (!identity) {
+    throw new Error("Stripe subscription metadata does not match a connected plan.");
   }
-  if (status === "active") {
-    await issueEntitlement(tx, membership.tenant_id, membership.id);
+  return identity;
+}
+
+function subscriptionPriceId(subscription: Stripe.Subscription): string | undefined {
+  const price = subscription.items.data[0]?.price;
+  return typeof price === "string" ? price : price?.id;
+}
+
+async function validateStripePrice(
+  stripe: StripeBillingClient,
+  stripeAccountId: string,
+  stripePriceId: string,
+  plan: Pick<MembershipIdentity, "price_cents" | "billing_cadence">,
+  options: {
+    requireActive?: boolean;
+    requirePlanAmount?: boolean;
+    expectedProductId?: string;
+  } = {},
+): Promise<Stripe.Price> {
+  const price = await stripe.prices.retrieve(
+    stripePriceId,
+    {},
+    { stripeAccount: stripeAccountId },
+  );
+  const recurring = price.recurring;
+  const priceProductId =
+    typeof price.product === "string"
+      ? price.product
+      : price.product && typeof price.product === "object"
+        ? price.product.id
+        : undefined;
+  const cadenceMatches =
+    plan.billing_cadence === "monthly"
+      ? recurring?.interval === "month" && recurring.interval_count === 1
+      : (recurring?.interval === "year" && recurring.interval_count === 1) ||
+        (recurring?.interval === "month" && recurring.interval_count === 12);
+  // Plans currently store integer USD cents. Do not silently accept a price
+  // from another currency or a one-time price in a subscription plan.
+  if (
+    (options.requireActive !== false && !price.active) ||
+    (options.requirePlanAmount !== false &&
+      price.unit_amount !== plan.price_cents) ||
+    price.unit_amount === null ||
+    price.unit_amount <= 0 ||
+    price.currency.toLowerCase() !== "usd" ||
+    (options.expectedProductId !== undefined &&
+      priceProductId !== options.expectedProductId) ||
+    !recurring ||
+    !cadenceMatches
+  ) {
+    throw new BillingRequestError(
+      "STRIPE_PRICE_MISMATCH",
+      "The connected Stripe price does not match this paid plan.",
+      409,
+    );
   }
-  return membership;
+  return price;
 }
 
 async function retrieveSubscription(
-  stripe: StripeClient,
+  stripe: StripeBillingClient,
   stripeAccountId: string,
   id: string,
 ): Promise<Stripe.Subscription> {
@@ -147,26 +355,38 @@ async function retrieveSubscription(
 
 export async function createConnectAccountLink(
   tenantId: string,
-  stripe: StripeClient,
+  stripe: StripeBillingClient,
 ): Promise<{ url: string; accountId: string }> {
+  assertBillingTestRuntime("connect");
   const tenantResult = await db.execute(sql`
     SELECT stripe_account_id FROM tenants WHERE id = ${tenantId} LIMIT 1
   `);
   const tenant = rows<{ stripe_account_id: string | null }>(tenantResult)[0];
-  if (!tenant) throw new Error("Tenant not found.");
+  if (!tenant) throw new BillingRequestError("TENANT_NOT_FOUND", "Tenant not found.", 404);
 
   let accountId = tenant.stripe_account_id;
-  if (!accountId) {
-    const account = await stripe.accounts.create({
-      type: "standard",
-      metadata: { tenantId },
-    });
+  if (accountId) {
+    const account = await stripe.accounts.retrieve(accountId);
+    if (
+      !isDirectChargeAccountCompatible(
+        account as ConnectedAccountProperties,
+        tenantId,
+      )
+    ) {
+      throw new BillingRequestError(
+        "STRIPE_ACCOUNT_INCOMPATIBLE",
+        "The connected account must be a Standard-compatible direct-charge account.",
+        409,
+      );
+    }
+  } else {
+    const account = await createStandardConnectAccount(tenantId, stripe);
     accountId = account.id;
     await db.execute(sql`
       UPDATE tenants
       SET stripe_account_id = ${accountId}, stripe_onboarding_complete = false,
           updated_at = now()
-      WHERE id = ${tenantId}
+      WHERE id = ${tenantId} AND stripe_account_id IS NULL
     `);
   }
 
@@ -181,8 +401,9 @@ export async function createConnectAccountLink(
 
 export async function completeConnectOnboarding(
   tenantId: string,
-  stripe: StripeClient,
+  stripe: StripeBillingClient,
 ): Promise<boolean> {
+  assertBillingTestRuntime("connect");
   const result = await db.execute(sql`
     SELECT stripe_account_id FROM tenants WHERE id = ${tenantId} LIMIT 1
   `);
@@ -191,7 +412,10 @@ export async function completeConnectOnboarding(
   if (!accountId) return false;
   const account = await stripe.accounts.retrieve(accountId);
   const complete = Boolean(
-    !account.deleted &&
+    isDirectChargeAccountCompatible(
+      account as ConnectedAccountProperties,
+      tenantId,
+    ) &&
       account.details_submitted &&
       account.charges_enabled &&
       account.payouts_enabled,
@@ -208,52 +432,150 @@ export async function createSubscriptionCheckout(
   tenantId: string,
   memberId: string,
   planId: string,
-  stripe: StripeClient,
+  stripe: StripeBillingClient,
+  returnState?: string,
 ): Promise<Stripe.Checkout.Session> {
+  assertBillingTestRuntime("checkout");
   const result = await db.execute(sql`
-    SELECT t.stripe_account_id, t.stripe_onboarding_complete, p.stripe_price_id
+    SELECT
+      t.stripe_account_id, t.stripe_onboarding_complete, t.operating_mode, t.slug,
+      p.name AS plan_name,
+      p.program, p.stripe_price_id, p.price_cents, p.billing_cadence
     FROM tenants t
     JOIN plans p ON p.tenant_id = t.id
+    JOIN members m ON m.tenant_id = t.id AND m.id = ${memberId}
     WHERE t.id = ${tenantId} AND p.id = ${planId} AND p.active = true
     LIMIT 1
   `);
   const record = rows<{
     stripe_account_id: string | null;
     stripe_onboarding_complete: boolean;
+    operating_mode: "loyalty" | "club";
+    slug: string;
+    plan_name: string;
+    program: "loyalty" | "club";
     stripe_price_id: string | null;
+    price_cents: number;
+    billing_cadence: "monthly" | "annual";
   }>(result)[0];
-  if (!record) throw new BillingRequestError("PLAN_NOT_FOUND", "The selected plan is unavailable.", 404);
+  if (!record) {
+    throw new BillingRequestError("PLAN_NOT_FOUND", "The selected plan is unavailable.", 404);
+  }
+  if (
+    record.program !== record.operating_mode ||
+    (record.operating_mode === "club" && record.price_cents <= 0)
+  ) {
+    throw new BillingRequestError(
+      "PLAN_PROGRAM_MISMATCH",
+      "Only paid plans for this membership program can be checked out.",
+      409,
+    );
+  }
   if (!record.stripe_account_id || !record.stripe_onboarding_complete) {
     throw new BillingRequestError(
       "STRIPE_ONBOARDING_INCOMPLETE",
-      "This tenant has not completed Stripe onboarding.",
+      "This tenant has not completed compatible Stripe onboarding.",
       409,
     );
   }
-  if (!record.stripe_price_id) {
+  assertSelectedTapPassMerchantAccount(record.stripe_account_id);
+  if (record.slug !== "hammer-burger" || record.operating_mode !== "club") {
+    throw new BillingRequestError("HAMMER_CLUB_TENANT_REQUIRED",
+      "TapPass sandbox checkout is restricted to the Hammer club tenant.", 403);
+  }
+  const connectedAccount = await stripe.accounts.retrieve(record.stripe_account_id);
+  if (
+    !isDirectChargeAccountCompatible(
+      connectedAccount as ConnectedAccountProperties,
+      tenantId,
+    ) ||
+    !connectedAccount.charges_enabled ||
+    !connectedAccount.payouts_enabled
+  ) {
+    throw new BillingRequestError(
+      "STRIPE_ACCOUNT_INCOMPATIBLE",
+      "The connected Stripe account is not configured for direct charges.",
+      409,
+    );
+  }
+  if (record.price_cents <= 0 || !record.stripe_price_id) {
     throw new BillingRequestError(
       "PLAN_NOT_CONFIGURED_FOR_STRIPE",
-      "The selected plan is not configured for online billing.",
+      "The selected paid plan is not configured for online billing.",
       409,
     );
   }
-  const metadata = { tenantId, memberId, planId };
-  return stripe.checkout.sessions.create(
-    {
-      mode: "subscription",
-      line_items: [{ price: record.stripe_price_id, quantity: 1 }],
-      success_url: absoluteUrl("app", "/membership?checkout=success"),
-      cancel_url: absoluteUrl("app", "/membership?checkout=cancelled"),
-      metadata,
-      subscription_data: { metadata },
-    },
-    { stripeAccount: record.stripe_account_id },
+  const expectedProductId =
+    record.slug === "hammer-burger"
+      ? hammerPaidProducts[record.plan_name]
+      : undefined;
+  if (
+    record.slug === "hammer-burger" &&
+    record.plan_name.endsWith(" (Paid)") &&
+    !expectedProductId
+  ) {
+    throw new BillingRequestError(
+      "PLAN_NOT_CONFIGURED_FOR_STRIPE",
+      "The paid Hammer plan does not have an approved existing product mapping.",
+      409,
+    );
+  }
+  await validateStripePrice(
+    stripe,
+    record.stripe_account_id,
+    record.stripe_price_id,
+    record,
+    { expectedProductId },
   );
+  return createDirectChargeCheckoutSession(stripe, {
+      tenantId,
+      memberId,
+      planId,
+      stripePriceId: record.stripe_price_id,
+      stripeAccountId: record.stripe_account_id,
+      ...(returnState ? { returnState } : {}),
+    });
+}
+
+export async function isComplimentaryLoyaltyPlan(
+  tenantId: string,
+  planId: string,
+): Promise<boolean> {
+  const result = await db.execute(sql`
+    SELECT p.price_cents, p.program, t.operating_mode
+    FROM plans p
+    JOIN tenants t ON t.id = p.tenant_id
+    WHERE p.id = ${planId} AND p.tenant_id = ${tenantId} AND p.active = true
+    LIMIT 1
+  `);
+  const plan = rows<{
+    price_cents: number;
+    program: "loyalty" | "club";
+    operating_mode: "loyalty" | "club";
+  }>(result)[0];
+  if (!plan) {
+    throw new BillingRequestError("PLAN_NOT_FOUND", "The selected plan is unavailable.", 404);
+  }
+  if (plan.program !== plan.operating_mode) {
+    throw new BillingRequestError(
+      "PLAN_PROGRAM_MISMATCH",
+      "The selected plan does not belong to this membership program.",
+      409,
+    );
+  }
+  if (plan.price_cents === 0 && plan.program === "club") {
+    throw new BillingRequestError(
+      "CLUB_REQUIRES_PAID_PLAN",
+      "Club memberships require a paid connected-account subscription.",
+      409,
+    );
+  }
+  return plan.price_cents === 0 && plan.program === "loyalty";
 }
 
 /**
- * Creates an active complimentary membership for a free plan.
- * Returns null for a paid plan so the caller can continue to Stripe Checkout.
+ * Create a complimentary loyalty membership. Club subscriptions can never use
+ * this legacy free-plan path, and only loyalty plans receive entitlements.
  */
 export async function createFreeSubscription(
   tenantId: string,
@@ -265,26 +587,38 @@ export async function createFreeSubscription(
       sql`SELECT pg_advisory_xact_lock(hashtext(${`${tenantId}:${memberId}:${planId}`}))`,
     );
     const planResult = await tx.execute(sql`
-      SELECT id, price_cents, billing_cadence
-      FROM plans
-      WHERE id = ${planId} AND tenant_id = ${tenantId} AND active = true
+      SELECT p.id, p.price_cents, p.billing_cadence, p.program, t.operating_mode
+      FROM plans p
+      JOIN tenants t ON t.id = p.tenant_id
+      WHERE p.id = ${planId} AND p.tenant_id = ${tenantId} AND p.active = true
       LIMIT 1
-      FOR SHARE
+      FOR SHARE OF p
     `);
     const plan = rows<{
       id: string;
       price_cents: number;
       billing_cadence: "monthly" | "annual";
+      program: "loyalty" | "club";
+      operating_mode: "loyalty" | "club";
     }>(planResult)[0];
     if (!plan) {
-      throw new BillingRequestError(
-        "PLAN_NOT_FOUND",
-        "The selected plan is unavailable.",
-        404,
-      );
+      throw new BillingRequestError("PLAN_NOT_FOUND", "The selected plan is unavailable.", 404);
     }
     if (plan.price_cents !== 0) return null;
-
+    if (plan.operating_mode === "club" || plan.program === "club") {
+      throw new BillingRequestError(
+        "CLUB_REQUIRES_PAID_PLAN",
+        "Club memberships require a paid connected-account subscription.",
+        409,
+      );
+    }
+    if (plan.program !== "loyalty" || plan.operating_mode !== "loyalty") {
+      throw new BillingRequestError(
+        "PLAN_PROGRAM_MISMATCH",
+        "The selected plan does not belong to this membership program.",
+        409,
+      );
+    }
     const existingResult = await tx.execute(sql`
       SELECT *
       FROM memberships
@@ -332,11 +666,12 @@ export async function createFreeSubscription(
 export async function cancelSubscriptionAtPeriodEnd(
   tenantId: string,
   memberId: string,
-  stripe: StripeClient,
+  stripe: StripeBillingClient,
 ): Promise<{ membershipId: string; currentPeriodEnd: Date }> {
+  assertBillingTestRuntime("checkout");
   const result = await db.execute(sql`
-    SELECT m.id, m.external_subscription_id, m.current_period_end,
-           t.stripe_account_id
+    SELECT m.id, m.external_subscription_id, m.current_period_end, t.slug,
+           COALESCE(m.stripe_account_id, t.stripe_account_id) AS stripe_account_id
     FROM memberships m
     JOIN tenants t ON t.id = m.tenant_id
     WHERE m.tenant_id = ${tenantId} AND m.member_id = ${memberId}
@@ -350,6 +685,7 @@ export async function cancelSubscriptionAtPeriodEnd(
     external_subscription_id: string;
     current_period_end: Date;
     stripe_account_id: string | null;
+    slug: string;
   }>(result)[0];
   if (!membership?.stripe_account_id) {
     throw new BillingRequestError(
@@ -357,6 +693,11 @@ export async function cancelSubscriptionAtPeriodEnd(
       "No active Stripe membership was found.",
       404,
     );
+  }
+  assertSelectedTapPassMerchantAccount(membership.stripe_account_id);
+  if (membership.slug !== "hammer-burger") {
+    throw new BillingRequestError("HAMMER_CLUB_TENANT_REQUIRED",
+      "TapPass sandbox cancellation is restricted to the Hammer tenant.", 403);
   }
   await stripe.subscriptions.update(
     membership.external_subscription_id,
@@ -369,10 +710,388 @@ export async function cancelSubscriptionAtPeriodEnd(
   };
 }
 
+function statusFromSubscriptionUpdate(
+  status: Stripe.Subscription.Status,
+  currentStatus: string,
+): "active" | "past_due" | "canceled" | undefined {
+  switch (status) {
+    case "canceled":
+      return "canceled";
+    case "active":
+      return currentStatus === "active" ? "active" : "past_due";
+    case "past_due":
+    case "unpaid":
+    case "incomplete":
+    case "incomplete_expired":
+    case "paused":
+    case "trialing":
+      return "past_due";
+    default:
+      return undefined;
+  }
+}
+
+function statusFromFailedInvoice(
+  status: Stripe.Subscription.Status,
+): "past_due" | "canceled" | undefined {
+  switch (status) {
+    case "canceled":
+      return "canceled";
+    case "active":
+    case "past_due":
+    case "unpaid":
+    case "incomplete":
+    case "incomplete_expired":
+    case "paused":
+    case "trialing":
+      return "past_due";
+    default:
+      return undefined;
+  }
+}
+
+async function existingSubscriptionMembership(
+  tx: Executor,
+  stripeAccountId: string,
+  subscriptionId: string,
+): Promise<SubscriptionMembership | undefined> {
+  const result = await tx.execute(sql`
+    SELECT id, tenant_id, member_id, plan_id, stripe_price_id,
+           stripe_paid_event_created_at, stripe_status_event_created_at,
+           stripe_subscription_event_created_at, current_period_start,
+           current_period_end,
+           stripe_last_paid_invoice_id, cancel_at_period_end, status
+    FROM memberships
+    WHERE stripe_account_id = ${stripeAccountId}
+      AND external_subscription_id = ${subscriptionId}
+    LIMIT 1
+    FOR UPDATE
+  `);
+  return rows<SubscriptionMembership>(result)[0];
+}
+
+function assertExistingIdentity(
+  existing: SubscriptionMembership,
+  identity: MembershipIdentity,
+): void {
+  if (
+    existing.tenant_id !== identity.tenant_id ||
+    existing.member_id !== identity.member_id ||
+    existing.plan_id !== identity.plan_id
+  ) {
+    throw new Error("Stripe subscription metadata cannot rebind an existing membership.");
+  }
+}
+
+function eventIsOlder(
+  incoming: Date,
+  previous: Date | string | null,
+): boolean {
+  if (!previous) return false;
+  return new Date(previous).getTime() > incoming.getTime();
+}
+
+function eventIsSameSecond(
+  incoming: Date,
+  previous: Date | string | null,
+): boolean {
+  return Boolean(
+    previous && new Date(previous).getTime() === incoming.getTime(),
+  );
+}
+
+async function recordStripeEvent(
+  tx: Executor,
+  event: Stripe.Event,
+): Promise<void> {
+  await tx.execute(sql`
+    INSERT INTO webhook_events (id, stripe_account_id, type)
+    VALUES (${event.id}, ${event.account ?? null}, ${event.type})
+  `);
+}
+
+async function processPaidInvoice(
+  tx: Executor,
+  invoice: Stripe.Invoice,
+  stripe: StripeBillingClient,
+  stripeAccountId: string,
+  eventCreatedAt: Date,
+): Promise<void> {
+  if (invoice.status !== "paid" || invoice.amount_paid <= 0) return;
+  const id = invoiceSubscriptionId(invoice);
+  if (!id) throw new Error("Paid invoice is missing its subscription context.");
+
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`${stripeAccountId}:${id}`}))`);
+  const subscription = await retrieveSubscription(stripe, stripeAccountId, id);
+  if (subscription.status !== "active") return;
+  const metadata = subscription.metadata as Metadata;
+  const identity = await membershipIdentity(tx, stripeAccountId, metadata);
+  if (
+    identity.tenant_slug === "hammer-burger" &&
+    identity.plan_name.endsWith(" (Paid)") &&
+    !approvedHammerProduct(identity.plan_name, identity.tenant_slug)
+  ) {
+    throw new Error(
+      "Hammer paid plan is not associated with an approved existing product.",
+    );
+  }
+  const existing = await existingSubscriptionMembership(tx, stripeAccountId, id);
+  if (existing) {
+    assertExistingIdentity(existing, identity);
+    if (eventIsOlder(eventCreatedAt, existing.stripe_paid_event_created_at)) return;
+    if (existing.status === "canceled") return;
+    if (
+      existing.status === "past_due" &&
+      eventIsOlder(eventCreatedAt, existing.stripe_status_event_created_at)
+    ) {
+      return;
+    }
+  } else if (identity.program !== identity.operating_mode) {
+    throw new Error("New Stripe subscriptions must match the tenant's active program.");
+  }
+
+  const stripePriceId = subscriptionPriceId(subscription);
+  const expectedPriceId = existing?.stripe_price_id ?? identity.stripe_price_id;
+  if (!stripePriceId || !expectedPriceId || stripePriceId !== expectedPriceId) {
+    throw new Error("Paid subscription price does not match the connected membership plan.");
+  }
+  const period = paidInvoicePeriod(invoice, stripePriceId);
+  if (!period || period.end.getTime() <= Date.now()) return;
+  if (
+    existing &&
+    (period.end.getTime() < new Date(existing.current_period_end).getTime() ||
+      period.start.getTime() < new Date(existing.current_period_start).getTime())
+  ) {
+    return;
+  }
+  const price = await validateStripePrice(
+    stripe,
+    stripeAccountId,
+    stripePriceId,
+    identity,
+    {
+      requireActive: !existing,
+      requirePlanAmount: !existing || !existing.stripe_price_id,
+      expectedProductId: approvedHammerProduct(
+        identity.plan_name,
+        identity.tenant_slug,
+      ),
+    },
+  );
+  if (
+    invoice.currency.toLowerCase() !== "usd" ||
+    invoice.amount_paid !== price.unit_amount ||
+    invoice.amount_paid <= 0
+  ) {
+    throw new Error("Paid invoice amount or currency does not match the connected plan price.");
+  }
+
+  if (existing) {
+    if (existing.stripe_last_paid_invoice_id === invoice.id) return;
+    await tx.execute(sql`
+      UPDATE memberships
+      SET status = 'active',
+          stripe_price_id = ${stripePriceId},
+          stripe_paid_at = ${eventCreatedAt},
+          stripe_last_paid_invoice_id = ${invoice.id},
+           stripe_event_created_at = GREATEST(
+             COALESCE(stripe_event_created_at, ${eventCreatedAt}),
+             ${eventCreatedAt}
+           ),
+           stripe_paid_event_created_at = ${eventCreatedAt},
+          cancel_at_period_end = ${subscription.cancel_at_period_end},
+          current_period_start = ${period.start},
+          current_period_end = ${period.end},
+          next_billing_date = ${period.end},
+          canceled_at = NULL,
+          consecutive_periods = CASE
+            WHEN current_period_end < ${period.end}
+              THEN consecutive_periods + 1
+            ELSE consecutive_periods
+          END,
+          updated_at = now()
+      WHERE id = ${existing.id}
+    `);
+  } else {
+    const created = await tx.execute(sql`
+      INSERT INTO memberships (
+        tenant_id, member_id, plan_id, status, payment_source,
+        external_subscription_id, stripe_account_id, stripe_price_id,
+        stripe_paid_at, stripe_last_paid_invoice_id, stripe_event_created_at,
+        stripe_paid_event_created_at,
+        cancel_at_period_end, current_period_start, current_period_end,
+        next_billing_date, consecutive_periods
+      )
+      VALUES (
+        ${identity.tenant_id}, ${identity.member_id}, ${identity.plan_id},
+        'active', 'stripe', ${id}, ${stripeAccountId}, ${stripePriceId},
+        ${eventCreatedAt}, ${invoice.id}, ${eventCreatedAt}, ${eventCreatedAt},
+        ${subscription.cancel_at_period_end}, ${period.start}, ${period.end},
+        ${period.end}, 1
+      )
+      RETURNING id
+    `);
+    const createdMembership = rows<{ id: string }>(created)[0];
+    if (!createdMembership) throw new Error("Stripe membership could not be persisted.");
+    if (
+      identity.program === "loyalty" &&
+      identity.operating_mode === "loyalty"
+    ) {
+      await issueEntitlement(tx, identity.tenant_id, createdMembership.id);
+    }
+    return;
+  }
+
+  if (identity.program === "loyalty" && identity.operating_mode === "loyalty") {
+    await issueEntitlement(tx, identity.tenant_id, existing.id);
+  }
+}
+
+async function updateSubscriptionStatus(
+  tx: Executor,
+  stripeAccountId: string,
+  subscription: Stripe.Subscription,
+  eventCreatedAt: Date,
+): Promise<void> {
+  const existing = await existingSubscriptionMembership(
+    tx,
+    stripeAccountId,
+    subscription.id,
+  );
+  if (!existing) return;
+  const identity = await membershipIdentity(
+    tx,
+    stripeAccountId,
+    subscription.metadata as Metadata,
+  );
+  assertExistingIdentity(existing, identity);
+  const nextStatus = statusFromSubscriptionUpdate(
+    subscription.status,
+    existing.status,
+  );
+  if (!nextStatus) return;
+  if (existing.status === "canceled" && subscription.status !== "canceled") return;
+
+  const scheduleIsOlder = eventIsOlder(
+    eventCreatedAt,
+    existing.stripe_subscription_event_created_at,
+  );
+  if (
+    subscription.status === "active" &&
+    existing.status === "past_due" &&
+    eventIsOlder(eventCreatedAt, existing.stripe_status_event_created_at)
+  ) {
+    return;
+  }
+  if (subscription.status !== "canceled" && subscription.status !== "active") {
+    const paidEventAt = existing.stripe_paid_event_created_at;
+    if (
+      paidEventAt &&
+      new Date(paidEventAt).getTime() >= eventCreatedAt.getTime()
+    ) {
+      return;
+    }
+  }
+  if (scheduleIsOlder && subscription.status === "active") return;
+  const cancelAtPeriodEnd = scheduleIsOlder
+    ? existing.cancel_at_period_end
+    : eventIsSameSecond(
+          eventCreatedAt,
+          existing.stripe_subscription_event_created_at,
+        )
+      ? existing.cancel_at_period_end || subscription.cancel_at_period_end
+      : subscription.cancel_at_period_end;
+  const shouldRecordIneligibleStatus =
+    subscription.status !== "active" && subscription.status !== "canceled";
+  await tx.execute(sql`
+    UPDATE memberships
+    SET status = ${nextStatus}::membership_status,
+        stripe_event_created_at = GREATEST(
+          COALESCE(stripe_event_created_at, ${eventCreatedAt}),
+          ${eventCreatedAt}
+        ),
+        stripe_subscription_event_created_at = GREATEST(
+          COALESCE(stripe_subscription_event_created_at, ${eventCreatedAt}),
+          ${eventCreatedAt}
+        ),
+        stripe_status_event_created_at = CASE
+          WHEN ${shouldRecordIneligibleStatus} OR ${subscription.status === "canceled"}
+            THEN GREATEST(
+              COALESCE(stripe_status_event_created_at, ${eventCreatedAt}),
+              ${eventCreatedAt}
+            )
+          ELSE stripe_status_event_created_at
+        END,
+        cancel_at_period_end = ${cancelAtPeriodEnd},
+        next_billing_date = CASE WHEN ${nextStatus} = 'canceled' THEN NULL ELSE next_billing_date END,
+        canceled_at = CASE
+          WHEN ${nextStatus} = 'canceled' THEN COALESCE(canceled_at, ${eventCreatedAt})
+          ELSE NULL
+        END,
+        updated_at = now()
+    WHERE id = ${existing.id}
+  `);
+}
+
+async function invalidateForFailedInvoice(
+  tx: Executor,
+  stripeAccountId: string,
+  invoice: Stripe.Invoice,
+  stripe: StripeBillingClient,
+  eventCreatedAt: Date,
+): Promise<void> {
+  const id = invoiceSubscriptionId(invoice);
+  if (!id) throw new Error("Failed invoice is missing its subscription context.");
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`${stripeAccountId}:${id}`}))`);
+  const subscription = await retrieveSubscription(stripe, stripeAccountId, id);
+  const existing = await existingSubscriptionMembership(tx, stripeAccountId, id);
+  if (!existing) return;
+  const identity = await membershipIdentity(
+    tx,
+    stripeAccountId,
+    subscription.metadata as Metadata,
+  );
+  assertExistingIdentity(existing, identity);
+  const status = statusFromFailedInvoice(subscription.status);
+  if (!status) return;
+  if (existing.status === "canceled" && status !== "canceled") return;
+  if (status !== "canceled") {
+    const paidEventAt = existing.stripe_paid_event_created_at;
+    if (
+      paidEventAt &&
+      new Date(paidEventAt).getTime() >= eventCreatedAt.getTime()
+    ) {
+      return;
+    }
+  }
+  await tx.execute(sql`
+    UPDATE memberships
+    SET status = ${status}::membership_status,
+        stripe_event_created_at = GREATEST(
+          COALESCE(stripe_event_created_at, ${eventCreatedAt}),
+          ${eventCreatedAt}
+        ),
+        stripe_status_event_created_at = GREATEST(
+          COALESCE(stripe_status_event_created_at, ${eventCreatedAt}),
+          ${eventCreatedAt}
+        ),
+        next_billing_date = CASE WHEN ${status} = 'canceled' THEN NULL ELSE current_period_end END,
+        canceled_at = CASE
+          WHEN ${status} = 'canceled' THEN COALESCE(canceled_at, ${eventCreatedAt})
+          ELSE NULL
+        END,
+        updated_at = now()
+    WHERE id = ${existing.id}
+  `);
+}
+
 export async function processStripeEvent(
   event: Stripe.Event,
-  stripe: StripeClient,
+  stripe: StripeBillingClient,
 ): Promise<"processed" | "duplicate"> {
+  if (process.env.NODE_ENV === "development" && event.livemode) {
+    throw new Error("Live Stripe webhook events are disabled in development.");
+  }
   const stripeAccountId = event.account;
   const eventCreatedAt = toDate(event.created);
   return db.transaction(async (tx) => {
@@ -382,147 +1101,39 @@ export async function processStripeEvent(
     `);
     if (rows(duplicate)[0]) return "duplicate";
 
-    if (event.type === "checkout.session.completed") {
-      const session = event.data.object as Stripe.Checkout.Session;
-      const id = subscriptionId(session.subscription);
-      if (!stripeAccountId || !id) throw new Error("Checkout event is missing subscription context.");
-      const subscription = await retrieveSubscription(stripe, stripeAccountId, id);
-      await upsertMembershipFromSubscription(
+    if (event.type === "invoice.paid") {
+      if (!stripeAccountId) throw new Error("Paid invoice is missing connected-account context.");
+      await processPaidInvoice(
         tx,
+        event.data.object as Stripe.Invoice,
+        stripe,
         stripeAccountId,
-        subscription,
-        "active",
         eventCreatedAt,
       );
-    } else if (event.type === "invoice.paid") {
-      const invoice = event.data.object as Stripe.Invoice;
-      const id = invoiceSubscriptionId(invoice);
-      if (!stripeAccountId || !id) throw new Error("Invoice event is missing subscription context.");
-      const found = await tx.execute(sql`
-        SELECT m.id, m.tenant_id, m.stripe_event_created_at
-        FROM memberships m
-        JOIN tenants t ON t.id = m.tenant_id
-        WHERE m.external_subscription_id = ${id}
-          AND t.stripe_account_id = ${stripeAccountId}
-        LIMIT 1
-        FOR UPDATE OF m
-      `);
-      let membership = rows<{
-        id: string;
-        tenant_id: string;
-        stripe_event_created_at: Date | null;
-      }>(found)[0];
-      if (!membership) {
-        const subscription = await retrieveSubscription(stripe, stripeAccountId, id);
-        const recovered = await upsertMembershipFromSubscription(
-          tx,
-          stripeAccountId,
-          subscription,
-          "active",
-          eventCreatedAt,
-        );
-        membership = { ...recovered, stripe_event_created_at: null };
-      }
-      const period = invoicePeriod(invoice);
-      const stale =
-        membership.stripe_event_created_at &&
-        new Date(membership.stripe_event_created_at) > eventCreatedAt;
-      if (period && !stale) {
-        await tx.execute(sql`
-          UPDATE memberships SET stripe_event_created_at = ${eventCreatedAt}
-          WHERE id = ${membership.id}
-        `);
-        await rollPeriod(
-          membership.tenant_id,
-          membership.id,
-          period.start,
-          period.end,
-          tx,
-        );
-      }
     } else if (event.type === "invoice.payment_failed") {
-      const invoice = event.data.object as Stripe.Invoice;
-      const id = invoiceSubscriptionId(invoice);
-      if (!stripeAccountId || !id) throw new Error("Invoice event is missing subscription context.");
-      const updated = await tx.execute(sql`
-        UPDATE memberships m
-        SET status = 'past_due', stripe_event_created_at = ${eventCreatedAt},
-            updated_at = now()
-        FROM tenants t
-        WHERE m.external_subscription_id = ${id}
-          AND t.id = m.tenant_id
-          AND t.stripe_account_id = ${stripeAccountId}
-          AND (m.stripe_event_created_at IS NULL OR m.stripe_event_created_at <= ${eventCreatedAt})
-        RETURNING m.id
-      `);
-      if (!rows(updated)[0]) {
-        const existing = await tx.execute(sql`
-          SELECT m.id FROM memberships m
-          JOIN tenants t ON t.id = m.tenant_id
-          WHERE m.external_subscription_id = ${id}
-            AND t.stripe_account_id = ${stripeAccountId}
-          LIMIT 1
-        `);
-        if (rows(existing)[0]) {
-          await tx.execute(sql`
-            INSERT INTO webhook_events (id, stripe_account_id, type)
-            VALUES (${event.id}, ${stripeAccountId}, ${event.type})
-          `);
-          return "processed";
-        }
-        const subscription = await retrieveSubscription(stripe, stripeAccountId, id);
-        await upsertMembershipFromSubscription(
-          tx,
-          stripeAccountId,
-          subscription,
-          "past_due",
-          eventCreatedAt,
-        );
-      }
-    } else if (event.type === "customer.subscription.deleted") {
-      const subscription = event.data.object as Stripe.Subscription;
+      if (!stripeAccountId) throw new Error("Failed invoice is missing connected-account context.");
+      await invalidateForFailedInvoice(
+        tx,
+        stripeAccountId,
+        event.data.object as Stripe.Invoice,
+        stripe,
+        eventCreatedAt,
+      );
+    } else if (
+      event.type === "customer.subscription.updated" ||
+      event.type === "customer.subscription.deleted"
+    ) {
       if (!stripeAccountId) throw new Error("Subscription event is missing account context.");
-      const updated = await tx.execute(sql`
-        UPDATE memberships
-        SET status = 'canceled', canceled_at = now(), next_billing_date = NULL,
-            stripe_event_created_at = ${eventCreatedAt}, updated_at = now()
-        FROM tenants t
-        WHERE memberships.external_subscription_id = ${subscription.id}
-          AND t.id = memberships.tenant_id
-          AND t.stripe_account_id = ${stripeAccountId}
-          AND (memberships.stripe_event_created_at IS NULL
-            OR memberships.stripe_event_created_at <= ${eventCreatedAt})
-        RETURNING memberships.id
-      `);
-      if (!rows(updated)[0]) {
-        const existing = await tx.execute(sql`
-          SELECT m.id FROM memberships m
-          JOIN tenants t ON t.id = m.tenant_id
-          WHERE m.external_subscription_id = ${subscription.id}
-            AND t.stripe_account_id = ${stripeAccountId}
-          LIMIT 1
-        `);
-        if (rows(existing)[0]) {
-          await tx.execute(sql`
-            INSERT INTO webhook_events (id, stripe_account_id, type)
-            VALUES (${event.id}, ${stripeAccountId}, ${event.type})
-          `);
-          return "processed";
-        }
-        await upsertMembershipFromSubscription(
-          tx,
-          stripeAccountId,
-          subscription,
-          "canceled",
-          eventCreatedAt,
-        );
-      }
+      await updateSubscriptionStatus(
+        tx,
+        stripeAccountId,
+        event.data.object as Stripe.Subscription,
+        eventCreatedAt,
+      );
     }
-
-    await tx.execute(sql`
-      INSERT INTO webhook_events (id, stripe_account_id, type)
-      VALUES (${event.id}, ${stripeAccountId ?? null}, ${event.type})
-    `);
+    // Checkout completion and async-payment session events are intentionally
+    // recorded without changing coverage. Only a verified paid invoice activates.
+    await recordStripeEvent(tx, event);
     return "processed";
   });
 }

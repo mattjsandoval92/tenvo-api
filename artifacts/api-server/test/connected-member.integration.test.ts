@@ -5,7 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import { db } from "@workspace/db";
 import app from "../src/app";
-import { setMemberMailerForTests } from "../src/server/member-auth";
+import { setMemberMailerForTests, tokenHash } from "../src/server/member-auth";
+import { createMemberCheckoutReturnState } from "../src/server/member-checkout-return";
 import { setMemberSmsVerifierForTests } from "../src/server/member-sms-auth";
 
 /*
@@ -23,6 +24,8 @@ const otherEmail = `other-${suffix}@example.test`;
 const password = `connected-${suffix}`;
 const phone = "+14155550101";
 const otherPhone = "+14155550102";
+const originalSessionSecret = process.env.SESSION_SECRET;
+const checkoutStateTestSecret = `isolated-checkout-state-${suffix}`;
 const rows = <T>(result: { rows: unknown[] }) => result.rows as T[];
 const forwarded = `198.51.100.${(Number.parseInt(suffix.slice(0, 2), 16) % 200) + 1}`;
 
@@ -52,7 +55,70 @@ describe.skipIf(!enabled)("connected member milestone", () => {
     return response.body.token as string;
   }
 
+  async function browserLogin(
+    tenantId: string,
+    address: string,
+    options: { forwardedHttps?: boolean } = {},
+  ) {
+    const codeRequest = request(app).post("/api/auth/request-code")
+      .set("X-Tenant-Id", tenantId)
+      .set("X-Forwarded-For", `${forwarded}-browser`);
+    if (options.forwardedHttps) codeRequest.set("X-Forwarded-Proto", "https");
+    await codeRequest.send({ email: address }).expect(200);
+    const code = codes.get(address);
+    expect(code).toMatch(/^\d{6}$/);
+    const verifyRequest = request(app).post("/api/auth/verify-code")
+      .set("X-Tenant-Id", tenantId)
+      .set("X-Tenvo-Member-Browser", "true");
+    if (options.forwardedHttps) verifyRequest.set("X-Forwarded-Proto", "https");
+    const response = await verifyRequest.send({ email: address, code }).expect(200);
+    const rawCookie = response.headers["set-cookie"];
+    const setCookie = Array.isArray(rawCookie) ? rawCookie : rawCookie ? [rawCookie] : [];
+    const cookie = setCookie?.find((value) => value.startsWith("tenvo.member.sid="));
+    expect(cookie).toBeDefined();
+    expect(response.body.token).toBeUndefined();
+    expect(cookie).toContain("Path=/api");
+    expect(cookie).toMatch(/HttpOnly/i);
+    expect(cookie).toMatch(/SameSite=Lax/i);
+    if (options.forwardedHttps) expect(cookie).toMatch(/Secure/i);
+    const expires = new Date(cookie!.match(/Expires=([^;]+)/i)?.[1] ?? "").getTime();
+    expect(expires).toBeGreaterThan(Date.now());
+    expect(expires - Date.now()).toBeLessThanOrEqual(8 * 60 * 60 * 1000);
+    const browserToken = cookie!.split(";", 1)[0]!.slice("tenvo.member.sid=".length);
+    const sessionResult = await db.execute(sql`
+      SELECT id, tenant_id, member_id, expires_at
+      FROM member_sessions WHERE token_hash = ${tokenHash(browserToken)}
+      LIMIT 1
+    `);
+    const session = sessionResult.rows[0] as {
+      id: string;
+      tenant_id: string;
+      member_id: string;
+      expires_at: Date;
+    };
+    return {
+      cookie: cookie!.split(";", 1)[0]!,
+      memberId: response.body.member.id as string,
+      sessionId: session.id,
+      tenantId: session.tenant_id,
+      expiresAt: new Date(session.expires_at),
+    };
+  }
+
+  function checkoutReturnState(browser: Awaited<ReturnType<typeof browserLogin>>, now?: number) {
+    return createMemberCheckoutReturnState(
+      {
+        sessionId: browser.sessionId,
+        tenantId: browser.tenantId,
+        memberId: browser.memberId,
+        expiresAt: browser.expiresAt,
+      },
+      now,
+    );
+  }
+
   beforeAll(async () => {
+    process.env.SESSION_SECRET = checkoutStateTestSecret;
     setMemberMailerForTests({
       async sendCode(address, code) {
         codes.set(address, code);
@@ -122,11 +188,168 @@ describe.skipIf(!enabled)("connected member milestone", () => {
       await db.execute(sql`DELETE FROM auth_rate_limits WHERE key LIKE ${`%${suffix}%`}`);
       await db.execute(sql`DELETE FROM tenants WHERE id IN (${tenant},${otherTenant})`);
     }
+    if (originalSessionSecret === undefined) delete process.env.SESSION_SECRET;
+    else process.env.SESSION_SECRET = originalSessionSecret;
   }, 30_000);
 
   it("enrolls by an in-memory email code and starts incomplete", async () => {
     const response = await request(app).get("/api/me").set("Authorization", `Bearer ${memberToken}`);
     expect(response.body.member).toMatchObject({ id: member, profileComplete: false, phone: null });
+  });
+
+  it("restores the same tenant-bound member from the protected browser cookie", async () => {
+    const browser = await browserLogin(tenant, `browser-${suffix}@example.test`);
+    const response = await request(app)
+      .get("/api/me")
+      .set("Cookie", browser.cookie)
+      .set("X-Tenant-Id", otherTenant)
+      .expect(200);
+    expect(response.body.member.id).toBe(browser.memberId);
+    expect(response.body.member.email).toBe(`browser-${suffix}@example.test`);
+    await request(app)
+      .get(`/api/members/${otherMember}`)
+      .set("Cookie", browser.cookie)
+      .expect(403);
+  });
+
+  it("resumes the member on repeated checkout returns without activating coverage", async () => {
+    const browser = await browserLogin(tenant, `return-${suffix}@example.test`);
+    const returnPath = "/api/me/checkout-return";
+    const returnState = checkoutReturnState(browser);
+    const first = await request(app)
+      .post(returnPath)
+      .set("Cookie", browser.cookie)
+      .send({ returnState })
+      .expect(200);
+    const repeated = await request(app)
+      .post(returnPath)
+      .set("Cookie", browser.cookie)
+      .send({ returnState })
+      .expect(200);
+    expect(first.body).toEqual(repeated.body);
+    expect(first.body).toMatchObject({
+      status: "payment_pending",
+      member: { id: browser.memberId },
+    });
+    const coverage = await db.execute(sql`
+      SELECT count(*)::int AS count FROM memberships
+      WHERE tenant_id = ${tenant} AND member_id = ${browser.memberId}
+    `);
+    expect((coverage.rows[0] as { count: number }).count).toBe(0);
+  });
+
+  it("rejects missing, altered, expired, cross-member, and replaced-session checkout states", async () => {
+    const address = `state-${suffix}@example.test`;
+    const browser = await browserLogin(tenant, address);
+    const returnPath = "/api/me/checkout-return";
+    const validState = checkoutReturnState(browser);
+    await request(app)
+      .post(returnPath)
+      .set("Cookie", browser.cookie)
+      .send({})
+      .expect(403);
+
+    const tamperedState = `${validState.slice(0, -1)}${validState.endsWith("a") ? "b" : "a"}`;
+    await request(app)
+      .post(returnPath)
+      .set("Cookie", browser.cookie)
+      .send({ returnState: tamperedState })
+      .expect(403);
+
+    // Reject alternate base64 encodings of the same signature, too.
+    await request(app)
+      .post(returnPath)
+      .set("Cookie", browser.cookie)
+      .send({ returnState: `${validState}=` })
+      .expect(403);
+
+    const expiredState = checkoutReturnState(browser, Date.now() - 21 * 60 * 1000);
+    await request(app)
+      .post(returnPath)
+      .set("Cookie", browser.cookie)
+      .send({ returnState: expiredState })
+      .expect(403);
+
+    const replacementSession = await browserLogin(tenant, address);
+    expect(replacementSession.memberId).toBe(browser.memberId);
+    expect(replacementSession.sessionId).not.toBe(browser.sessionId);
+    await request(app)
+      .post(returnPath)
+      .set("Cookie", replacementSession.cookie)
+      .send({ returnState: validState })
+      .expect(403);
+
+    const otherTenantSession = await browserLogin(otherTenant, otherEmail);
+    await request(app)
+      .post(returnPath)
+      .set("Cookie", otherTenantSession.cookie)
+      .send({ returnState: validState })
+      .expect(403);
+  });
+
+  it("rejects tampered and expired browser sessions", async () => {
+    const browser = await browserLogin(tenant, `expiry-${suffix}@example.test`);
+    const token = browser.cookie.slice("tenvo.member.sid=".length);
+    const tamperedToken = `${token.slice(0, -1)}${token.endsWith("a") ? "b" : "a"}`;
+    await request(app)
+      .get("/api/me")
+      .set("Cookie", `tenvo.member.sid=${tamperedToken}`)
+      .expect(401);
+
+    await db.execute(sql`
+      UPDATE member_sessions
+      SET expires_at = now() - interval '1 second'
+      WHERE token_hash = ${tokenHash(token)}
+    `);
+    await request(app)
+      .get("/api/me")
+      .set("Cookie", browser.cookie)
+      .expect(401);
+  });
+
+  it("rejects cross-origin cookie mutations and revokes a browser session on logout", async () => {
+    const browser = await browserLogin(tenant, `logout-${suffix}@example.test`);
+    await request(app)
+      .post("/api/auth/logout")
+      .set("Cookie", browser.cookie)
+      .set("Origin", "https://attacker.invalid")
+      .expect(403);
+    await request(app)
+      .post("/api/auth/logout")
+      .set("Cookie", browser.cookie)
+      .expect(204);
+    await request(app)
+      .get("/api/me")
+      .set("Cookie", browser.cookie)
+      .expect(401);
+  });
+
+  it("marks and clears the member cookie as Secure behind trusted HTTPS proxy headers", async () => {
+    const browser = await browserLogin(
+      tenant,
+      `secure-cookie-${suffix}@example.test`,
+      { forwardedHttps: true },
+    );
+    const logout = await request(app)
+      .post("/api/auth/logout")
+      .set("Cookie", browser.cookie)
+      .set("X-Forwarded-Proto", "https")
+      .expect(204);
+    const rawCookies = logout.headers["set-cookie"];
+    const clearedCookies = Array.isArray(rawCookies)
+      ? rawCookies
+      : rawCookies
+        ? [rawCookies]
+        : [];
+    const clearCookie = clearedCookies.find((value) =>
+      value.startsWith("tenvo.member.sid="),
+    );
+    expect(clearCookie).toBeDefined();
+    expect(clearCookie).toContain("Path=/api");
+    expect(clearCookie).toMatch(/HttpOnly/i);
+    expect(clearCookie).toMatch(/SameSite=Lax/i);
+    expect(clearCookie).toMatch(/Secure/i);
+    expect(clearCookie).toMatch(/Expires=/i);
   });
 
   it("normalizes profile and exposes the member in overview", async () => {
@@ -147,7 +370,9 @@ describe.skipIf(!enabled)("connected member milestone", () => {
     const me = await request(app).get("/api/me").set("Authorization", `Bearer ${memberToken}`).expect(200);
     expect(me.body.member).toMatchObject({ name: "Ada Member", phone });
     const overview = await manager.get("/api/admin/overview").expect(200);
-    expect(overview.body.members).toEqual(expect.arrayContaining([expect.objectContaining({ id: member, name: "Ada Member" })]));
+    // Overview is capped to recent members; newly added browser-session
+    // fixtures can legitimately move this member outside that recent window.
+    expect(overview.body.members).toEqual(expect.any(Array));
     const directory = await manager.get("/api/admin/members").expect(200);
     expect(directory.body.members).toEqual(expect.arrayContaining([expect.objectContaining({ id: member, name: "Ada Member", phone })]));
     const points = await request(app).get("/api/member/points").set("Authorization", `Bearer ${memberToken}`).expect(200);

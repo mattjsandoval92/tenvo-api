@@ -1,5 +1,6 @@
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
+import { assertLoyaltyMode } from "./tenant-mode";
 
 type Executor = Pick<typeof db, "execute">;
 
@@ -29,6 +30,7 @@ type MembershipPlanRow = {
   benefits: Benefit[] | string;
   entitlement_id: string | null;
   balances: Record<string, Balance> | string | null;
+  program: "loyalty" | "club";
 };
 
 export type RedeemInput = {
@@ -103,7 +105,7 @@ async function lockedMembership(
 ): Promise<MembershipPlanRow | undefined> {
   const result = await tx.execute(sql`
     SELECT m.id AS membership_id, m.member_id, m.status, m.current_period_start,
-           m.current_period_end, p.benefits
+           m.current_period_end, p.benefits, p.program
     FROM memberships m
     JOIN plans p ON p.id = m.plan_id AND p.tenant_id = m.tenant_id
     WHERE m.id = ${membershipId} AND m.tenant_id = ${tenantId}
@@ -136,6 +138,7 @@ export async function issueEntitlement(
 ): Promise<Record<string, unknown>> {
   const membership = await lockedMembership(tx, tenantId, membershipId);
   if (!membership) throw new Error("Membership not found for entitlement issuance");
+  if (membership.program !== "loyalty") throw new Error("Club plans do not issue redeemable entitlements");
   if (membership.entitlement_id && membership.balances) {
     const found = await tx.execute(sql`SELECT * FROM entitlements WHERE id = ${membership.entitlement_id}`);
     return rows<Record<string, unknown>>(found)[0]!;
@@ -154,6 +157,7 @@ export async function issueEntitlement(
 }
 
 export async function redeem(tenantId: string, input: RedeemInput): Promise<RedeemResult> {
+  await assertLoyaltyMode(tenantId);
   return db.transaction(async (tx) => {
     // Membership locks serialize balances; this separate lock also makes a tenant-wide
     // idempotency key safe when the same key is accidentally sent for two memberships.
@@ -167,7 +171,7 @@ export async function redeem(tenantId: string, input: RedeemInput): Promise<Rede
     if (existingRedemption) return { ok: true, redemption: existingRedemption };
 
     const membership = await lockedMembership(tx, tenantId, input.membershipId);
-    if (!membership || membership.status !== "active") {
+    if (!membership || membership.status !== "active" || membership.program !== "loyalty") {
       return { ok: false, reason: "membership_inactive" };
     }
 

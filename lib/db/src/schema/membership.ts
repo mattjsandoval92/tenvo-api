@@ -82,6 +82,10 @@ export const tenants = pgTable(
     slug: text("slug").notNull().unique(),
     name: text("name").notNull(),
     status: tenantStatusEnum("status").notNull().default("active"),
+    operatingMode: text("operating_mode")
+      .$type<"loyalty" | "club">()
+      .notNull()
+      .default("loyalty"),
     timezone: text("timezone").notNull().default("UTC"),
     supportEmail: text("support_email"),
     brandTokens: jsonb("brand_tokens").$type<BrandTokens>().notNull().default({}),
@@ -109,6 +113,10 @@ export const tenants = pgTable(
         OR (${table.slug} = 'a' AND ${table.homeLayout} = 'sunlit-welcome')
         OR (${table.slug} = 'b' AND ${table.homeLayout} = 'neon-catalog')
       )`,
+    ),
+    validOperatingMode: check(
+      "tenants_operating_mode_check",
+      sql`${table.operatingMode} IN ('loyalty', 'club')`,
     ),
   }),
 );
@@ -298,6 +306,10 @@ export const plans = pgTable(
     tenantId: uuid("tenant_id")
       .notNull()
       .references(() => tenants.id, { onDelete: "cascade" }),
+    program: text("program")
+      .$type<"loyalty" | "club">()
+      .notNull()
+      .default("loyalty"),
     name: text("name").notNull(),
     description: text("description"),
     priceCents: integer("price_cents").notNull(),
@@ -315,6 +327,10 @@ export const plans = pgTable(
     tenantSortOrder: index("plans_tenant_sort_order_idx").on(
       table.tenantId,
       table.sortOrder,
+    ),
+    validProgram: check(
+      "plans_program_check",
+      sql`${table.program} IN ('loyalty', 'club')`,
     ),
   }),
 );
@@ -335,7 +351,15 @@ export const memberships = pgTable(
     status: membershipStatusEnum("status").notNull().default("active"),
     paymentSource: paymentSourceEnum("payment_source").notNull(),
     externalSubscriptionId: text("external_subscription_id"),
+    stripeAccountId: text("stripe_account_id"),
+    stripePriceId: text("stripe_price_id"),
     stripeEventCreatedAt: timestamp("stripe_event_created_at", { withTimezone: true }),
+    stripePaidAt: timestamp("stripe_paid_at", { withTimezone: true }),
+    stripeLastPaidInvoiceId: text("stripe_last_paid_invoice_id"),
+    stripePaidEventCreatedAt: timestamp("stripe_paid_event_created_at", { withTimezone: true }),
+    stripeStatusEventCreatedAt: timestamp("stripe_status_event_created_at", { withTimezone: true }),
+    stripeSubscriptionEventCreatedAt: timestamp("stripe_subscription_event_created_at", { withTimezone: true }),
+    cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
     currentPeriodStart: timestamp("current_period_start", {
       withTimezone: true,
     }).notNull(),
@@ -358,9 +382,14 @@ export const memberships = pgTable(
       table.memberId,
     ),
     tenantPlan: index("memberships_tenant_plan_idx").on(table.tenantId, table.planId),
-    externalSubscriptionUnique: uniqueIndex(
-      "memberships_external_subscription_id_idx",
-    ).on(table.externalSubscriptionId),
+    externalSubscriptionAccountUnique: uniqueIndex(
+      "memberships_stripe_account_subscription_idx",
+    ).on(table.stripeAccountId, table.externalSubscriptionId),
+    legacyExternalSubscriptionUnique: uniqueIndex(
+      "memberships_external_subscription_id_legacy_idx",
+    )
+      .on(table.externalSubscriptionId)
+      .where(sql`${table.externalSubscriptionId} IS NOT NULL AND ${table.stripeAccountId} IS NULL`),
   }),
 );
 

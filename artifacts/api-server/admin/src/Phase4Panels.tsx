@@ -11,7 +11,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   return <label>{label}{children}</label>;
 }
 
-export function MembersPanel({ role = "staff" }: { role?: string }) {
+export function MembersPanel({ role = "staff", club = false }: { role?: string; club?: boolean }) {
   const [tab, setTab] = useState<"directory" | "points">("directory");
   const [query, setQuery] = useState("");
 
@@ -63,7 +63,7 @@ export function MembersPanel({ role = "staff" }: { role?: string }) {
   }
 
   return <div>
-    {role !== "staff" && (
+    {role !== "staff" && !club && (
       <div className="filters">
         <div className="segment-control" style={{ gridTemplateColumns: "1fr 1fr" }}>
           <button className={tab === "directory" ? "selected" : ""} onClick={() => setTab("directory")}>Directory</button>
@@ -71,7 +71,7 @@ export function MembersPanel({ role = "staff" }: { role?: string }) {
         </div>
       </div>
     )}
-    {tab === "directory" ? (
+    {tab === "directory" || club ? (
     <div className="workspace-grid">
       <section className="card">
         <div className="card-heading"><div><p className="eyebrow">MEMBER DIRECTORY</p><h2>Members</h2></div></div>
@@ -89,7 +89,7 @@ export function MembersPanel({ role = "staff" }: { role?: string }) {
             <div><span>Last seen</span><strong>{profile.member.last_seen ? new Date(profile.member.last_seen).toLocaleDateString() : "—"}</strong></div>
             <div><span>Preferred location</span><strong>{profile.member.preferred_location ?? "—"}</strong></div>
           </div>
-          <div className="action-grid">
+          {!club && <div className="action-grid">
             <form onSubmit={adjust} className="form-grid">
               <h3>Mug Club entitlement</h3>
               <Field label="Benefit key"><input required value={adjustment.benefitKey} onChange={(e) => setAdjustment({ ...adjustment, benefitKey: e.target.value })} /></Field>
@@ -97,7 +97,7 @@ export function MembersPanel({ role = "staff" }: { role?: string }) {
               <Field label="Reason"><input required minLength={3} value={adjustment.reason} onChange={(e) => setAdjustment({ ...adjustment, reason: e.target.value })} /></Field>
               <button className="primary">Record adjustment</button>
             </form>
-          </div>
+          </div>}
           <h3>Redemption timeline</h3>
           <div className="timeline">{profile.redemptions.length === 0 ? <p className="muted">No redemptions yet.</p> : profile.redemptions.map((item: AnyRow) => <div key={item.id}><strong>{item.benefit_key} × {item.quantity}</strong><span>{item.location_name}</span><time>{new Date(item.redeemed_at).toLocaleString()}</time></div>)}</div>
         </>}
@@ -381,14 +381,19 @@ export function ReportsPanel() {
   return <section className="card"><div className="card-heading"><div><p className="eyebrow">INDEXED AGGREGATES</p><h2>Reports</h2></div><button className="primary" onClick={run}>Run report</button></div><div className="filters"><Field label="Report"><select value={report} onChange={(e) => setReport(e.target.value)}>{reportOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field><Field label="From"><input type="date" value={start} onChange={(e) => setStart(e.target.value)} /></Field><Field label="To"><input type="date" value={end} onChange={(e) => setEnd(e.target.value)} /></Field><a className="button-link" href={`/api/admin/reports/${report}?${query}&format=csv`}>Export CSV</a></div><Notice error={error} />{rows.length === 0 ? <div className="empty"><h3>No report rows</h3><p>Choose a date range and run this report.</p></div> : <div className="table-wrap"><table><thead><tr>{Object.keys(rows[0]).map((key) => <th key={key}>{key.replaceAll("_", " ")}</th>)}</tr></thead><tbody>{rows.map((row, index) => <tr key={index}>{Object.keys(rows[0]).map((key) => <td key={key}>{String(row[key] ?? "")}</td>)}</tr>)}</tbody></table></div>}</section>;
 }
 
-export function SettingsPanel() {
+export function SettingsPanel({ role = "owner", onModeChange }: { role?: string; onModeChange?: () => void }) {
   const [settings, setSettings] = useState<AnyRow>();
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   useEffect(() => { api<{ settings: AnyRow }>("/api/admin/settings").then((payload) => setSettings(payload.settings)).catch((cause) => setError(cause.message)); }, []);
+  async function changeMode(next: string) {
+    if (!confirm(next === "club" ? "Switch to club mode? Points, reward redemption and POS are disabled." : "Switch to legacy loyalty mode?")) return;
+    try { await api("/api/admin/settings", { method: "PATCH", body: JSON.stringify({ operatingMode: next }) }); setMessage("Operating mode updated."); onModeChange?.(); }
+    catch (cause) { setError((cause as Error).message); }
+  }
   if (!settings) return <section className="card"><Notice error={error} /><p>Loading settings…</p></section>;
   async function save() { if (!settings) return; try { await api("/api/admin/settings", { method: "PATCH", body: JSON.stringify({ vocabulary: settings.vocabulary, features: settings.features, homeLayout: settings.homeLayout, tabs: settings.tabs, orderingMode: settings.orderingMode }) }); setMessage("Tenant settings saved."); } catch (cause) { setError((cause as Error).message); } }
-  return <section className="card"><div className="card-heading"><div><p className="eyebrow">TENANT CONFIGURATION</p><h2>Tenant settings</h2></div><button className="primary" onClick={save}>Save settings</button></div><Notice error={error} success={message} /><div className="form-grid"><div className="two-col"><Field label="Home layout"><select value={settings.homeLayout} onChange={(e) => setSettings({ ...settings, homeLayout: e.target.value })}><option value="hero_pass">Hero pass</option><option value="catalog_first">Catalog first</option><option value="sunlit-welcome">Sunlit welcome</option><option value="neon-catalog">Neon catalog</option></select></Field><Field label="Ordering mode"><input value={settings.orderingMode} onChange={(e) => setSettings({ ...settings, orderingMode: e.target.value })} /></Field></div><Field label="Tab set (comma separated)"><input value={settings.tabs.join(", ")} onChange={(e) => setSettings({ ...settings, tabs: e.target.value.split(",").map((item) => item.trim()).filter(Boolean) })} /></Field><div className="two-col"><KeyValueEditor title="Vocabulary" value={settings.vocabulary} onChange={(v) => setSettings({ ...settings, vocabulary: v })} /><KeyValueEditor title="Feature flags" value={settings.features} onChange={(v) => setSettings({ ...settings, features: v })} /></div><div className="status-card"><strong>Stripe connection</strong><span>{settings.stripe.connected ? `Connected (${settings.stripe.accountId})` : "Not connected"}</span><small>{settings.stripe.onboardingComplete ? "Onboarding complete" : "Onboarding incomplete"}</small></div></div></section>;
+  return <section className="card"><div className="card-heading"><div><p className="eyebrow">TENANT CONFIGURATION</p><h2>Tenant settings</h2></div><button className="primary" onClick={save}>Save settings</button></div><Notice error={error} success={message} /><div className="form-grid"><div className="status-card"><strong>Operating mode</strong><select aria-label="Operating mode" disabled={role !== "owner"} value={settings.operatingMode ?? "loyalty"} onChange={(e) => changeMode(e.target.value)}><option value="loyalty">Legacy loyalty</option><option value="club">Club membership</option></select><small>Club mode disables points, reward and benefit redemption, and POS. Legacy loyalty is untouched.{role !== "owner" ? " Only owners can change this." : ""}</small></div><div className="two-col"><Field label="Home layout"><select value={settings.homeLayout} onChange={(e) => setSettings({ ...settings, homeLayout: e.target.value })}><option value="hero_pass">Hero pass</option><option value="catalog_first">Catalog first</option><option value="sunlit-welcome">Sunlit welcome</option><option value="neon-catalog">Neon catalog</option></select></Field><Field label="Ordering mode"><input value={settings.orderingMode} onChange={(e) => setSettings({ ...settings, orderingMode: e.target.value })} /></Field></div><Field label="Tab set (comma separated)"><input value={settings.tabs.join(", ")} onChange={(e) => setSettings({ ...settings, tabs: e.target.value.split(",").map((item) => item.trim()).filter(Boolean) })} /></Field><div className="two-col"><KeyValueEditor title="Vocabulary" value={settings.vocabulary} onChange={(v) => setSettings({ ...settings, vocabulary: v })} /><KeyValueEditor title="Feature flags" value={settings.features} onChange={(v) => setSettings({ ...settings, features: v })} /></div><div className="status-card"><strong>Stripe connection</strong><span>{settings.stripe.connected ? `Connected (${settings.stripe.accountId})` : "Not connected"}</span><small>{settings.stripe.onboardingComplete ? "Onboarding complete" : "Onboarding incomplete"}</small></div></div></section>;
 }
 
 function KeyValueEditor({ title, value, onChange }: { title: string; value: AnyRow; onChange: (value: AnyRow) => void }) {

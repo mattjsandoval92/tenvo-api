@@ -247,6 +247,23 @@ header { margin-bottom:30px; }
 .activity-check { color:#54ae85;background:rgba(84,174,133,.09);padding:9px;border-radius:50%;display:flex; }
 .refresh-label { display:flex;gap:7px;align-items:center;font-size:11px; }
 .workspace-footer { display:flex;justify-content:space-between;padding-top:24px; }
+.owner-billing-panel { grid-column:1 / -1; }
+.owner-billing-panel h3 { margin-bottom:6px; }
+.billing-account-grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:18px 0; }
+.billing-account-grid code,.billing-price-identity code { overflow-wrap:anywhere;font-size:12px;color:var(--muted); }
+.billing-actions { display:flex;flex-wrap:wrap;gap:10px;margin:18px 0; }
+.billing-prices-heading { display:flex;align-items:center;justify-content:space-between;gap:16px;margin:24px 0 12px;padding-top:20px;border-top:1px solid var(--border); }
+.billing-prices-heading p { margin:6px 0 0; }
+.billing-price-row { display:grid;grid-template-columns:minmax(180px,.8fr) minmax(280px,1.2fr);align-items:center;gap:18px;padding:16px 0;border-top:1px solid var(--border); }
+.billing-price-identity,.billing-price-choice { display:grid;gap:7px;min-width:0; }
+.billing-price-choice { grid-template-columns:minmax(0,1fr) auto;align-items:end; }
+.billing-price-choice label { min-width:0; }
+@media(max-width:720px) {
+  .owner-billing-panel { grid-column:auto; }
+  .billing-account-grid,.billing-price-row,.billing-price-choice { grid-template-columns:1fr; }
+  .billing-prices-heading { align-items:stretch;flex-direction:column; }
+  .billing-prices-heading button,.billing-actions button,.billing-price-choice button { width:100%; }
+}
 .platform-clients { margin-top:20px; }
 .platform-client { background:var(--background); }
 .platform-client button { margin-top:10px; }
@@ -349,3 +366,12 @@ header { margin-bottom:30px; }
   display: flex;
   justify-content: center;
 }
+
+/* Club surfaces */
+.club-card{display:grid;gap:12px;padding:22px;border-radius:17px;background:var(--accent-soft);border:1px solid var(--border)}
+.club-card .code{font-size:34px;font-weight:550;letter-spacing:4px}
+.club-qr{display:grid;place-items:center;padding:16px;background:#fff;border-radius:12px;width:fit-content}
+.scan-video{width:100%;max-width:360px;border-radius:12px;background:var(--tertiary);aspect-ratio:4/3}
+.pill{display:inline-block;padding:3px 10px;border-radius:999px;background:var(--tertiary);font-size:12px}
+.pill.ok{color:var(--success)}.pill.bad{color:var(--destructive)}
+.member-page{max-width:880px;margin:0 auto;padding:32px 18px;display:grid;gap:20px}

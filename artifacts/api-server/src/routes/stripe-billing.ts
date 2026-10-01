@@ -8,9 +8,11 @@ import {
   createConnectAccountLink,
   createFreeSubscription,
   createSubscriptionCheckout,
+  isComplimentaryLoyaltyPlan,
   stripeClient,
 } from "../server/services/stripe-billing";
 import { absoluteUrl } from "../config/base-urls";
+import { createMemberCheckoutReturnState } from "../server/member-checkout-return";
 
 const router: IRouter = Router();
 
@@ -98,26 +100,45 @@ router.post(
       return;
     }
     try {
-      const freeSubscription = await createFreeSubscription(
-        req.tenantId!,
-        req.memberId,
-        planId,
-      );
-      if (freeSubscription) {
-        req.log.info(
-          { tenantId: req.tenantId, memberId: req.memberId, planId },
-          "Free membership activated",
+      if (await isComplimentaryLoyaltyPlan(req.tenantId!, planId)) {
+        const freeSubscription = await createFreeSubscription(
+          req.tenantId!,
+          req.memberId,
+          planId,
         );
-        res.status(201).json(freeSubscription);
-        return;
+        if (freeSubscription) {
+          req.log.info(
+            { tenantId: req.tenantId, memberId: req.memberId, planId },
+            "Free membership activated",
+          );
+          res.status(201).json(freeSubscription);
+          return;
+        }
       }
       const stripe = await stripeClient();
-      const session = await createSubscriptionCheckout(
-        req.tenantId!,
-        req.memberId,
-        planId,
-        stripe,
-      );
+      const returnState =
+        req.memberAuthMethod === "cookie" && req.memberSession
+          ? createMemberCheckoutReturnState({
+              sessionId: req.memberSession.id,
+              tenantId: req.memberSession.tenantId,
+              memberId: req.memberSession.memberId,
+              expiresAt: req.memberSession.expiresAt,
+            })
+          : undefined;
+      const session = returnState
+        ? await createSubscriptionCheckout(
+            req.tenantId!,
+            req.memberId,
+            planId,
+            stripe,
+            returnState,
+          )
+        : await createSubscriptionCheckout(
+            req.tenantId!,
+            req.memberId,
+            planId,
+            stripe,
+          );
       req.log.info(
         { tenantId: req.tenantId, memberId: req.memberId, planId },
         "Stripe Checkout session created",

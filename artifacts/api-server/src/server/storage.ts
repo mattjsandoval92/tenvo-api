@@ -45,7 +45,7 @@ export async function getPublicTenantConfig(
     orderBy: [asc(locationSchedule.weekday), asc(locationSchedule.startTime)],
   });
   const activePlans = await db.query.plans.findMany({
-    where: and(eq(plans.tenantId, tenantId), eq(plans.active, true)),
+    where: and(eq(plans.tenantId, tenantId), eq(plans.active, true), eq(plans.program, tenant.operatingMode)),
     orderBy: [asc(plans.sortOrder), asc(plans.name)],
   });
 
@@ -53,7 +53,10 @@ export async function getPublicTenantConfig(
     name: tenant.name,
     brand_tokens: normalizeBrandTokens(tenant.brandTokens, tenant.slug),
     vocabulary: tenant.vocabulary,
-    features: tenant.features,
+    operating_mode: tenant.operatingMode,
+    features: tenant.operatingMode === "club"
+      ? { ...tenant.features, points: false, rewards: false, redemptions: false, pos: false }
+      : tenant.features,
     home_layout: compatibleHomeLayout(tenant.homeLayout),
     tabs: tenant.tabs,
     config_version: tenant.configVersion,

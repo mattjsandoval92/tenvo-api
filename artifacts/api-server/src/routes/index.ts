@@ -7,12 +7,14 @@ import stripeBillingRouter from "./stripe-billing";
 import adminContentRouter from "./admin-content";
 import adminOperationsRouter from "./admin-operations";
 import adminBrandRouter from "./admin-brand";
+import clubRouter from "./club";
 
 import overviewRouter from "./admin-overview";
 import platformRouter from "./platform";
 
 import shift4StatusRouter from "./shift4-status";
 import purchasePointsRouter from "./purchase-points";
+import ownerStripeBillingRouter from "./owner-stripe-billing";
 
 const router: IRouter = Router();
 
@@ -23,7 +25,9 @@ router.use(overviewRouter);
 router.use(healthRouter);
 router.use(tenantRouter);
 router.use(authRouter);
+router.use(clubRouter);
 router.use(membershipRouter);
+router.use(ownerStripeBillingRouter);
 router.use(stripeBillingRouter);
 router.use(adminContentRouter);
 router.use(adminOperationsRouter);

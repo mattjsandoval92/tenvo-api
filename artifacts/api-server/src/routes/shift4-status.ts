@@ -7,7 +7,10 @@ import {
 } from "../middlewares/auth";
 import type { TenantRequest } from "../server/request-context";
 import type { LedgerState } from "../server/pos/shift4/local-ledger";
+import { requireLoyaltyMode } from "../server/services/tenant-mode";
 const router = Router();
+router.use("/member/points", requireMember, requireLoyaltyMode);
+router.use("/admin/integrations/shift4", requireStaff("manager"), requireLoyaltyMode);
 const rewardCatalog = [
   { id: "fries", sku: "FRIES", name: "Fries", points: 150, active: true },
   { id: "classic-burger", sku: "CLASSIC_BURGER", name: "Classic Burger", points: 300, active: true },

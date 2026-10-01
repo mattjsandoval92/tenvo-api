@@ -5,3 +5,6 @@
 - [Tenvo Twilio isolation](tenvo-twilio-isolation.md) — use dedicated restricted Verify credentials; never reuse or modify Resident Market’s shared Twilio connection.
 - [Destructive integration-test isolation](integration-test-isolation.md) — run opt-in database suites in a temporary database, never against the development dataset.
 - [Dashboard entrypoint verification](dashboard-entrypoint-verification.md) — verify the served module graph before editing a dashboard; artifact directories may wrap another app’s source.
+- [Runtime package assets](runtime-package-assets.md) — keep runtime-file-dependent packages external; fresh database sign-in catches failures hidden by existing tables.
+- [Stripe account boundary](stripe-account-boundary.md) — TapPass is Tenvo's dedicated account; verify the selected environment and never substitute another account.
+- [Hosted preview cookies](preview-cookie-proxy.md) — the hosted proxy can rewrite Lax to None; compare direct headers and retain server-side CSRF protection.

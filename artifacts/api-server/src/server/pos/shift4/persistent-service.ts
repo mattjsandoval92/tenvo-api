@@ -41,11 +41,12 @@ export async function processShift4(
     // Exclusive location lock precedes the tenant lock; avoids lock-upgrade deadlocks.
     const connection = (
       await client.query(
-        "SELECT c.* FROM shift4_connections c JOIN tenants t ON t.id=c.tenant_id WHERE c.store_id=$1 AND t.status='active' FOR UPDATE OF c",
+        "SELECT c.*, t.operating_mode FROM shift4_connections c JOIN tenants t ON t.id=c.tenant_id WHERE c.store_id=$1 AND t.status='active' FOR UPDATE OF c",
         [store],
       )
     ).rows[0];
     if (!connection) throw new LoyaltyError("UNKNOWN_LOCATION");
+    if (connection.operating_mode !== "loyalty") throw new LoyaltyError("FEATURE_DISABLED_IN_CLUB_MODE");
     tenant = connection.tenant_id;
     if (!connection.enabled || !connection.installed || !connection.certified)
       throw new LoyaltyError("LOCATION_NOT_ACTIVE");

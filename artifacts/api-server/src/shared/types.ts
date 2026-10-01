@@ -15,6 +15,7 @@ export interface HealthCheckResponse {
 }
 
 export interface PublicTenantConfig {
+  operating_mode: "loyalty" | "club";
   name: string;
   brand_tokens: Tenant["brandTokens"];
   vocabulary: Tenant["vocabulary"];

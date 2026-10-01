@@ -19,6 +19,7 @@ import {
 } from "@workspace/db/schema";
 import { requireStaff } from "../middlewares/auth";
 import type { TenantRequest } from "../server/request-context";
+import { getTenantMode, requireLoyaltyMode } from "../server/services/tenant-mode";
 
 const router: IRouter = Router();
 
@@ -81,6 +82,7 @@ const staffSchema = z.object({
   temporaryPassword: z.string().min(12).max(200),
 });
 const settingsSchema = z.object({
+  operatingMode: z.enum(["loyalty", "club"]),
   vocabulary: z.record(z.unknown()),
   features: z.record(z.unknown()),
   homeLayout: z.enum(["hero_pass", "catalog_first", "sunlit-welcome", "neon-catalog"]),
@@ -209,7 +211,7 @@ router.get("/admin/members/:id", requireStaff("manager"), async (req: TenantRequ
   res.json({ member: result.rows[0], redemptions: timeline.rows });
 });
 
-router.post("/admin/members/:id/balance-adjustments", requireStaff("manager"), async (req: TenantRequest, res): Promise<void> => {
+router.post("/admin/members/:id/balance-adjustments", requireStaff("manager"), requireLoyaltyMode, async (req: TenantRequest, res): Promise<void> => {
   const parsed = z.object({
     benefitKey: z.string().trim().min(1).max(80),
     delta: z.number().int().refine((value) => value !== 0),
@@ -277,7 +279,8 @@ router.post("/admin/members/:id/deactivate", requireStaff("manager"), async (req
 });
 
 router.get("/admin/plans", requireStaff("manager"), async (req: TenantRequest, res): Promise<void> => {
-  res.json({ plans: await db.select().from(plans).where(eq(plans.tenantId, req.tenantId!)).orderBy(asc(plans.sortOrder), asc(plans.name)) });
+  const mode = await getTenantMode(req.tenantId!);
+  res.json({ plans: await db.select().from(plans).where(and(eq(plans.tenantId, req.tenantId!), eq(plans.program, mode))).orderBy(asc(plans.sortOrder), asc(plans.name)) });
 });
 
 router.get("/admin/plans/:id", requireStaff("manager"), async (req: TenantRequest, res): Promise<void> => {
@@ -293,7 +296,12 @@ router.post("/admin/plans", requireStaff("manager"), async (req: TenantRequest, 
   const parsed = planSchema.safeParse(req.body);
   if (!parsed.success) return invalid(res, parsed.error.flatten());
   const { confirmBenefitKeyChange: _, ...data } = parsed.data;
-  const [plan] = await db.insert(plans).values({ ...data, benefits: data.benefits as PlanBenefit[], tenantId: req.tenantId! }).returning();
+  const program = await getTenantMode(req.tenantId!);
+  if (program === "club" && data.benefits.some(benefit => benefit.type === "countable")) {
+    res.status(400).json({ error: "CLUB_BENEFITS_DISPLAY_ONLY", message: "Club benefits are descriptive only; no redemption allowances are supported." });
+    return;
+  }
+  const [plan] = await db.insert(plans).values({ ...data, program, benefits: data.benefits as PlanBenefit[], tenantId: req.tenantId! }).returning();
   res.status(201).json({ plan });
 });
 
@@ -307,6 +315,10 @@ router.patch("/admin/plans/:id", requireStaff("manager"), async (req: TenantRequ
     return;
   }
   const nextBenefits = parsed.data.benefits;
+  if (existing.program === "club" && nextBenefits?.some(benefit => benefit.type === "countable")) {
+    res.status(400).json({ error: "CLUB_BENEFITS_DISPLAY_ONLY", message: "Club benefits are descriptive only; no redemption allowances are supported." });
+    return;
+  }
   if (nextBenefits) {
     const nextKeys = new Set(nextBenefits.map((benefit) => benefit.key));
     const changedKeys = existing.benefits.map((benefit) => benefit.key).filter((key) => !nextKeys.has(key));
@@ -520,6 +532,7 @@ router.get("/admin/settings", requireStaff("manager"), async (req: TenantRequest
   res.json({
     settings: {
       name: tenant.name,
+      operatingMode: tenant.operatingMode,
       vocabulary: tenant.vocabulary,
       features: tenant.features,
       homeLayout: tenant.homeLayout,
@@ -542,6 +555,7 @@ router.patch("/admin/settings", requireStaff("owner"), async (req: TenantRequest
     ...settings,
     ...(orderingMode ? { posProvider: orderingMode } : {}),
     updatedAt: new Date(),
+    configVersion: sql`${tenants.configVersion} + 1`,
   }).where(eq(tenants.id, req.tenantId!)).returning();
   res.json({ settings: tenant });
 });

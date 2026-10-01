@@ -4,9 +4,12 @@ import { requireMember, requireStaff, type AuthenticatedMemberRequest } from "..
 import type { TenantRequest } from "../server/request-context";
 import { redeem } from "../server/services/entitlements";
 import { db } from "@workspace/db";
+import { requireLoyaltyMode } from "../server/services/tenant-mode";
 
 const router: IRouter = Router();
 const rows = <T>(result: { rows: unknown[] }) => result.rows as T[];
+router.use(["/me/entitlements", "/me/pass", "/me/redemptions"], requireMember, requireLoyaltyMode);
+router.use(["/staff/redeem", "/staff/member-lookup", "/staff/pass"], requireStaff(), requireLoyaltyMode);
 
 router.get("/me/membership", requireMember, async (req: AuthenticatedMemberRequest, res) => {
   const result = await db.execute(sql`SELECT * FROM memberships WHERE tenant_id = ${req.tenantId} AND member_id = ${req.memberId} ORDER BY current_period_end DESC LIMIT 1`);

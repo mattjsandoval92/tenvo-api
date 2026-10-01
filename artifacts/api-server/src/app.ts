@@ -5,6 +5,7 @@ import express, {
   type Response,
 } from "express";
 import cors from "cors";
+import cookieParser from "cookie-parser";
 import pinoHttp from "pino-http";
 import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
@@ -160,6 +161,7 @@ app.use(
       "Authorization",
       "If-None-Match",
       "X-Tenant-Id",
+      "X-Tenvo-Member-Browser",
     ],
     exposedHeaders: ["ETag"],
   }),
@@ -173,6 +175,7 @@ app.post(
 app.use("/api/integrations/shift4", shift4Router);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+app.use(cookieParser());
 const PgSession = connectPgSimple(session);
 const sessionSecret =
   process.env.SESSION_SECRET ??
@@ -194,7 +197,7 @@ app.use(
     cookie: {
       httpOnly: true,
       sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
+      secure: process.env.NODE_ENV === "production" ? true : "auto",
       maxAge: 8 * 60 * 60 * 1000,
     },
   }),

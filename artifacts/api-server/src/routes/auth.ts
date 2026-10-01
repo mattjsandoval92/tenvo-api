@@ -24,10 +24,16 @@ import {
 } from "../server/staff-password-reset";
 import { resolveTenant } from "../server/tenant-resolution";
 import type { TenantRequest } from "../server/request-context";
+import {
+  clearMemberBrowserSessionCookie,
+  setMemberBrowserSessionCookie,
+} from "../server/member-browser-session";
+import { matchesMemberCheckoutReturnState } from "../server/member-checkout-return";
 
 const router: IRouter = Router();
 const GENERIC_CODE_RESPONSE = '{"status":"ok"}';
 const GENERIC_RESET_RESPONSE = '{"status":"ok"}';
+const MEMBER_BROWSER_LOGIN_HEADER = "X-Tenvo-Member-Browser";
 
 function memberView(member: AuthenticatedMemberRequest["member"]) {
   const name = member.name.trim();
@@ -92,7 +98,13 @@ router.post("/auth/verify-code", resolveTenant, async (req: TenantRequest, res) 
       res.status(401).json({ error: "CODE_INVALID", message: "The sign-in code is invalid or expired." });
       return;
     }
-    res.status(200).json({ token: result.token, member: memberView(result.member as AuthenticatedMemberRequest["member"]) });
+    const member = memberView(result.member as AuthenticatedMemberRequest["member"]);
+    if (req.get(MEMBER_BROWSER_LOGIN_HEADER) === "true") {
+      await setMemberBrowserSessionCookie(res, result.token);
+      res.status(200).json({ member });
+      return;
+    }
+    res.status(200).json({ token: result.token, member });
   } catch (error) {
     req.log.error({ event: "member_code_verification_failed" }, "Member code verification failed");
     res.status(500).json({ error: "AUTH_VERIFICATION_FAILED", message: "Unable to verify the sign-in code." });
@@ -167,7 +179,13 @@ router.post("/auth/phone/verify-code", resolveTenant, async (req: TenantRequest,
       res.status(500).json({ error: "AUTH_VERIFICATION_FAILED", message: "Unable to verify the phone sign-in code." });
       return;
     }
-    res.json({ token: result.token, member: memberView(result.member as AuthenticatedMemberRequest["member"]) });
+    const member = memberView(result.member as AuthenticatedMemberRequest["member"]);
+    if (req.get(MEMBER_BROWSER_LOGIN_HEADER) === "true") {
+      await setMemberBrowserSessionCookie(res, result.token);
+      res.json({ member });
+      return;
+    }
+    res.json({ token: result.token, member });
   } catch {
     req.log.error({ event: "member_sms_verification_failed" }, "Member SMS verification failed");
     res.status(503).json({ error: "SMS_VERIFICATION_UNAVAILABLE", message: "Unable to verify the phone sign-in code." });
@@ -175,14 +193,49 @@ router.post("/auth/phone/verify-code", resolveTenant, async (req: TenantRequest,
 });
 
 router.post("/auth/logout", requireMember, async (req: AuthenticatedMemberRequest, res) => {
-  const token = (req.get("Authorization") ?? "").slice(7);
-  await db.update(memberSessions).set({ revokedAt: new Date() }).where(eq(memberSessions.tokenHash, tokenHash(token)));
+  if (req.memberSession) {
+    await db.update(memberSessions)
+      .set({ revokedAt: new Date() })
+      .where(eq(memberSessions.id, req.memberSession.id));
+  }
+  clearMemberBrowserSessionCookie(res);
   res.status(204).end();
 });
 
 router.get("/me", requireMember, (req: AuthenticatedMemberRequest, res) => {
   res.json({ member: memberView(req.member) });
 });
+
+router.post(
+  "/me/checkout-return",
+  requireMember,
+  (req: AuthenticatedMemberRequest, res) => {
+    const session = req.memberSession;
+    if (
+      req.memberAuthMethod !== "cookie" ||
+      !session ||
+      !matchesMemberCheckoutReturnState(req.body?.returnState, {
+        sessionId: session.id,
+        tenantId: session.tenantId,
+        memberId: session.memberId,
+        expiresAt: session.expiresAt,
+      })
+    ) {
+      res.status(403).json({
+        error: "CHECKOUT_RETURN_INVALID",
+        message: "This checkout return is invalid or has expired. Sign in to continue.",
+      });
+      return;
+    }
+    // A browser redirect is not evidence of payment. This endpoint only
+    // restores the authenticated member context; the signed Stripe webhook
+    // remains the sole authority that can activate paid coverage.
+    res.json({
+      status: "payment_pending",
+      member: memberView(req.member),
+    });
+  },
+);
 
 router.post("/me/phone/request-code", requireMember, async (req: AuthenticatedMemberRequest, res) => {
   const phone = normalizeSmsPhone(req.body?.phone);
@@ -517,6 +570,7 @@ router.get("/staff/me", requireStaff("staff", true), async (req: TenantRequest, 
     staff: { id: staff.id, name: staff.name, role: staff.role },
     tenantId: req.session.staffTenantId ?? null,
     tenantSlug: tenant?.slug ?? null,
+    operatingMode: tenant?.operatingMode ?? "loyalty",
   });
 });
 

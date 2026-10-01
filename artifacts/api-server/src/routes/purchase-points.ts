@@ -4,8 +4,10 @@ import { pool } from "@workspace/db";
 import { requireStaff } from "../middlewares/auth";
 import type { TenantRequest } from "../server/request-context";
 import { normalizeMemberPhone } from "../server/member-auth";
+import { requireLoyaltyMode } from "../server/services/tenant-mode";
 
 const router = Router();
+router.use(["/admin/points", "/admin/pos-test"], requireStaff(), requireLoyaltyMode);
 const emptyState = { version: 1, balances: [], offers: [], purchases: [] };
 const rewardCatalog = [
   { id: "fries", sku: "FRIES", name: "Fries", points: 150, active: true },

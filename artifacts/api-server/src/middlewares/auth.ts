@@ -3,6 +3,11 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@workspace/db";
 import { memberSessions, members, staffUsers } from "@workspace/db/schema";
 import { findMemberSession } from "../server/member-auth";
+import {
+  clearMemberBrowserSessionCookie,
+  getMemberBrowserSessionToken,
+  isMemberBrowserMutationAllowed,
+} from "../server/member-browser-session";
 import type { TenantRequest } from "../server/request-context";
 
 declare module "express-session" {
@@ -14,7 +19,12 @@ declare module "express-session" {
   }
 }
 
-type MemberRequest = TenantRequest & { memberId?: string; member?: typeof members.$inferSelect };
+type MemberRequest = TenantRequest & {
+  memberId?: string;
+  member?: typeof members.$inferSelect;
+  memberSession?: typeof memberSessions.$inferSelect;
+  memberAuthMethod?: "bearer" | "cookie";
+};
 const roleRank = { staff: 1, manager: 2, owner: 3, platform_admin: 4 } as const;
 
 export async function requireMember(
@@ -23,13 +33,28 @@ export async function requireMember(
   next: NextFunction,
 ): Promise<void> {
   const match = /^Bearer ([A-Za-z0-9_-]{32,})$/.exec(req.get("Authorization") ?? "");
-  if (!match) {
+  const browserToken = match ? undefined : getMemberBrowserSessionToken(req);
+  const token = match?.[1] ?? browserToken;
+  if (!token) {
     res.status(401).json({ error: "MEMBER_AUTH_REQUIRED", message: "Member authentication is required." });
     return;
   }
+  const isMutation = !["GET", "HEAD", "OPTIONS"].includes(req.method);
+  if (
+    browserToken &&
+    isMutation &&
+    !isMemberBrowserMutationAllowed(req)
+  ) {
+    res.status(403).json({
+      error: "MEMBER_CSRF_REJECTED",
+      message: "Member session requests must come from the signed-in site.",
+    });
+    return;
+  }
   try {
-    const session = await findMemberSession(match[1]!);
+    const session = await findMemberSession(token);
     if (!session) {
+      if (browserToken) clearMemberBrowserSessionCookie(res);
       res.status(401).json({ error: "MEMBER_SESSION_INVALID", message: "The member session is invalid or expired." });
       return;
     }
@@ -37,12 +62,15 @@ export async function requireMember(
       where: and(eq(members.id, session.memberId), eq(members.tenantId, session.tenantId)),
     });
     if (!member) {
+      if (browserToken) clearMemberBrowserSessionCookie(res);
       res.status(401).json({ error: "MEMBER_SESSION_INVALID", message: "The member session is invalid or expired." });
       return;
     }
     await db.update(memberSessions).set({ lastUsedAt: new Date() }).where(eq(memberSessions.id, session.id));
     req.memberId = member.id;
     req.member = member;
+    req.memberSession = session;
+    req.memberAuthMethod = browserToken ? "cookie" : "bearer";
     req.tenantId = session.tenantId;
     req.principal = { tenantId: session.tenantId };
     // The session is authoritative. No header/query tenant value is consulted.

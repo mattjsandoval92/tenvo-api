@@ -22,6 +22,8 @@ import {PlatformPanel} from "./PlatformPanel";
 import { Shift4Panel } from "./Shift4Panel";
 import { PointsPanel } from "./PointsPanel";
 
+import { AttendancePanel, AttendanceReport, ClubTiersPanel } from "./ClubPanels";
+import { MemberPage } from "./MemberPage";
 import { AuthView } from "./AuthView";
 import { api, type Session } from "./api";
 
@@ -39,9 +41,12 @@ type NavKey =
   | "reports"
   | "brand"
   | "settings"
-  | "pos-test";
+  | "pos-test" | "checkin" | "clubtiers" | "attendance";
 
 const navigation: Array<{ key: NavKey; label: string; icon: any }> = [
+  { key: "checkin", label: "Check-in", icon: ScanLine },
+  { key: "clubtiers", label: "Club tiers", icon: CreditCard },
+  { key: "attendance", label: "Attendance", icon: BarChart3 },
   { key: "integrations", label: "POS connection", icon: Settings },
   { key: "overview", label: "Overview", icon: LayoutDashboard },
   { key: "redeem", label: "Lookup & redeem", icon: ScanLine },
@@ -83,12 +88,18 @@ function DataPanel({ endpoint, noun }: { endpoint: string; noun: string }) {
 }
 
 export function App() {
+  if (new URLSearchParams(window.location.search).get("member") === "1") return <MemberPage />;
+  return <StaffApp />;
+}
+
+function StaffApp() {
   const [dark, setDark] = useState(() => localStorage.getItem("tenvo-admin-appearance") !== "light");
   const [tenantName, setTenantName] = useState("Workspace");
   useEffect(() => { document.documentElement.classList.toggle("dark", dark); localStorage.setItem("tenvo-admin-appearance", dark ? "dark" : "light"); }, [dark]);
   const [session, setSession] = useState<Session | null>();
   const [platform, setPlatform] = useState(true);
-  const [active, setActive] = useState<NavKey>("overview");
+  const [active, setActive] = useState<NavKey>(() =>
+    new URLSearchParams(window.location.search).get("panel") === "clubtiers" ? "clubtiers" : "overview");
   useEffect(() => { api<Session>("/api/staff/me").then(setSession).catch(() => setSession(null)); }, []);
   useEffect(() => {
     setTenantName("Workspace");
@@ -96,28 +107,38 @@ export function App() {
     if (session?.tenantId) api<{tenant:{name:string}}>("/api/admin/overview").then(d=>{if(current)setTenantName(d.tenant.name)}).catch(()=>{});
     return ()=>{current=false};
   }, [session?.tenantId]);
-  useEffect(()=>{if(session?.staff.role === "staff")setActive(session.tenantSlug === "hammer-burger" ? "points" : "redeem")},[session?.staff.role, session?.tenantSlug]);
+  useEffect(()=>{if(session?.staff.role === "staff")setActive(session.operatingMode==="club"?"checkin":session.tenantSlug === "hammer-burger" ? "points" : "redeem")},[session?.staff.role, session?.tenantSlug, session?.operatingMode]);
   const activeLabel = useMemo(() => navigation.find((item) => item.key === active)!.label, [active]);
   if (session === undefined) return <main className="loading">Loading Tenvo…</main>;
   if (!session) return <AuthView onLogin={setSession} />;
 
   const showPlatform = session.staff.role === "platform_admin" && (platform || !session.tenantId);
+  const club = session.operatingMode === "club";
+  const isStaff = session.staff.role === "staff";
+  const clubHidden = ["integrations","redeem","points","pos-test","plans"];
+  const loyaltyHidden = ["checkin","clubtiers","attendance"];
   const isHammerPilot = session.tenantSlug === "hammer-burger";
+  const refetchSession = async () => setSession(await api<Session>("/api/staff/me"));
   const content =
     showPlatform ? <PlatformPanel onSelect={async()=>{setSession(await api<Session>("/api/staff/me"));setPlatform(false);setActive("overview")}}/> :
+    club && active === "checkin" ? <AttendancePanel /> :
+    club && active === "clubtiers" && !isStaff ? <ClubTiersPanel role={session.staff.role} /> :
+    club && active === "attendance" && !isStaff ? <AttendanceReport /> :
+    club && isStaff ? <AttendancePanel /> :
+    club && clubHidden.includes(active) ? <OverviewPanel onMembers={()=>setActive("members")} onBrand={()=>setActive("brand")} /> :
     active === "points" && isHammerPilot ? <PointsPanel session={session} /> :
     (active === "redeem" || (session.staff.role === "staff" && !isHammerPilot)) ? <RedemptionPanel/> :
     active === "integrations" ? <Shift4Panel /> :
     active === "catalog" ? <DataPanel endpoint="/api/admin/catalog" noun="Catalog" /> :
     active === "events" ? <DataPanel endpoint="/api/admin/events" noun="Events" /> :
     active === "reports" ? <ReportsPanel /> :
-    active === "members" ? <MembersPanel role={session.staff.role} /> :
+    active === "members" ? <MembersPanel role={session.staff.role} club={club} /> :
     active === "pos-test" && import.meta.env.DEV ? <PosTestConsole /> :
     active === "plans" ? <PlansPanel /> :
     active === "locations" ? <LocationsPanel /> :
     active === "staff" ? <StaffPanel /> :
     active === "brand" ? <BrandPanel /> :
-    active === "settings" ? <SettingsPanel /> :
+    active === "settings" ? <SettingsPanel role={session.staff.role} onModeChange={refetchSession} /> :
     <OverviewPanel onMembers={()=>setActive("members")} onBrand={()=>setActive("brand")} />;
 
   return (
@@ -127,7 +148,7 @@ export function App() {
       <aside className="workspace-sidebar">
         <div className="workspace-identity"><div className="workspace-avatar">{showPlatform ? "T" : tenantName.slice(0,2).toUpperCase()}</div><div><strong>{showPlatform?"Tenvo platform":tenantName}</strong><small>{showPlatform?"All client workspaces":"Client workspace"}</small></div></div>
         <p className="nav-caption">WORKSPACE</p>
-        <nav aria-label="Workspace">{session.staff.role === "platform_admin" && <button className={showPlatform?"active":""} onClick={()=>setPlatform(true)}><ShieldCheck size={20}/><span>All clients</span></button>}{navigation.filter(item=>(item.key!=="points" || isHammerPilot) && (session.staff.role!=="staff" || item.key==="redeem" || (item.key==="points" && isHammerPilot))).map(({ key, label, icon: Icon }) => <button key={key} disabled={!session.tenantId} className={!showPlatform && active === key ? "active" : ""} onClick={() => {setActive(key);setPlatform(false)}}><Icon size={20} /><span>{label}</span></button>)}</nav>
+        <nav aria-label="Workspace">{session.staff.role === "platform_admin" && <button className={showPlatform?"active":""} onClick={()=>setPlatform(true)}><ShieldCheck size={20}/><span>All clients</span></button>}{navigation.filter(item=>(club ? !clubHidden.includes(item.key) && (!isStaff || item.key==="checkin") : !loyaltyHidden.includes(item.key)) && (item.key!=="points" || isHammerPilot) && (club || session.staff.role!=="staff" || item.key==="redeem" || (item.key==="points" && isHammerPilot))).map(({ key, label, icon: Icon }) => <button key={key} disabled={!session.tenantId} className={!showPlatform && active === key ? "active" : ""} onClick={() => {setActive(key);setPlatform(false)}}><Icon size={20} /><span>{label}</span></button>)}</nav>
         <div className="sidebar-footer"><strong>{session.staff.name}</strong><small>{session.staff.role.replaceAll("_"," ")}</small><button onClick={async()=>{await api("/api/staff/logout",{method:"POST"});setSession(null);setPlatform(true)}}><LogOut size={16}/>Sign out</button></div>
       </aside>
       <div className="workspace-main">
