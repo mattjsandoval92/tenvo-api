@@ -88,11 +88,12 @@ An enabled connected-account test webhook was created on the selected platform
 for this workspace's HTTPS preview at `/api/webhooks/stripe`, receiving only
 `invoice.paid`, `invoice.payment_failed`, `customer.subscription.updated`, and
 `customer.subscription.deleted`. The older destination was left unchanged.
-Its signing secret must be copied directly from Stripe into the secure
-`TENVO_TAPPASS_SANDBOX_WEBHOOK_SECRET` form; it is not exposed in chat or saved
-to workspace files. Actual checkout and lifecycle verification remains pending
-until that secret is configured and explicit credential access is enabled only
-in the disposable preview.
+Its signing secret was configured through the secure
+`TENVO_TAPPASS_SANDBOX_WEBHOOK_SECRET` form; it was not exposed in chat or saved
+to workspace files. Actual hosted test checkout and automatic signed lifecycle
+delivery have passed in the explicitly opted-in disposable preview.
+See [the verification report](tappass-sandbox-verification.md) for evidence,
+cleanup, and the remaining cancellation-notice display issue.
 
 ## Future client onboarding (requires separate approval)
 

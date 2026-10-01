@@ -156,7 +156,18 @@ kill can bypass cleanup; verify and remove the specific database name printed
 at startup if that occurs. Do not run the regular API workflow
 at the same time on that port. Development email-code echo is enabled only
 inside this synthetic preview process; delivery credentials are removed.
-The sandbox does not make a real payment or activate a real subscription.
+The default sandbox does not call Stripe or activate an external subscription.
+The explicit `--serve --tappass-sandbox` option restores only the two named
+TapPass test credentials into the disposable API process. Both must be complete
+and configured before startup; the option is refused without `--serve` or in
+production. Test suites still receive no external credentials. Email/SMS delivery
+and connector identity remain removed even with this option.
+
+The managed development preview currently uses this explicit option for
+approved test-mode checkout and lifecycle verification. All tenant/member data
+is still disposable. Restarting the preview recreates synthetic IDs and clears
+owner account/price mappings; repeat the verified owner setup before checkout.
+Live billing remains disabled.
 
 The new migrations are not automatically applied to existing development or
 production databases by this verification runner. Review both club and billing

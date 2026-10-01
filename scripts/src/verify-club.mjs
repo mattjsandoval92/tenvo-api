@@ -14,6 +14,7 @@ const requireFromDb = createRequire(path.join(dbRoot, "package.json"));
 const { Client } = requireFromDb("pg");
 const requireFromApi = createRequire(path.join(apiRoot, "package.json"));
 const serveSandbox = process.argv.includes("--serve");
+const enableTapPassSandbox = process.argv.includes("--tappass-sandbox");
 
 const migrationDirectory = path.join(dbRoot, "migrations");
 const fixedTestFiles = [
@@ -74,7 +75,9 @@ function redact(value) {
       }
     }
   }
-  return text.replace(/postgres(?:ql)?:\/\/[^\s"'<>]+/gi, "[redacted database URL]");
+  return text
+    .replace(/postgres(?:ql)?:\/\/[^\s"'<>]+/gi, "[redacted database URL]")
+    .replace(/(?:sk|rk)_(?:test|live)_[A-Za-z0-9_]+|whsec_[A-Za-z0-9_]+/g, "[redacted Stripe credential]");
 }
 
 function signalExitCode(signal) {
@@ -206,6 +209,15 @@ async function main() {
   if (process.env.NODE_ENV === "production" || process.env.REPLIT_DEPLOYMENT === "1") {
     throw new Error("Isolated club verification is disabled in production; no database was changed.");
   }
+  if (enableTapPassSandbox) {
+    if (!serveSandbox) {
+      throw new Error("--tappass-sandbox requires --serve; test suites never receive real credentials.");
+    }
+    if (!/^(sk|rk)_test_[A-Za-z0-9_]+$/.test(process.env.TENVO_TAPPASS_SANDBOX_SECRET_KEY ?? "") ||
+        !/^whsec_[A-Za-z0-9_]+$/.test(process.env.TENVO_TAPPASS_SANDBOX_WEBHOOK_SECRET ?? "")) {
+      throw new Error("Explicit sandbox preview requires complete TapPass test and webhook credentials.");
+    }
+  }
   if (!process.env.DATABASE_URL) {
     throw new Error("DATABASE_URL is required; no database was changed.");
   }
@@ -320,6 +332,14 @@ async function main() {
       // send email/SMS or retrieve a real external-service credential.
       for (const key of Object.keys(sandboxEnv)) {
         if (/RESEND|TWILIO|REPL_IDENTITY|WEB_REPL_RENEWAL|REPLIT_CONNECTORS_HOSTNAME/.test(key)) delete sandboxEnv[key];
+      }
+      if (enableTapPassSandbox) {
+        // These are the only external-service credentials permitted, and only
+        // after the disposable database and synthetic tenant have been created.
+        // The application's account gate verifies the selected platform on use.
+        sandboxEnv.TENVO_TAPPASS_SANDBOX_SECRET_KEY = process.env.TENVO_TAPPASS_SANDBOX_SECRET_KEY;
+        sandboxEnv.TENVO_TAPPASS_SANDBOX_WEBHOOK_SECRET = process.env.TENVO_TAPPASS_SANDBOX_WEBHOOK_SECRET;
+        console.log("Explicit TapPass test billing enabled in disposable preview; email/SMS remain disabled.");
       }
       await run("node", ["--enable-source-maps", "./dist/index.mjs"], {
         cwd: apiRoot,

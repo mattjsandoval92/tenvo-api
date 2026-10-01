@@ -12,8 +12,11 @@ legacy memberships, or charge existing members as part of this checklist.
    Use `--suite=<approved-test-file>` for a focused rerun, or `--serve` for an
    isolated synthetic preview. Stopping the preview drops its temporary DB.
    The managed development API workflow currently runs this isolated preview
-   automatically; restarting it recreates synthetic data rather than accessing
-   the normal development dataset. Production commands are unchanged.
+   with explicit `--tappass-sandbox` opt-in, restoring only the named test key
+   and webhook signing secret. Email/SMS and connector credentials stay removed.
+   Restarting it recreates synthetic data and clears owner account/price mappings
+   rather than accessing the normal development dataset. Production commands
+   are unchanged.
 4. As the tenant owner, install the distinct paid templates, verify/link only
    the selected test merchant, and map its existing verified USD prices.
    Preserve the old free Mug Club plan and memberships unchanged.
