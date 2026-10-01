@@ -34,6 +34,9 @@ export function assertTapPassSandboxEnvironment(env: SandboxEnvironment): string
   if (!/^(sk|rk)_test_/.test(key)) {
     throw new Error("TENVO_TAPPASS_SANDBOX_SECRET_KEY must be a Stripe test-mode key.");
   }
+  if (!/^(sk|rk)_test_[A-Za-z0-9_]+$/.test(key)) {
+    throw new Error("TENVO_TAPPASS_SANDBOX_SECRET_KEY must be a complete, unmasked test-mode key.");
+  }
   return key;
 }
 

@@ -29,6 +29,12 @@ describe("explicit TapPass credential boundary", () => {
     expect(() => assertTapPassSandboxEnvironment({ ...env, NODE_ENV: "production" })).toThrow("disabled");
     expect(() => assertTapPassSandboxEnvironment({ ...env, STRIPE_BILLING_TEST_MODE: undefined })).toThrow("STRIPE_BILLING_TEST_MODE");
   });
+  it("rejects masked or malformed test credentials before making a request", () => {
+    for (const key of ["sk_test_masked…", "rk_test_******", "sk_test_bad\nheader", "sk_test_"]) {
+      expect(() => assertTapPassSandboxEnvironment({ ...env, TENVO_TAPPASS_SANDBOX_SECRET_KEY: key }))
+        .toThrow("complete, unmasked");
+    }
+  });
   it("checks the authenticated platform account before returning a client", async () => {
     const correct = { accounts: { retrieve: vi.fn().mockResolvedValue({ id: TAPPASS_SANDBOX_ACCOUNT_ID }) } };
     expect(await verifyTapPassSandboxAccount(correct)).toBe(correct);

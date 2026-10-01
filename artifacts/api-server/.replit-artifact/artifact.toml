@@ -10,7 +10,7 @@ name = "API Server"
 paths = ["/", "/api", "/admin"]
 
 [services.development]
-run = "pnpm --filter @workspace/api-server run dev"
+run = "pnpm --filter @workspace/scripts exec node src/verify-club.mjs --serve"
 
 [services.production]
 
