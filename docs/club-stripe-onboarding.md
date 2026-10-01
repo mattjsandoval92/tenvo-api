@@ -76,10 +76,28 @@ Account compatibility requires `controller.losses.payments = stripe`,
 and `controller.requirement_collection = stripe`. Unsupported existing accounts
 are rejected rather than silently moved to different liability or fee terms.
 
+## Selected sandbox verification status
+
+The selected TapPass platform and connected merchant have been verified using
+the explicit test credential. The merchant has charge and payout capability
+and the required direct-charge controller settings. Its existing active test
+prices match all three approved products: $15/month Mug Club, $15/month Burger
+Club, and $300/year Hammer Head VIP. No accounts, products, or prices were created.
+
+An enabled connected-account test webhook was created on the selected platform
+for this workspace's HTTPS preview at `/api/webhooks/stripe`, receiving only
+`invoice.paid`, `invoice.payment_failed`, `customer.subscription.updated`, and
+`customer.subscription.deleted`. The older destination was left unchanged.
+Its signing secret must be copied directly from Stripe into the secure
+`TENVO_TAPPASS_SANDBOX_WEBHOOK_SECRET` form; it is not exposed in chat or saved
+to workspace files. Actual checkout and lifecycle verification remains pending
+until that secret is configured and explicit credential access is enabled only
+in the disposable preview.
+
 ## Future client onboarding (requires separate approval)
 
-No real Stripe account, price, webhook configuration, subscription, or
-production setting was created during implementation.
+No live billing, production setting, existing member, or normal database was
+changed during sandbox setup.
 
 1. Review the additive club and billing migrations and account/subscription
    uniqueness in the target database. Apply them only in an approved rollout.
