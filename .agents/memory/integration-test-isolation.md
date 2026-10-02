@@ -31,3 +31,17 @@ newer database with different tenant and member IDs.
 webhook receipt IDs read-only across the known test databases. Do not drop,
 repoint, merge, or replay until the original identity and active runtime
 database are reconciled.
+
+For a Tenvo preview cutover, an exact-PID SIGKILL of the old runner prevented
+its destructive `finally` block; the workflow supervisor then terminated the
+API child and marked the service failed. The recorded databases remained
+accessible.
+
+**Why:** The preview runner's normal shutdown force-drops its disposable
+database, so a routine workflow restart is unsafe until the runner cannot run
+that cleanup.
+
+**How to apply:** Record database identities and counts, create restricted
+backups, SIGKILL only the verified old runner PID, then confirm the runner is
+gone and each database still matches its inventory before restarting the
+workflow.

@@ -132,13 +132,19 @@ export function MemberPage() {
   async function requestCode() {
     setError("");
     setNote("");
+    setCode("");
     try {
-      await call("/auth/request-code", {
+      const result = await call("/auth/request-code", {
         method: "POST",
         body: JSON.stringify({ email }),
       });
       setSent(true);
-      setNote("If that email belongs to a member, a code is on its way.");
+      if (typeof result.code === "string" && /^\d{6}$/.test(result.code)) {
+        setCode(result.code);
+        setNote(`Development sign-in code: ${result.code}`);
+      } else {
+        setNote("If that email belongs to a member, a code is on its way.");
+      }
     } catch (cause) {
       setError((cause as Error).message);
     }
@@ -152,6 +158,7 @@ export function MemberPage() {
         body: JSON.stringify({ email, code }),
       });
       setCode("");
+      setNote("");
       setConnected(true);
     } catch (cause) {
       setError((cause as Error).message);
@@ -202,7 +209,7 @@ export function MemberPage() {
       <label>Club (tenant slug)<input value={slug} onChange={(e) => setSlug(e.target.value)} /></label>
       <label>Email<input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
       {sent && <label>Six-digit code<input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value)} /></label>}
-      {error && <p className="error" role="alert">{error}</p>}{note && <p className="muted">{note}</p>}
+      {error && <p className="error" role="alert">{error}</p>}{note && <p className="muted" role="status" aria-live="polite">{note}</p>}
       <p className="muted">You stay signed in on this browser for up to 8 hours. The session is held in a protected cookie, never a URL or browser storage.</p>
       {sent ? <button className="primary" disabled={code.length !== 6} onClick={verify}>Verify and sign in</button> : null}
       <button className={sent ? "" : "primary"} disabled={!email || !slug} onClick={requestCode}>{sent ? "Send a new code" : "Email me a code"}</button>

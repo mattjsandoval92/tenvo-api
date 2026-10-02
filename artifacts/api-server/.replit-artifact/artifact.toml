@@ -10,7 +10,7 @@ name = "API Server"
 paths = ["/", "/api", "/admin"]
 
 [services.development]
-run = "pnpm --filter @workspace/scripts exec node src/verify-club.mjs --serve --tappass-sandbox"
+run = "pnpm --filter @workspace/scripts exec node src/launch-pinned-club-preview.mjs --tappass-sandbox"
 
 [services.production]
 
