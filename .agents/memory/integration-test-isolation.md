@@ -17,3 +17,17 @@ prefix (another agent may own a concurrent sandbox).
 
 **Why:** A background sandbox was terminated without its normal cleanup output;
 the recorded temporary database names were needed to safely remove leftovers.
+
+When a preview workflow switches databases, inspect both the running API's
+database and the prior disposable database before concluding that state was
+erased or replaying a payment event. A previous database can remain accessible
+while the restarted server uses a newly generated one.
+
+**Why:** A connected-account invoice had already created an active membership
+and webhook receipt in the prior database; the current API was reading from a
+newer database with different tenant and member IDs.
+
+**How to apply:** Compare tenant, member, plan, subscription, invoice, and
+webhook receipt IDs read-only across the known test databases. Do not drop,
+repoint, merge, or replay until the original identity and active runtime
+database are reconciled.

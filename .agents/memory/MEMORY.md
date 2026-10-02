@@ -3,7 +3,7 @@
 - [Skytab integration boundary](skytab-integration-boundary.md) — Tenvo owns memberships and benefits; Skytab remains authoritative for restaurant commerce and broad loyalty.
 - [Tenvo dashboard visual direction](tenvo-dashboard-visual-direction.md) — use the Hospitality Workspace identity while retaining shadcn components and semantic tokens.
 - [Tenvo Twilio isolation](tenvo-twilio-isolation.md) — use dedicated restricted Verify credentials; never reuse or modify Resident Market’s shared Twilio connection.
-- [Destructive integration-test isolation](integration-test-isolation.md) — run opt-in database suites in a temporary database, never against the development dataset.
+- [Destructive integration-test isolation](integration-test-isolation.md) — isolate test databases and verify prior preview databases before concluding their Stripe state was lost.
 - [Dashboard entrypoint verification](dashboard-entrypoint-verification.md) — verify the served module graph before editing a dashboard; artifact directories may wrap another app’s source.
 - [Runtime package assets](runtime-package-assets.md) — keep runtime-file-dependent packages external; fresh database sign-in catches failures hidden by existing tables.
 - [Stripe account boundary](stripe-account-boundary.md) — TapPass is Tenvo's dedicated account; verify the selected environment and never substitute another account.
