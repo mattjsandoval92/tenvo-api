@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type Stripe from "stripe";
+import { PgDialect } from "drizzle-orm/pg-core";
 
 const { execute } = vi.hoisted(() => ({ execute: vi.fn() }));
 vi.mock("@workspace/db", () => ({ db: { execute } }));
@@ -77,10 +78,34 @@ describe("member sandbox merchant and tenant boundary", () => {
     expect(fake.update).not.toHaveBeenCalled();
   });
   it("allows end-of-period cancellation only in the selected merchant", async () => {
-    execute.mockResolvedValue({ rows: [cancellationRecord] });
+    execute
+      .mockResolvedValueOnce({ rows: [cancellationRecord] })
+      .mockResolvedValueOnce({ rows: [] });
     const fake = client();
     await cancelSubscriptionAtPeriodEnd("tenant", "member", fake.stripe);
     expect(fake.update).toHaveBeenCalledWith("sub_Synthetic",
       { cancel_at_period_end: true }, { stripeAccount: accountId });
+    expect(execute).toHaveBeenCalledTimes(2);
+    const persistedUpdate = new PgDialect().sqlToQuery(execute.mock.calls[1]![0] as never);
+    expect(persistedUpdate.sql).toMatch(
+      /UPDATE memberships\s+SET cancel_at_period_end = true\s+WHERE id = \$1\s+AND tenant_id = \$2\s+AND member_id = \$3\s+AND external_subscription_id = \$4\s+AND payment_source = 'stripe'\s+AND status = 'active'/,
+    );
+    expect(persistedUpdate.params).toEqual([
+      cancellationRecord.id, "tenant", "member", "sub_Synthetic",
+    ]);
+    expect(persistedUpdate.sql.match(/SET([\s\S]*?)WHERE/)?.[1]).toMatch(
+      /^\s+cancel_at_period_end = true\s+$/,
+    );
+  });
+  it("does not persist cancellation when Stripe rejects the request", async () => {
+    execute.mockResolvedValueOnce({ rows: [cancellationRecord] });
+    const fake = client();
+    fake.update.mockRejectedValueOnce(new Error("Stripe unavailable"));
+
+    await expect(cancelSubscriptionAtPeriodEnd("tenant", "member", fake.stripe))
+      .rejects.toThrow("Stripe unavailable");
+
+    expect(fake.update).toHaveBeenCalledTimes(1);
+    expect(execute).toHaveBeenCalledTimes(1);
   });
 });

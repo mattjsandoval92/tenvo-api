@@ -704,6 +704,16 @@ export async function cancelSubscriptionAtPeriodEnd(
     { cancel_at_period_end: true },
     { stripeAccount: membership.stripe_account_id },
   );
+  await db.execute(sql`
+    UPDATE memberships
+    SET cancel_at_period_end = true
+    WHERE id = ${membership.id}
+      AND tenant_id = ${tenantId}
+      AND member_id = ${memberId}
+      AND external_subscription_id = ${membership.external_subscription_id}
+      AND payment_source = 'stripe'
+      AND status = 'active'
+  `);
   return {
     membershipId: membership.id,
     currentPeriodEnd: new Date(membership.current_period_end),

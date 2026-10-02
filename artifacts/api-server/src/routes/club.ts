@@ -248,7 +248,7 @@ router.get(
               id: membership.id,
               tier: membership.tier,
               status: membership.status,
-              currentPeriodEnd: membership.currentPeriodEnd,
+              currentPeriodEnd: new Date(membership.currentPeriodEnd).toISOString(),
               cancelAtPeriodEnd: membership.cancelAtPeriodEnd,
             }
           : null,

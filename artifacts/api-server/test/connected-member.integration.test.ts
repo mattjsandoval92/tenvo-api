@@ -212,6 +212,44 @@ describe.skipIf(!enabled)("connected member milestone", () => {
       .expect(403);
   });
 
+  it("rehydrates scheduled cancellation after reload, sign-in and checkout return without reactivation", async () => {
+    const address = `cancel-display-${suffix}@example.test`;
+    let browser = await browserLogin(tenant, address);
+    const planResult = await db.execute(sql`
+      INSERT INTO plans (tenant_id,name,program,price_cents,billing_cadence)
+      VALUES (${tenant},${`Cancellation display ${suffix}`},'club',1500,'monthly')
+      RETURNING id
+    `);
+    const planId = (planResult.rows[0] as { id: string }).id;
+    const end = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    const inserted = await db.execute(sql`
+      INSERT INTO memberships
+        (tenant_id,member_id,plan_id,status,payment_source,current_period_start,current_period_end,cancel_at_period_end)
+      VALUES (${tenant},${browser.memberId},${planId},'active','stripe',now()-interval '1 day',${end},true)
+      RETURNING id
+    `);
+    const membershipId = (inserted.rows[0] as { id: string }).id;
+    const expected = { id: membershipId, status: "active", cancelAtPeriodEnd: true, currentPeriodEnd: end.toISOString() };
+    const read = () => request(app).get("/api/me/identification").set("Cookie", browser.cookie).expect(200);
+    expect((await read()).body.membership).toMatchObject(expected);
+    expect((await read()).body.membership).toMatchObject(expected); // fresh reload, no local state
+    await request(app).post("/api/auth/logout").set("Cookie", browser.cookie)
+      .set("X-Tenvo-Member-Browser", "true").expect(200);
+    browser = await browserLogin(tenant, address);
+    expect((await read()).body.membership).toMatchObject(expected);
+    const resume = () => request(app).post("/api/me/checkout-return")
+      .set("Cookie", browser.cookie).send({ returnState: checkoutReturnState(browser) }).expect(200);
+    expect((await resume()).body.status).toBe("payment_pending");
+    expect((await read()).body.membership).toMatchObject(expected);
+    for (const status of ["canceled", "past_due", "expired"]) {
+      await db.execute(sql`UPDATE memberships SET status=${status} WHERE id=${membershipId}`);
+      await resume();
+      expect((await read()).body.membership).toMatchObject({ ...expected, status });
+      const stored = await db.execute(sql`SELECT status FROM memberships WHERE id=${membershipId}`);
+      expect(stored.rows[0]).toMatchObject({ status }); // return never grants coverage
+    }
+  });
+
   it("resumes the member on repeated checkout returns without activating coverage", async () => {
     const browser = await browserLogin(tenant, `return-${suffix}@example.test`);
     const returnPath = "/api/me/checkout-return";

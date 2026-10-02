@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { MemberClubCard } from "./MemberClubCard";
+import { subscriptionDisplay, type MemberSubscription } from "./member-subscription";
 
 type MemberPlan = {
   id: string;
@@ -31,6 +32,9 @@ export function MemberPage() {
   const [expanded, setExpanded] = useState(false);
   const [plans, setPlans] = useState<MemberPlan[]>([]);
   const [error, setError] = useState("");
+  const [membership, setMembership] = useState<MemberSubscription | null>();
+  const [cardRefresh, setCardRefresh] = useState(0);
+  const [canceling, setCanceling] = useState(false);
   const getToken = useCallback(() => undefined, []);
 
   async function call(path: string, init: RequestInit = {}) {
@@ -155,13 +159,21 @@ export function MemberPage() {
   }
 
   async function cancel() {
+    if (canceling || !subscriptionDisplay(membership).canCancel) return;
     if (!window.confirm("Cancel at the end of the current billing period?")) return;
     setError("");
+    setCanceling(true);
     try {
-      const j = await call("/memberships/cancel", { method: "POST" });
-      setNote(`Cancels on ${new Date(j.currentPeriodEnd).toLocaleDateString()}. You keep access until then.`);
+      await call("/memberships/cancel", { method: "POST" });
+      // Rehydrate authoritative state instead of retaining a transient notice
+      // or treating the cancellation response as an activation response.
+      setMembership(undefined);
+      setNote("");
+      setCardRefresh((value) => value + 1);
     } catch (cause) {
       setError((cause as Error).message);
+    } finally {
+      setCanceling(false);
     }
   }
 
@@ -173,6 +185,8 @@ export function MemberPage() {
       setPlans([]);
       setExpanded(false);
       setSent(false);
+      setMembership(undefined);
+      setNote("");
     } catch (cause) {
       setError(`Sign-out could not be confirmed. ${(cause as Error).message}`);
     }
@@ -193,12 +207,13 @@ export function MemberPage() {
       {sent ? <button className="primary" disabled={code.length !== 6} onClick={verify}>Verify and sign in</button> : null}
       <button className={sent ? "" : "primary"} disabled={!email || !slug} onClick={requestCode}>{sent ? "Send a new code" : "Email me a code"}</button>
     </section> : <>
-      <MemberClubCard apiBase="" tenantSlug={slug} getToken={getToken} expanded={expanded} onExpandedChange={setExpanded} />
+      <MemberClubCard apiBase="" tenantSlug={slug} getToken={getToken} expanded={expanded} onExpandedChange={setExpanded} refreshKey={cardRefresh} onMembershipChange={setMembership} />
       <section className="card"><h2>Choose a tier</h2>{error && <p className="error" role="alert">{error}</p>}
         <div className="record-list">{plans.map((p) => <div className="staff-row" key={p.id}><div><strong>{p.name}</strong><span>${(p.priceCents / 100).toFixed(2)} · {p.billingCadence}</span><small>{p.description}</small></div><button className="primary" disabled={!p.stripeConfigured} onClick={() => subscribe(p.id)}>Subscribe</button></div>)}</div>
-        <p className="muted">Membership activates only after billing confirms payment. Cancellation is managed by the club through billing; staff cannot enroll members here.</p></section>
+        <p className="muted">Membership activates only after billing confirms payment. You can schedule cancellation at the end of your paid period; staff cannot enroll members here.</p></section>
       {error && <p className="error" role="alert">{error}</p>}{note && <p className="muted">{note}</p>}
-      <div className="inline-form"><button onClick={cancel}>Cancel at period end</button><button onClick={signOut}>Sign out</button></div>
+      <div className="inline-form"><button disabled={canceling || !subscriptionDisplay(membership).canCancel} onClick={cancel}>{canceling ? "Scheduling cancellation…" : subscriptionDisplay(membership).scheduled ? "Cancellation scheduled" : "Cancel at period end"}</button><button onClick={signOut}>Sign out</button></div>
     </>}
+    <p className="muted"><a href="/tenvo-dashboard/integration/tenvo-web-expo-integration.html" download>Download web / Expo integration guide</a></p>
   </div>;
 }
