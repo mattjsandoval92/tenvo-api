@@ -65,12 +65,44 @@ clocks deleted. Earlier interrupted fixture runs were also cleaned up.
 Historical sandbox invoices/charges/events remain as test audit history.
 The configured test webhook remains enabled.
 
-## Remaining display issue
+## Scheduled cancellation display fix and verification — 2026-10-02
 
-After reload, cancellation remains scheduled in both Stripe and the application
-database, with active access through the paid period end. The member page loses
-its transient cancellation notice and still displays “Cancel at period end.”
-This is a display issue, not a failed billing cancellation.
+The former display issue is fixed. After Stripe accepts a period-end cancellation,
+the server immediately persists only `cancel_at_period_end=true`, guarded to the
+same tenant, member, membership, subscription, payment source, and still-active
+membership. It does not change the membership status, billing period, or access.
+Webhook processing continues to synchronize Stripe lifecycle changes. Failed
+Stripe cancellation requests do not change the database.
+
+The member page now reads `cancelAtPeriodEnd`, `status`, and
+`currentPeriodEnd` from the authenticated identification endpoint. It presents
+the scheduled-cancellation notice and paid-through date from that server state,
+retains active access only while the authoritative status is active and the
+period end is in the future, and disables repeat cancellation. The ISO-formatted
+period end is displayed using the member's local timezone. Canceled and expired
+memberships are explicitly shown as inactive; a scheduled past-due membership
+does not imply active access or regain it on checkout return.
+
+Verification:
+
+| Check | Result |
+| --- | --- |
+| Focused subscription-display and Stripe merchant-boundary unit tests | Passed: 16 tests across 2 files, including canceled, expired, past-due, scheduled, boundary-date, and unavailable-date cases. |
+| Connected-member integration suite | Passed: 16 tests in an isolated temporary database. This includes fresh sign-in, browser-session restoration, scheduled cancellation state, repeated signed checkout-return/resume, and no reactivation for canceled/past-due/expired statuses. |
+| Chromium browser check in the running disposable preview | Passed: an isolated synthetic member signs in; the scheduled notice, exact authoritative paid-through instant, active-through-period explanation, and disabled duplicate-cancel control all remain correct after full-page reload. Repeated reload checks for canceled, past-due, and expired states confirmed none displayed active access. The synthetic member and membership were deleted afterward. |
+| API build, focused API/test typecheck, dashboard typecheck, guide delivery | Passed. Both preview guide formats returned HTTP 200. `git diff --check` passed. |
+
+This browser display check made no Stripe API requests and created no Stripe
+objects or charges. The normal member dataset and production data/settings were
+not touched. Previously verified zero application fees remain unchanged; the
+display regression test did not repeat or alter the payment lifecycle.
+
+The browser check validated fresh sign-in and reload. Checkout-return state
+preservation is covered by the separate signed-return integration test, not by
+navigating through Checkout again. The separate Expo client is not connected or
+implemented in this preview. Native deep-link checkout return/resume remains
+unsupported; see the [web/Expo integration guide](tenvo-web-expo-integration.md)
+for the exact current API contract and its limitations.
 
 ## Repeating verification
 
