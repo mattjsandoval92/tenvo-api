@@ -234,7 +234,7 @@ describe.skipIf(!enabled)("connected member milestone", () => {
     expect((await read()).body.membership).toMatchObject(expected);
     expect((await read()).body.membership).toMatchObject(expected); // fresh reload, no local state
     await request(app).post("/api/auth/logout").set("Cookie", browser.cookie)
-      .set("X-Tenvo-Member-Browser", "true").expect(200);
+      .set("X-Tenvo-Member-Browser", "true").expect(204);
     browser = await browserLogin(tenant, address);
     expect((await read()).body.membership).toMatchObject(expected);
     const resume = () => request(app).post("/api/me/checkout-return")
