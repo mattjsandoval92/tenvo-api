@@ -32,12 +32,12 @@ channel = "stable-25_05"
 
 [userenv.shared]
 ADMIN_BASE_URL = "https://admin.tenvo.app"
-API_BASE_URL = "https://api.tenvo.app"
+API_BASE_URL = "https://tenvo.app"
 APP_BASE_URL = "https://tenvo.app"
 MAIL_FROM = "noreply@tenvo.app"
 
 [userenv.production]
 ALLOW_DEV_ORIGINS = "true"
-RUN_SEED_ON_BOOT = "true"
+RUN_SEED_ON_BOOT = "false"
 
 [userenv.development]

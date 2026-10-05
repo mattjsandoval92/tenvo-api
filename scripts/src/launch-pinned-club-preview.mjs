@@ -196,6 +196,7 @@ async function main() {
       delete childEnv[key];
     }
   }
+  childEnv.TENVO_NATIVE_PREVIEW_RETURN_URL = "exp://brvan08-mattjsandoval-8081.exp.direct/--/checkout-return";
   childEnv.TENVO_TAPPASS_SANDBOX_SECRET_KEY = process.env.TENVO_TAPPASS_SANDBOX_SECRET_KEY;
   childEnv.TENVO_TAPPASS_SANDBOX_WEBHOOK_SECRET = process.env.TENVO_TAPPASS_SANDBOX_WEBHOOK_SECRET;
 

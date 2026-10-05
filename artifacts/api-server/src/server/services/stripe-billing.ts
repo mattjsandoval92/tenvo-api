@@ -1,3 +1,4 @@
+import { isAllowedNativeReturn } from "../native-checkout-return";
 import Stripe from "stripe";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
@@ -197,6 +198,7 @@ export function buildDirectChargeCheckoutParams(input: {
   planId: string;
   stripePriceId: string;
   returnState?: string;
+  nativeReturnUrl?: string;
 }): Stripe.Checkout.SessionCreateParams {
   const metadata = {
     tenantId: input.tenantId,
@@ -204,6 +206,11 @@ export function buildDirectChargeCheckoutParams(input: {
     planId: input.planId,
   };
   const checkoutUrl = (checkout: "return" | "cancelled") => {
+    if(input.nativeReturnUrl){
+      if(!isAllowedNativeReturn(input.nativeReturnUrl)) throw new Error("Native return URL is not allowed");
+      return absoluteUrl("api", "/api/memberships/checkout-return?"+new URLSearchParams({app:input.nativeReturnUrl,checkout}).toString());
+    }
+
     const query = new URLSearchParams({ member: "1", checkout });
     if (input.returnState) query.set("return_state", input.returnState);
     return absoluteUrl("admin", `/admin?${query.toString()}`);
@@ -227,6 +234,7 @@ export async function createDirectChargeCheckoutSession(
     stripePriceId: string;
     stripeAccountId: string;
     returnState?: string;
+  nativeReturnUrl?: string;
   },
 ): Promise<Stripe.Checkout.Session> {
   assertBillingTestRuntime("checkout");
@@ -434,6 +442,7 @@ export async function createSubscriptionCheckout(
   planId: string,
   stripe: StripeBillingClient,
   returnState?: string,
+  nativeReturnUrl?: string,
 ): Promise<Stripe.Checkout.Session> {
   assertBillingTestRuntime("checkout");
   const result = await db.execute(sql`
@@ -534,6 +543,7 @@ export async function createSubscriptionCheckout(
       stripePriceId: record.stripe_price_id,
       stripeAccountId: record.stripe_account_id,
       ...(returnState ? { returnState } : {}),
+      ...(nativeReturnUrl ? { nativeReturnUrl } : {}),
     });
 }
 

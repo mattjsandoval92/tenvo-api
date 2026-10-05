@@ -1,3 +1,4 @@
+import { isAllowedNativeReturn, nativeReturnPage } from "../server/native-checkout-return";
 import { Router, type IRouter } from "express";
 import { requireMember, requireStaff, type AuthenticatedMemberRequest } from "../middlewares/auth";
 import type { TenantRequest } from "../server/request-context";
@@ -15,6 +16,15 @@ import { absoluteUrl } from "../config/base-urls";
 import { createMemberCheckoutReturnState } from "../server/member-checkout-return";
 
 const router: IRouter = Router();
+router.get("/memberships/checkout-return", (req, res) => {
+ const appUrl=req.query.app;
+ res.setHeader("Cache-Control","no-store");
+ res.setHeader("Referrer-Policy","no-referrer");
+ res.setHeader("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'");
+ if(!isAllowedNativeReturn(appUrl)){res.status(400).send("This app return link is unavailable. Return to the app manually; do not pay again.");return;}
+ res.type("html").send(nativeReturnPage(appUrl,req.query.checkout === "cancelled"));
+});
+
 
 function billingError(
   error: unknown,
@@ -115,6 +125,10 @@ router.post(
           return;
         }
       }
+      const nativeReturnUrl = req.body?.nativeReturnUrl;
+      if(nativeReturnUrl !== undefined && (req.memberAuthMethod !== "bearer" || !isAllowedNativeReturn(nativeReturnUrl))){
+        res.status(400).json({error:"NATIVE_RETURN_INVALID",message:"This app preview link needs updating. Please reopen the current preview."});return;
+      }
       const stripe = await stripeClient();
       const returnState =
         req.memberAuthMethod === "cookie" && req.memberSession
@@ -133,12 +147,9 @@ router.post(
             stripe,
             returnState,
           )
-        : await createSubscriptionCheckout(
-            req.tenantId!,
-            req.memberId,
-            planId,
-            stripe,
-          );
+        : nativeReturnUrl
+          ? await createSubscriptionCheckout(req.tenantId!, req.memberId, planId, stripe, undefined, nativeReturnUrl)
+          : await createSubscriptionCheckout(req.tenantId!, req.memberId, planId, stripe);
       req.log.info(
         { tenantId: req.tenantId, memberId: req.memberId, planId },
         "Stripe Checkout session created",
