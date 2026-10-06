@@ -1,0 +1,15 @@
+import {beforeEach,expect,it,vi} from 'vitest';
+import express from 'express';import request from 'supertest';
+const mocks=vi.hoisted(()=>({query:vi.fn(),release:vi.fn(),verified:true}));
+vi.mock('@workspace/db',()=>({pool:{connect:async()=>({query:mocks.query,release:mocks.release}),query:mocks.query}}));
+vi.mock('../src/middlewares/auth',()=>({requireMember:(req:any,res:any,next:any)=>{req.member={phoneVerifiedAt:mocks.verified?new Date():null};req.memberId='member-a';req.tenantId='tenant-a';next()}}));
+import {signupRouter} from '../src/routes/signup';
+const app=express();app.use(express.json());app.use(signupRouter);app.use((e:any,req:any,res:any,next:any)=>res.status(500).json({error:'failed'}));
+const body={name:'Test Member',email:'',marketingSms:false,marketingEmail:false,birthdayBurger:false,consentVersion:'signup-2026-10-06-v1'};
+beforeEach(()=>{vi.clearAllMocks();mocks.verified=true;mocks.query.mockResolvedValue({rowCount:1,rows:[{id:'member-a'}]})});
+it('requires verified phone',async()=>{mocks.verified=false;expect((await request(app).post('/me/signup').send(body)).status).toBe(400);expect(mocks.query).not.toHaveBeenCalled()});
+it('validates email and birthday opt ins',async()=>{expect((await request(app).post('/me/signup').send({...body,marketingEmail:true})).status).toBe(400);expect((await request(app).post('/me/signup').send({...body,birthdayBurger:true,birthday:'2000-02-30'})).status).toBe(400)});
+it('persists explicit false choices with tenant scope',async()=>{expect((await request(app).post('/me/signup').send(body)).status).toBe(200);const insert=mocks.query.mock.calls.find(c=>c[0].startsWith('INSERT'));expect(insert?.[1]).toEqual(['member-a','tenant-a',null,false,false,false,null,body.consentVersion]);expect(mocks.release).toHaveBeenCalled()});
+it('persists independent opt ins and valid birthday',async()=>{expect((await request(app).post('/me/signup').send({...body,email:'TEST@example.com',marketingEmail:true,birthdayBurger:true,birthday:'2000-02-29'})).status).toBe(200);expect(mocks.query.mock.calls.find(c=>c[0].startsWith('INSERT'))?.[1]).toEqual(['member-a','tenant-a','test@example.com',false,true,true,'2000-02-29',body.consentVersion])});
+it('rolls back and releases on persistence failure',async()=>{mocks.query.mockImplementation(async(sql:string)=>{if(sql.startsWith('INSERT'))throw Error('database error');return {rowCount:1,rows:[]}});expect((await request(app).post('/me/signup').send(body)).status).toBe(500);expect(mocks.query).toHaveBeenCalledWith('ROLLBACK');expect(mocks.release).toHaveBeenCalled()});
+it('retry preserves prior consent and member name',async()=>{mocks.query.mockImplementation(async(sql:string)=>({rowCount:sql.startsWith('INSERT')?0:1,rows:[]}));expect((await request(app).post('/me/signup').send(body)).status).toBe(200);expect(mocks.query.mock.calls.some(c=>c[0].startsWith('UPDATE'))).toBe(false)});

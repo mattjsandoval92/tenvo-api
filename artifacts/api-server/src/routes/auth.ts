@@ -1,3 +1,4 @@
+import { signupRouter } from "./signup";
 import { Router, type IRouter } from "express";
 import { and, asc, eq, sql } from "drizzle-orm";
 import bcrypt from "bcryptjs";
@@ -603,4 +604,5 @@ router.post("/staff/switch-tenant", requireStaff("platform_admin"), async (req: 
   res.status(204).end();
 });
 
+router.use(signupRouter);
 export default router;
