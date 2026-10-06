@@ -35,6 +35,7 @@ ADMIN_BASE_URL = "https://tenvo.app"
 API_BASE_URL = "https://tenvo.app"
 APP_BASE_URL = "https://tenvo.app"
 MAIL_FROM = "noreply@tenvo.app"
+TWILIO_SMS_READY = "true"
 
 [userenv.production]
 ALLOW_DEV_ORIGINS = "true"
