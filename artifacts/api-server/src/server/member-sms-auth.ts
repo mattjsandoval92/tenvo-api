@@ -6,6 +6,7 @@ import {
   memberPhoneChallenges,
   memberSessions,
   members,
+  tenants,
 } from "@workspace/db/schema";
 import { normalizeMemberPhone, tokenHash } from "./member-auth";
 
@@ -20,7 +21,7 @@ const TWILIO_VERIFY_API = "https://verify.twilio.com/v2";
 export type SmsPurpose = "login" | "link";
 
 export type MemberSmsVerifier = {
-  start(phone: string): Promise<{ sid?: string }>;
+  start(phone: string, friendlyName?: string): Promise<{ sid?: string }>;
   check(phone: string, code: string): Promise<"approved" | "invalid">;
 };
 
@@ -113,10 +114,10 @@ export function createTenvoTwilioVerifier(): MemberSmsVerifier {
     return result;
   };
   return {
-    async start(phone) {
+    async start(phone, friendlyName) {
       const result = await request(
         `/Services/${TENVO_TWILIO_VERIFY_SERVICE_SID}/Verifications`,
-        new URLSearchParams({ To: phone, Channel: "sms" }),
+        new URLSearchParams({ To: phone, Channel: "sms", ...(friendlyName ? { CustomFriendlyName: friendlyName } : {}) }),
       );
       return { sid: typeof result.sid === "string" ? result.sid : undefined };
     },
@@ -208,7 +209,8 @@ export async function requestMemberSmsCode(input: {
       return "cooldown";
     }
 
-    const delivery = await verifier().start(input.phone);
+    const [tenant] = await tx.select({ slug: tenants.slug }).from(tenants).where(eq(tenants.id, input.tenantId)).limit(1);
+    const delivery = await verifier().start(input.phone, tenant?.slug === "hammer-burger" ? "Hammer Burger" : undefined);
     await tx
       .update(memberPhoneChallenges)
       .set({ consumedAt: new Date() })
