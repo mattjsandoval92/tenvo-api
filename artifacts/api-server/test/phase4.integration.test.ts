@@ -19,6 +19,7 @@ let planB = "";
 let locationB = "";
 let staffA = "";
 let staffB = "";
+let managerAgent: ReturnType<typeof request.agent>;
 let agent: ReturnType<typeof request.agent>;
 
 const rows = <T>(result: { rows: unknown[] }) => result.rows as T[];
@@ -44,6 +45,16 @@ describe("Phase 4 tenant isolation and report performance", () => {
       RETURNING id
     `);
     staffA = rows<{ id: string }>(owner)[0]!.id;
+    const managerEmail = `manager-only-${suffix}@example.test`;
+    await db.execute(sql`
+      INSERT INTO staff_users (tenant_id, email, password_hash, name, role, active)
+      VALUES (${tenantA}, ${managerEmail}, ${passwordHash}, 'Phase 4 manager', 'manager', true)
+    `);
+    managerAgent = request.agent(app);
+    await managerAgent.post("/api/staff/login").send({
+      email: managerEmail,
+      password,
+    }).expect(200);
 
     const locationRows = await db.execute(sql`
       INSERT INTO locations (tenant_id, name, kind)
@@ -294,5 +305,85 @@ describe("Phase 4 tenant isolation and report performance", () => {
       },
     });
     expect(elapsedMs).toBeLessThan(500);
+  });
+
+  it("permanently deletes a member's linked Tenvo history and frees their verified phone", async () => {
+    const phone = "+14155550100";
+    await db.execute(sql`
+      UPDATE members
+      SET phone = ${phone}, phone_verified_at = now()
+      WHERE id = ${memberA} AND tenant_id = ${tenantA}
+    `);
+    await db.execute(sql`
+      INSERT INTO member_sessions (tenant_id, member_id, token_hash, expires_at)
+      VALUES (${tenantA}, ${memberA}, ${`delete-session-${suffix}`}, now() + interval '1 hour')
+    `);
+    await db.execute(sql`
+      INSERT INTO purchase_point_adjustments (
+        tenant_id, member_id, staff_user_id, delta_units, reason,
+        before_units, after_units, idempotency_key, fingerprint
+      ) VALUES (
+        ${tenantA}, ${memberA}, ${staffA}, 100, 'Deletion test adjustment',
+        0, 100, ${`delete-adjustment-${suffix}`}, 'test-fingerprint'
+      )
+    `);
+    await db.execute(sql`
+      INSERT INTO shift4_events (tenant_id, store_id, operation, outcome, member_id, purchase_id)
+      VALUES (${tenantA}, 'deletion-test-store', 'redeem', 'applied', ${memberA}, ${`delete-purchase-${suffix}`})
+    `);
+    await db.execute(sql`
+      INSERT INTO member_identifiers (tenant_id, member_id, lookup_code, qr_token)
+      VALUES (${tenantA}, ${memberA}, '4173', ${`delete-qr-token-${suffix}`})
+    `);
+
+    await agent.delete(`/api/admin/members/${memberB}`).expect(404);
+    const otherTenantMember = await db.execute(sql`
+      SELECT id FROM members WHERE id = ${memberB} AND tenant_id = ${tenantB}
+    `);
+    expect(otherTenantMember.rows).toHaveLength(1);
+    await managerAgent.delete(`/api/admin/members/${memberA}`).expect(403);
+
+    await agent.delete(`/api/admin/members/${memberA}`).expect(204);
+    await agent.get(`/api/admin/members/${memberA}`).expect(404);
+
+    const remainingMemberRecords = await db.execute(sql`
+      SELECT
+        (SELECT count(*)::int FROM members WHERE id = ${memberA}) AS members,
+        (SELECT count(*)::int FROM memberships WHERE tenant_id = ${tenantA} AND member_id = ${memberA}) AS memberships,
+        (SELECT count(*)::int FROM entitlements WHERE tenant_id = ${tenantA}) AS entitlements,
+        (SELECT count(*)::int FROM redemptions WHERE tenant_id = ${tenantA} AND member_id = ${memberA}) AS redemptions,
+        (SELECT count(*)::int FROM member_sessions WHERE tenant_id = ${tenantA} AND member_id = ${memberA}) AS sessions,
+        (SELECT count(*)::int FROM purchase_point_adjustments WHERE tenant_id = ${tenantA} AND member_id = ${memberA}) AS point_adjustments,
+        (SELECT count(*)::int FROM shift4_events WHERE tenant_id = ${tenantA} AND member_id = ${memberA}) AS shift4_events
+    `);
+    expect(remainingMemberRecords.rows[0]).toEqual({
+      members: 0,
+      memberships: 0,
+      entitlements: 0,
+      redemptions: 0,
+      sessions: 0,
+      point_adjustments: 0,
+      shift4_events: 0,
+    });
+
+    const identifier = await db.execute(sql`
+      SELECT member_id FROM member_identifiers
+      WHERE tenant_id = ${tenantA} AND lookup_code = '4173'
+    `);
+    expect(identifier.rows).toEqual([{ member_id: null }]);
+
+    const audit = await db.execute(sql`
+      SELECT action, entity_id FROM admin_audit_logs
+      WHERE tenant_id = ${tenantA} AND entity_type = 'member'
+        AND entity_id = ${memberA} AND action = 'member.deleted'
+    `);
+    expect(audit.rows).toEqual([{ action: "member.deleted", entity_id: memberA }]);
+
+    const replacement = await db.execute(sql`
+      INSERT INTO members (tenant_id, name, email, phone, phone_verified_at)
+      VALUES (${tenantA}, 'Replacement member', ${`replacement-${suffix}@example.test`}, ${phone}, now())
+      RETURNING id
+    `);
+    expect(replacement.rows).toHaveLength(1);
   });
 });

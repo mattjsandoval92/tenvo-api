@@ -278,6 +278,46 @@ router.post("/admin/members/:id/deactivate", requireStaff("manager"), async (req
   res.json({ member });
 });
 
+router.delete("/admin/members/:id", requireStaff("owner"), async (req: TenantRequest, res): Promise<void> => {
+  const parsedId = uuid.safeParse(idParam(req.params.id));
+  if (!parsedId.success) {
+    invalid(res, parsedId.error.flatten());
+    return;
+  }
+  const memberId = parsedId.data;
+  const deletedMemberId = await db.transaction(async (tx) => {
+    const [member] = await tx
+      .select({ id: members.id })
+      .from(members)
+      .where(and(eq(members.id, memberId), eq(members.tenantId, req.tenantId!)))
+      .for("update");
+    if (!member) return undefined;
+
+    // These rows have member references without reliable cascading behavior in
+    // every existing database. Clear them explicitly before deleting the member.
+    await tx.execute(sql`
+      DELETE FROM purchase_point_adjustments
+      WHERE tenant_id = ${req.tenantId!} AND member_id = ${memberId}
+    `);
+    await tx.execute(sql`
+      DELETE FROM shift4_events
+      WHERE tenant_id = ${req.tenantId!} AND member_id = ${memberId}
+    `);
+    await tx
+      .delete(members)
+      .where(and(eq(members.id, memberId), eq(members.tenantId, req.tenantId!)));
+
+    // Keep a staff audit record even though member-owned records are removed.
+    await audit(tx, req, "member.deleted", "member", memberId);
+    return memberId;
+  });
+  if (!deletedMemberId) {
+    res.status(404).json({ error: "MEMBER_NOT_FOUND", message: "Member not found." });
+    return;
+  }
+  res.status(204).end();
+});
+
 router.get("/admin/plans", requireStaff("manager"), async (req: TenantRequest, res): Promise<void> => {
   const mode = await getTenantMode(req.tenantId!);
   res.json({ plans: await db.select().from(plans).where(and(eq(plans.tenantId, req.tenantId!), eq(plans.program, mode))).orderBy(asc(plans.sortOrder), asc(plans.name)) });

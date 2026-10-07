@@ -19,6 +19,7 @@ export function MembersPanel({ role = "staff", club = false }: { role?: string; 
   const [profile, setProfile] = useState<AnyRow>();
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [deleting, setDeleting] = useState(false);
   const [adjustment, setAdjustment] = useState({ benefitKey: "", delta: 1, reason: "" });
 
   async function search() {
@@ -62,6 +63,28 @@ export function MembersPanel({ role = "staff", club = false }: { role?: string; 
     } catch (cause) { setError((cause as Error).message); }
   }
 
+  async function deleteMember() {
+    if (!profile || deleting) return;
+    const member = profile.member;
+    const confirmation = window.prompt(
+      `Permanently delete ${member.name} (${member.phone || member.email || "no contact details"}) and linked Tenvo history? This does not cancel Stripe subscriptions, so billing may continue. The staff audit trail is retained. Type DELETE to continue.`,
+    );
+    if (confirmation !== "DELETE") return;
+
+    setDeleting(true);
+    setError("");
+    try {
+      await api(`/api/admin/members/${member.id}`, { method: "DELETE" });
+      setProfile(undefined);
+      setMessage("Member deleted. You can now try creating the replacement profile.");
+      await search();
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   return <div>
     {role !== "staff" && !club && (
       <div className="filters">
@@ -81,7 +104,7 @@ export function MembersPanel({ role = "staff", club = false }: { role?: string; 
       </section>
       <section className="card">
         {!profile ? <div className="empty"><h3>Select a member</h3><p>View value, visits, activity, and staff actions.</p></div> : <>
-          <div className="card-heading"><div><p className="eyebrow">MEMBER PROFILE</p><h2>{profile.member.name}</h2><p className="muted">{profile.member.email}</p></div><button className="danger" onClick={deactivate}>Deactivate</button></div>
+          <div className="card-heading"><div><p className="eyebrow">MEMBER PROFILE</p><h2>{profile.member.name}</h2><p className="muted">{profile.member.email}</p></div><div className="inline-form"><button className="danger" onClick={deactivate}>Deactivate</button>{(role === "owner" || role === "platform_admin") && <button className="danger" onClick={deleteMember} disabled={deleting}>{deleting ? "Deleting…" : "Delete permanently"}</button>}</div></div>
           <div className="stats">
             <div><span>Lifetime value</span><strong>${(profile.member.lifetime_value_cents / 100).toFixed(2)}</strong></div>
             <div><span>Visits</span><strong>{profile.member.visit_count}</strong></div>
