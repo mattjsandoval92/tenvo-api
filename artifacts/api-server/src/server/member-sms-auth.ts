@@ -117,7 +117,7 @@ export function createTenvoTwilioVerifier(): MemberSmsVerifier {
     async start(phone, friendlyName) {
       const result = await request(
         `/Services/${TENVO_TWILIO_VERIFY_SERVICE_SID}/Verifications`,
-        new URLSearchParams({ To: phone, Channel: "sms", ...(friendlyName ? { CustomFriendlyName: friendlyName } : {}) }),
+        new URLSearchParams({ To: phone, Channel: "sms" }),
       );
       return { sid: typeof result.sid === "string" ? result.sid : undefined };
     },
