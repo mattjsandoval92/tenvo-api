@@ -26,6 +26,7 @@ import { AttendancePanel, AttendanceReport, ClubTiersPanel } from "./ClubPanels"
 import { MemberPage } from "./MemberPage";
 import { AuthView } from "./AuthView";
 import { api, type Session } from "./api";
+import { EventsPanel } from "./EventsPanel";
 
 type NavKey =
   | "integrations"
@@ -130,7 +131,7 @@ function StaffApp() {
     (active === "redeem" || (session.staff.role === "staff" && !isHammerPilot)) ? <RedemptionPanel/> :
     active === "integrations" ? <Shift4Panel /> :
     active === "catalog" ? <DataPanel endpoint="/api/admin/catalog" noun="Catalog" /> :
-    active === "events" ? <DataPanel endpoint="/api/admin/events" noun="Events" /> :
+    active === "events" ? <EventsPanel tenantId={session.tenantId} /> :
     active === "reports" ? <ReportsPanel /> :
     active === "members" ? <MembersPanel role={session.staff.role} club={club} /> :
     active === "pos-test" && import.meta.env.DEV ? <PosTestConsole /> :
@@ -148,7 +149,7 @@ function StaffApp() {
       <aside className="workspace-sidebar">
         <div className="workspace-identity"><div className="workspace-avatar">{showPlatform ? "T" : tenantName.slice(0,2).toUpperCase()}</div><div><strong>{showPlatform?"Tenvo platform":tenantName}</strong><small>{showPlatform?"All client workspaces":"Client workspace"}</small></div></div>
         <p className="nav-caption">WORKSPACE</p>
-        <nav aria-label="Workspace">{session.staff.role === "platform_admin" && <button className={showPlatform?"active":""} onClick={()=>setPlatform(true)}><ShieldCheck size={20}/><span>All clients</span></button>}{navigation.filter(item=>(club ? !clubHidden.includes(item.key) && (!isStaff || item.key==="checkin") : !loyaltyHidden.includes(item.key)) && (item.key!=="points" || isHammerPilot) && (club || session.staff.role!=="staff" || item.key==="redeem" || (item.key==="points" && isHammerPilot))).map(({ key, label, icon: Icon }) => <button key={key} disabled={!session.tenantId} className={!showPlatform && active === key ? "active" : ""} onClick={() => {setActive(key);setPlatform(false)}}><Icon size={20} /><span>{label}</span></button>)}</nav>
+         <nav aria-label="Workspace">{session.staff.role === "platform_admin" && <button className={showPlatform?"active":""} onClick={()=>setPlatform(true)} data-testid="nav-all-clients"><ShieldCheck size={20}/><span>All clients</span></button>}{navigation.filter(item=>(club ? !clubHidden.includes(item.key) && (!isStaff || item.key==="checkin") : !loyaltyHidden.includes(item.key)) && (item.key!=="points" || isHammerPilot) && (club || session.staff.role!=="staff" || item.key==="redeem" || (item.key==="points" && isHammerPilot)) && (item.key !== "events" || session.staff.role === "owner" || session.staff.role === "platform_admin")).map(({ key, label, icon: Icon }) => <button key={key} disabled={!session.tenantId && key !== "events"} title={!session.tenantId && key === "events" ? "Select a tenant workspace to manage events" : undefined} className={!showPlatform && active === key ? "active" : ""} onClick={() => {setActive(key);setPlatform(false)}} data-testid={`nav-${key}`}><Icon size={20} /><span>{label}</span></button>)}</nav>
         <div className="sidebar-footer"><strong>{session.staff.name}</strong><small>{session.staff.role.replaceAll("_"," ")}</small><button onClick={async()=>{await api("/api/staff/logout",{method:"POST"});setSession(null);setPlatform(true)}}><LogOut size={16}/>Sign out</button></div>
       </aside>
       <div className="workspace-main">

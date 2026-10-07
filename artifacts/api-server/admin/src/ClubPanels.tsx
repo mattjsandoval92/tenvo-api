@@ -128,6 +128,14 @@ const templates = [
 ];
 export function ClubTiersPanel({ role }: { role: string }) {
   const [data, setData] = useState<{ plans: any[]; checkoutReady: boolean }>();
+  const [readiness, setReadiness] = useState<{
+    livePlatformAccount: { id: string; approvalStatus: string; connectedMerchantCountReported: number; evidence: string };
+    integration: { mode: string; liveBillingReady: boolean; testAccountLinked: boolean; liveAccountLinked: boolean; testCredentialConfigured: boolean; testWebhookConfigured: boolean };
+    plans: Array<{ id: string; name: string; priceCents: number; billingCadence: string; active: boolean; priceIdStored: boolean }>;
+    remainingSteps: string[];
+  }>();
+  const [readinessError, setReadinessError] = useState("");
+  const [readinessLoading, setReadinessLoading] = useState(true);
   const [error, setError] = useState("");
   const [ok, setOk] = useState("");
   const [stripeStatus, setStripeStatus] = useState<{
@@ -151,6 +159,15 @@ export function ClubTiersPanel({ role }: { role: string }) {
       if (status) setStripeStatus(status);
     } catch (cause) { setBillingError(msg(cause)); }
   }
+  async function loadReadiness() {
+    setReadinessLoading(true);
+    setReadinessError("");
+    try {
+      const result = await api<typeof readiness>("/api/admin/stripe/readiness");
+      if (result) setReadiness(result);
+    } catch (cause) { setReadinessError(msg(cause)); }
+    finally { setReadinessLoading(false); }
+  }
   async function loadVerifiedPrices() {
     setBillingBusy(true); setBillingError("");
     try {
@@ -170,7 +187,7 @@ export function ClubTiersPanel({ role }: { role: string }) {
   }
   useEffect(() => {
     load();
-    if (isOwner) loadStripeStatus();
+    if (isOwner) { loadStripeStatus(); loadReadiness(); }
   }, []);
   async function install() {
     if (!window.confirm("Install separate paid Hammer club tiers? Existing plans and memberships will be left unchanged.")) return;
@@ -187,6 +204,16 @@ export function ClubTiersPanel({ role }: { role: string }) {
     finally { setBillingBusy(false); }
   }
   async function mapPrice(planId: string) {
+    if (readinessLoading) {
+      setBillingError("Wait for the current mapping status to finish loading before linking a price.");
+      return;
+    }
+    const alreadyMapped = verifiedPrices.some((plan) => plan.planId === planId && !!plan.mappedPriceId)
+      || !!readiness?.plans.some((plan) => plan.id === planId && plan.priceIdStored);
+    if (alreadyMapped) {
+      setBillingError("This plan already has a stored price mapping. Existing mappings cannot be replaced.");
+      return;
+    }
     const priceId = selectedPrices[planId];
     if (!priceId) return;
     setBillingBusy(true); setBillingError(""); setOk("");
@@ -197,6 +224,8 @@ export function ClubTiersPanel({ role }: { role: string }) {
     } catch (cause) { setBillingError(msg(cause)); }
     finally { setBillingBusy(false); }
   }
+  const isPlanMapped = (plan: typeof verifiedPrices[number]) => !!plan.mappedPriceId
+    || !!readiness?.plans.some((item) => item.id === plan.planId && item.priceIdStored);
   return <div className="workspace-grid">
     <section className="card"><p className="eyebrow">CLUB TIERS</p><h2>Plans</h2>{error && <p className="error">{error}</p>}{ok && <p className="success">{ok}</p>}
       {data && <p className="muted">{data.checkoutReady ? "Stripe prices are ready for checkout." : "Checkout is not ready. Connect the existing TapPass test merchant and map its verified prices."}</p>}
@@ -231,16 +260,38 @@ export function ClubTiersPanel({ role }: { role: string }) {
          </div>
           {verifiedPrices.map((plan) => <div className="billing-price-row" key={plan.productId} data-testid={`row-verified-product-${plan.productId}`}>
            <div className="billing-price-identity"><strong>{plan.name}</strong><span>${(plan.amountCents / 100).toFixed(2)} · {plan.billingCadence}</span><code>{plan.productId}</code>{plan.mappedPriceId && <small>Currently mapped: {plan.mappedPriceId}</small>}</div>
-           {!plan.planId ? <span className="muted">Install paid templates before mapping.</span> : plan.prices.length === 0 ? <span className="muted">No matching active price found. Nothing was changed.</span> : <div className="billing-price-choice">
-             <label>Verified Stripe price<select value={selectedPrices[plan.planId] ?? ""} onChange={(event) => setSelectedPrices({ ...selectedPrices, [plan.planId!]: event.target.value })} data-testid={`select-price-${plan.planId}`}>
+             {isPlanMapped(plan) ? <div className="mapped-price-lock" data-testid={`status-price-mapped-${plan.planId ?? plan.productId}`}><span className="pill ok">Already mapped</span><small>{plan.mappedPriceId ? <>Current mapping: <code>{plan.mappedPriceId}</code></> : "A price mapping is stored for this plan."}</small><small>Existing price mappings are locked and cannot be replaced here.</small></div> : !plan.planId ? <span className="muted">Install paid templates before mapping.</span> : plan.prices.length === 0 ? <span className="muted">No matching active price found. Nothing was changed.</span> : <div className="billing-price-choice">
+              <label>Verified Stripe price<select value={selectedPrices[plan.planId] ?? ""} onChange={(event) => setSelectedPrices({ ...selectedPrices, [plan.planId!]: event.target.value })} data-testid={`select-price-${plan.planId}`}>
                {plan.prices.map((price) => <option key={price.id} value={price.id}>{price.nickname ? `${price.nickname} · ` : ""}{price.id}</option>)}
              </select></label>
-             <button className="primary" onClick={() => mapPrice(plan.planId!)} disabled={billingBusy || !selectedPrices[plan.planId]} data-testid={`button-map-price-${plan.planId}`}>Link existing price</button>
+               <button className="primary" onClick={() => mapPrice(plan.planId!)} disabled={billingBusy || readinessLoading || !selectedPrices[plan.planId] || isPlanMapped(plan)} data-testid={`button-map-price-${plan.planId}`}>Link existing price</button>
            </div>}
          </div>)}
        </>}
        {!stripeStatus?.webhookConfigured && <p className="muted">Signed webhook processing is not configured. A successful Checkout redirect alone never activates a paid membership.</p>}
         {ok && <p className="success" role="status" data-testid="status-billing-success">{ok}</p>}
-     </section>}
+      </section>}
+      {isOwner && <section className="card readiness-card" aria-labelledby="stripe-readiness-title">
+        <div className="readiness-heading"><div><p className="eyebrow">LIVE STRIPE READINESS</p><h2 id="stripe-readiness-title">Live billing is <span className="readiness-not-ready">NOT READY</span></h2></div>
+          <button onClick={loadReadiness} disabled={billingBusy} data-testid="button-refresh-stripe-readiness">Refresh readiness</button></div>
+        <p className="readiness-statement" data-testid="status-live-billing-readiness">The current Tenvo Stripe flow is sandbox-only. No live connected merchant is configured, and live prices are not verified.</p>
+        {readinessError && <p className="error" role="alert" data-testid="status-stripe-readiness-error">{readinessError}</p>}
+        {!readiness && !readinessError ? <div className="readiness-skeleton" data-testid="loading-stripe-readiness"><i/><i/><i/></div> : readiness && <>
+          <div className="readiness-grid">
+            <div className="status-card"><strong>Platform approval</strong><span className="pill readiness-operator" data-testid="status-platform-approval">Operator-reported approved</span><small>Not verified through the Stripe API</small></div>
+            <div className="status-card"><strong>Connected merchants</strong><b data-testid="text-connected-merchant-count">{readiness.livePlatformAccount.connectedMerchantCountReported}</b><small>Operator-reported count · not API-verified</small></div>
+            <div className="status-card"><strong>Integration mode</strong><span data-testid="text-stripe-integration-mode">{readiness.integration.mode === "sandbox_only" ? "Sandbox only" : readiness.integration.mode}</span><small>Live account linked: No</small></div>
+            <div className="status-card"><strong>Test configuration</strong><span data-testid="status-test-stripe-configuration">{readiness.integration.testCredentialConfigured ? "Test credential configured" : "Test credential not configured"}</span><small>{readiness.integration.testWebhookConfigured ? "Test webhook configured" : "Test webhook not configured"} · {readiness.integration.testAccountLinked ? "Test account linked" : "Test account not linked"}</small></div>
+          </div>
+          <div className="readiness-plans">
+            <div className="section-heading"><div><h3>Hammer Burger plans</h3><small className="muted">Actual plans and stored mapping presence returned by Tenvo.</small></div><span>{readiness.plans.filter((plan) => plan.active).length} active</span></div>
+            {readiness.plans.length === 0 ? <p className="muted">No plan records were returned.</p> : <div className="readiness-plan-list">{readiness.plans.map((plan) => <div className="readiness-plan" key={plan.id} data-testid={`row-readiness-plan-${plan.id}`}>
+              <div><strong>{plan.name}</strong><small>{plan.active ? "Active" : "Inactive"} · ${(plan.priceCents / 100).toFixed(2)} / {plan.billingCadence}</small></div>
+              <span className={`pill ${plan.priceIdStored ? "ok" : "bad"}`} data-testid={`status-readiness-mapping-${plan.id}`}>{plan.priceIdStored ? "Price mapping stored" : "No price mapping"}</span>
+            </div>)}</div>}
+          </div>
+          {readiness.remainingSteps.length > 0 && <div className="readiness-steps"><h3>Remaining readiness steps</h3><ul>{readiness.remainingSteps.map((step, index) => <li key={`${index}-${step}`} data-testid={`text-readiness-step-${index}`}>{step}</li>)}</ul></div>}
+        </>}
+      </section>}
    </div>;
 }
