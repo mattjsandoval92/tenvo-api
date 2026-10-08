@@ -1,0 +1,15 @@
+import {beforeEach,expect,it,vi} from 'vitest';
+import express from 'express';
+import request from 'supertest';
+const mocks=vi.hoisted(()=>({execute:vi.fn(),authorized:true}));
+vi.mock('@workspace/db',()=>({db:{execute:mocks.execute,transaction:(fn:any)=>fn({execute:mocks.execute})}}));
+vi.mock('../src/middlewares/auth',()=>({requireStaff:()=> (q:any,r:any,n:any)=>{if(!mocks.authorized)return r.sendStatus(401);q.tenantId='11111111-1111-4111-8111-111111111111';q.principal={staffUserId:'22222222-2222-4222-8222-222222222222'};n();}}));
+import router from '../src/routes/staff-activity';
+const app=express();app.use(express.json());app.use(router);
+const body={memberId:'33333333-3333-4333-8333-333333333333',requestId:'44444444-4444-4444-8444-444444444444',confirm:true};
+beforeEach(()=>{mocks.execute.mockReset();mocks.authorized=true;});
+it('requires staff authentication for activity and visits',async()=>{mocks.authorized=false;expect((await request(app).get('/staff/club/activity')).status).toBe(401);expect((await request(app).post('/staff/club/visits').send(body)).status).toBe(401);expect(mocks.execute).not.toHaveBeenCalled();});
+it('rejects missing confirmation and client-supplied tenant',async()=>{for(const value of [{...body,confirm:false},{...body,tenantId:'other'}])expect((await request(app).post('/staff/club/visits').send(value)).status).toBe(400);expect(mocks.execute).not.toHaveBeenCalled();});
+it('does not insert when member is not in active tenant',async()=>{mocks.execute.mockResolvedValue({rows:[]});expect((await request(app).post('/staff/club/visits').send(body)).status).toBe(404);expect(mocks.execute).toHaveBeenCalledTimes(2);});
+it('returns duplicate without inserting',async()=>{mocks.execute.mockResolvedValueOnce({rows:[]}).mockResolvedValueOnce({rows:[{id:body.memberId}]}).mockResolvedValueOnce({rows:[{id:'existing'}]});expect((await request(app).post('/staff/club/visits').send(body)).body).toEqual({duplicate:true});expect(mocks.execute).toHaveBeenCalledTimes(3);});
+it('confirms only after insert succeeds',async()=>{mocks.execute.mockResolvedValueOnce({rows:[]}).mockResolvedValueOnce({rows:[{id:body.memberId}]}).mockResolvedValueOnce({rows:[]}).mockResolvedValueOnce({rows:[{id:'saved'}]});expect((await request(app).post('/staff/club/visits').send(body)).body).toEqual({duplicate:false});});

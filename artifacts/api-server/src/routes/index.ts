@@ -1,3 +1,4 @@
+import staffActivityRouter from "./staff-activity";
 import { Router, type IRouter } from "express";
 import healthRouter from "./health";
 import tenantRouter from "./tenant";
@@ -26,6 +27,7 @@ router.use(healthRouter);
 router.use(tenantRouter);
 router.use(authRouter);
 router.use(clubRouter);
+router.use(staffActivityRouter);
 router.use(membershipRouter);
 router.use(ownerStripeBillingRouter);
 router.use(stripeBillingRouter);

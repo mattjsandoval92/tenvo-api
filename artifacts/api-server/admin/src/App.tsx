@@ -1,3 +1,4 @@
+import {StaffPwa} from "./StaffPwa";
 import { useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
@@ -94,6 +95,7 @@ export function App() {
 }
 
 function StaffApp() {
+  const staffMode = new URLSearchParams(window.location.search).get("staff") === "1";
   const [dark, setDark] = useState(() => localStorage.getItem("tenvo-admin-appearance") !== "light");
   const [tenantName, setTenantName] = useState("Workspace");
   useEffect(() => { document.documentElement.classList.toggle("dark", dark); localStorage.setItem("tenvo-admin-appearance", dark ? "dark" : "light"); }, [dark]);
@@ -113,13 +115,14 @@ function StaffApp() {
   if (session === undefined) return <main className="loading">Loading Tenvo…</main>;
   if (!session) return <AuthView onLogin={setSession} />;
 
-  const showPlatform = session.staff.role === "platform_admin" && (platform || !session.tenantId);
+  const showPlatform = session.staff.role === "platform_admin" && ((platform && !staffMode) || !session.tenantId);
   const club = session.operatingMode === "club";
   const isStaff = session.staff.role === "staff";
   const clubHidden = ["integrations","redeem","points","pos-test","plans"];
   const loyaltyHidden = ["checkin","clubtiers","attendance"];
   const isHammerPilot = session.tenantSlug === "hammer-burger";
   const refetchSession = async () => setSession(await api<Session>("/api/staff/me"));
+  if(staffMode && session.tenantId && !showPlatform) return <StaffPwa key={session.tenantId} session={session} name={tenantName} onLogout={async()=>{await api("/api/staff/logout",{method:"POST"});setSession(null);setPlatform(true)}}/>;
   const content =
     showPlatform ? <PlatformPanel onSelect={async()=>{setSession(await api<Session>("/api/staff/me"));setPlatform(false);setActive("overview")}}/> :
     club && active === "checkin" ? <AttendancePanel /> :
@@ -144,7 +147,7 @@ function StaffApp() {
 
   return (
     <div className="admin-app">
-      <div className="app-topbar"><a className="wordmark" href="/admin/">tenvo<sup>®</sup></a><span className="workspace-pill"><Monitor size={18}/>{showPlatform ? "Super admin" : "Owner dashboard"}</span><span className="connection-label"><i/>Hosted workspace</span></div>
+      <div className="app-topbar"><a href="/admin/?staff=1">Staff check-in app</a><a className="wordmark" href="/admin/">tenvo<sup>®</sup></a><span className="workspace-pill"><Monitor size={18}/>{showPlatform ? "Super admin" : "Owner dashboard"}</span><span className="connection-label"><i/>Hosted workspace</span></div>
       <div className="shell">
       <aside className="workspace-sidebar">
         <div className="workspace-identity"><div className="workspace-avatar">{showPlatform ? "T" : tenantName.slice(0,2).toUpperCase()}</div><div><strong>{showPlatform?"Tenvo platform":tenantName}</strong><small>{showPlatform?"All client workspaces":"Client workspace"}</small></div></div>
