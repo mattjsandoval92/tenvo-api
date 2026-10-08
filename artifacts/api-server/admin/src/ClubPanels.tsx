@@ -249,7 +249,7 @@ export function ClubTiersPanel({ role }: { role: string }) {
   }
   return <div className="workspace-grid">
     <section className="card"><p className="eyebrow">CLUB TIERS</p><h2>Plans</h2>{error && <p className="error">{error}</p>}{ok && <p className="success">{ok}</p>}
-      {data && <p className="muted">{data.checkoutReady ? "Stripe prices are ready for checkout." : "Checkout is not ready. Connect the existing TapPass test merchant and map its verified prices."}</p>}
+      {data && <p className="muted">{data.checkoutReady ? "Stripe prices are ready for checkout." : `Checkout is not ready. Verify and link the existing TapPass ${stripeStatus?.mode ?? "selected"} merchant, then map its verified prices.`}</p>}
       <div className="record-list">{(data?.plans ?? []).map((p) => <div className="staff-row" key={p.id}><div><strong>{p.name}</strong><span>${(p.priceCents / 100).toFixed(2)} · {p.billingCadence}</span><small>{p.description}</small>{p.benefits.map((b: any) => <small key={b.key}>{b.label}</small>)}</div><span className={`pill ${p.stripeConfigured ? "ok" : "bad"}`}>{p.stripeConfigured ? "Price ready" : "No Stripe price"}</span></div>)}</div>
       {data && data.plans.length === 0 && <div className="empty"><h3>No tiers yet</h3><p>Install the Hammer templates below.</p></div>}
     </section>

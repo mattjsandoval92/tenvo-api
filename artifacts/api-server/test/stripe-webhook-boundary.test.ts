@@ -8,6 +8,14 @@ import {
 } from "../src/server/stripe-client";
 
 const { retrieveAccount } = vi.hoisted(() => ({ retrieveAccount: vi.fn() }));
+vi.mock("@replit/connectors-sdk", () => ({
+  ReplitConnectors: class {
+    createProxyFetch() {
+      return async () => new Response();
+    }
+  },
+}));
+
 vi.mock("stripe", async (importOriginal) => {
   const actual = await importOriginal<typeof import("stripe")>();
   class IsolatedStripe extends actual.default {
@@ -81,7 +89,6 @@ describe("signed selected-merchant sandbox webhooks", () => {
 
   it("accepts a correctly signed live event for a different connected tenant at the configured snapshot version", async () => {
     vi.stubEnv("NODE_ENV", "production");
-    vi.stubEnv("TENVO_TAPPASS_LIVE_SECRET_KEY", "sk_live_synthetic_fixture_only");
     vi.stubEnv("TENVO_TAPPASS_LIVE_WEBHOOK_SECRET", signingSecret);
     retrieveAccount.mockResolvedValue({ id: TAPPASS_LIVE_ACCOUNT_ID });
     const { body, signature } = signedEvent({
