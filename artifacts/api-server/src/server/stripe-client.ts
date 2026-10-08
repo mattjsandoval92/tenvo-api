@@ -144,7 +144,11 @@ export async function constructStripeEvent(
   if (event.livemode !== (configuration.mode === "live")) {
     throw new Error(`Stripe event mode does not match TapPass ${configuration.mode} billing.`);
   }
-  if (event.account !== configuration.expectedConnectedAccountId) {
+  if (!event.account) {
+    throw new Error("Stripe connected-account webhook is missing its account context.");
+  }
+  if (configuration.mode === "sandbox" &&
+    event.account !== configuration.expectedConnectedAccountId) {
     throw new Error(`Stripe webhook is not from the selected connected ${configuration.mode} merchant.`);
   }
   return event;

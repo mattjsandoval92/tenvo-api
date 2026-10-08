@@ -4,8 +4,11 @@ import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { absoluteUrl } from "../../config/base-urls";
 import { issueEntitlement } from "./entitlements";
-import { getStripeClient } from "../stripe-client";
-import { TAPPASS_CONNECTED_TEST_ACCOUNT_ID } from "../stripe-client";
+import {
+  getStripeClient,
+  getTapPassBillingConfiguration,
+} from "../stripe-client";
+import { findHammerPlan } from "../hammer-billing-catalog";
 
 type Executor = Pick<typeof db, "execute">;
 export type StripeBillingClient = Pick<
@@ -26,11 +29,6 @@ type MembershipIdentity = {
   stripe_price_id: string | null;
 };
 
-const hammerPaidProducts: Record<string, string> = {
-  "Mug Club (Paid)": "prod_VMar6oRCYxm91b",
-  "Burger Club (Paid)": "prod_VMarNhKJl1hlKV",
-  "Hammer Head VIP (Paid)": "prod_VMasW7pG3DTwGT",
-};
 type ConnectedAccountProperties = {
   id?: string;
   type?: string;
@@ -79,7 +77,9 @@ function subscriptionId(value: unknown): string | undefined {
 }
 
 function approvedHammerProduct(planName: string, tenantSlug: string): string | undefined {
-  return tenantSlug === "hammer-burger" ? hammerPaidProducts[planName] : undefined;
+  return tenantSlug === "hammer-burger"
+    ? findHammerPlan(planName, getTapPassBillingConfiguration().mode)?.productId
+    : undefined;
 }
 
 function invoiceLinePriceId(line: Stripe.InvoiceLineItem): string | undefined {
@@ -123,6 +123,13 @@ function invoiceSubscriptionId(invoice: Stripe.Invoice): string | undefined {
 }
 
 function assertBillingTestRuntime(operation: "checkout" | "connect"): void {
+  if (process.env.NODE_ENV === "production" && operation === "connect") {
+    throw new BillingRequestError(
+      "LIVE_EXISTING_MERCHANT_REQUIRED",
+      "Production billing can only verify and link the selected existing TapPass merchant.",
+      409,
+    );
+  }
   if (
     process.env.NODE_ENV === "development" &&
     process.env.STRIPE_BILLING_TEST_MODE !== "true"
@@ -180,10 +187,10 @@ export function isDirectChargeAccountCompatible(
     account.deleted !== true &&
     (!expectedTenantId ||
       account.metadata?.tenantId === expectedTenantId ||
-      // The explicitly selected TapPass test merchant is associated with its
+      // The explicitly selected TapPass merchant is associated with its
       // tenant in our database. Do not mutate its Stripe metadata merely to
       // satisfy Tenvo's internally-owned tenant mapping.
-      account.id === TAPPASS_CONNECTED_TEST_ACCOUNT_ID) &&
+      account.id === getTapPassBillingConfiguration().expectedConnectedAccountId) &&
     (account.type === "standard" || Boolean(controller)) &&
     controller?.losses?.payments === "stripe" &&
     controller.fees?.payer === "account" &&
@@ -246,9 +253,16 @@ export async function createDirectChargeCheckoutSession(
 }
 
 export function assertSelectedTapPassMerchantAccount(accountId: string): void {
-  if (accountId !== TAPPASS_CONNECTED_TEST_ACCOUNT_ID) {
+  const configuration = getTapPassBillingConfiguration();
+  const accountAllowed = configuration.mode === "live"
+    ? /^acct_[A-Za-z0-9]+$/.test(accountId)
+    : accountId === configuration.expectedConnectedAccountId;
+  if (!accountAllowed) {
     throw new BillingRequestError("TAPPASS_MERCHANT_ACCOUNT_MISMATCH",
-      "Sandbox billing is restricted to the selected TapPass test merchant. No other account was changed.", 409);
+      configuration.mode === "live"
+        ? "Live billing requires a verified connected-account mapping."
+        : "Sandbox billing is restricted to the selected TapPass test merchant. No other account was changed.",
+      409);
   }
 }
 
@@ -341,6 +355,9 @@ async function validateStripePrice(
     price.currency.toLowerCase() !== "usd" ||
     (options.expectedProductId !== undefined &&
       priceProductId !== options.expectedProductId) ||
+    (getTapPassBillingConfiguration().mode === "live"
+      ? price.livemode !== true
+      : price.livemode === true) ||
     !recurring ||
     !cadenceMatches
   ) {
@@ -487,10 +504,19 @@ export async function createSubscriptionCheckout(
       409,
     );
   }
-  assertSelectedTapPassMerchantAccount(record.stripe_account_id);
-  if (record.slug !== "hammer-burger" || record.operating_mode !== "club") {
+  const billingConfiguration = getTapPassBillingConfiguration();
+  if (billingConfiguration.mode === "sandbox") {
+    assertSelectedTapPassMerchantAccount(record.stripe_account_id);
+  }
+  if (
+    record.operating_mode !== "club" ||
+    (billingConfiguration.mode === "sandbox" && record.slug !== "hammer-burger")
+  ) {
     throw new BillingRequestError("HAMMER_CLUB_TENANT_REQUIRED",
-      "TapPass sandbox checkout is restricted to the Hammer club tenant.", 403);
+      billingConfiguration.mode === "sandbox"
+        ? "TapPass sandbox checkout is restricted to the Hammer club tenant."
+        : "Stripe subscriptions are available only for active club plans.",
+      403);
   }
   const connectedAccount = await stripe.accounts.retrieve(record.stripe_account_id);
   if (
@@ -520,7 +546,6 @@ export async function createSubscriptionCheckout(
       : undefined;
   if (
     record.slug === "hammer-burger" &&
-    record.plan_name.endsWith(" (Paid)") &&
     !expectedProductId
   ) {
     throw new BillingRequestError(
