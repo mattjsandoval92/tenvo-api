@@ -145,6 +145,7 @@ export function ClubTiersPanel({ role }: { role: string }) {
   const [billingError, setBillingError] = useState("");
   const [billingBusy, setBillingBusy] = useState(false);
   const isOwner = role === "owner";
+  const canManageBilling = isOwner || role === "platform_admin";
   const load = () => api<{ plans: any[]; checkoutReady: boolean }>("/api/admin/club/plans").then(setData).catch((c) => setError(msg(c)));
   async function loadStripeStatus() {
     try {
@@ -171,7 +172,7 @@ export function ClubTiersPanel({ role }: { role: string }) {
   }
   useEffect(() => {
     load();
-    if (isOwner) loadStripeStatus();
+    if (canManageBilling) loadStripeStatus();
   }, []);
   async function install() {
     if (!window.confirm("Install separate paid Hammer club tiers? Existing plans and memberships will be left unchanged.")) return;
@@ -257,8 +258,8 @@ export function ClubTiersPanel({ role }: { role: string }) {
       <div className="record-list">{templates.map(([n, p, d]) => <div className="status-card" key={n}><strong>{n} · {p}</strong><small>{d}</small></div>)}</div>
       <button className="primary mt-4" disabled={role !== "owner"} onClick={install} data-testid="button-install-paid-club-tiers">Install templates</button>{role !== "owner" && <p className="muted">Owner only.</p>}
      </section>
-     {isOwner && <section className="card owner-billing-panel">
-        <p className="eyebrow">OWNER BILLING CONTROLS</p><h2>TapPass {stripeStatus?.mode === "live" ? "live" : "sandbox"} Connect</h2>
+     {canManageBilling && <section className="card owner-billing-panel">
+        <p className="eyebrow">{isOwner ? "OWNER BILLING CONTROLS" : "PLATFORM ADMIN BILLING CONTROLS"}</p><h2>TapPass {stripeStatus?.mode === "live" ? "live" : "sandbox"} Connect</h2>
         <p className="muted">For Hammer Burger, Tenvo verifies the TapPass platform and existing merchant before linking its tenant mapping. It does not create Stripe accounts, products, or prices. Live webhook events for other tenants are resolved by each verified connected-account mapping.</p>
         {billingError && <p className="error" role="alert" data-testid="status-stripe-billing-error">{billingError}</p>}
        <div className="billing-account-grid">
@@ -292,7 +293,7 @@ export function ClubTiersPanel({ role }: { role: string }) {
        {!stripeStatus?.webhookConfigured && <p className="muted">Signed webhook processing is not configured. A successful Checkout redirect alone never activates a paid membership.</p>}
         {ok && <p className="success" role="status" data-testid="status-billing-success">{ok}</p>}
       </section>}
-      {isOwner && <section className="card readiness-card" aria-labelledby="stripe-readiness-title">
+      {canManageBilling && <section className="card readiness-card" aria-labelledby="stripe-readiness-title">
         <div className="readiness-heading"><div><p className="eyebrow">LIVE STRIPE READINESS</p><h2 id="stripe-readiness-title">Live billing is <span className={liveBillingReady ? "pill ok" : "readiness-not-ready"}>{liveBillingReady ? "READY" : "NOT READY"}</span></h2></div>
          <button onClick={() => { loadStripeStatus(); load(); }} disabled={billingBusy} data-testid="button-refresh-stripe-readiness">Refresh readiness</button></div>
          <p className="readiness-statement" data-testid="status-live-billing-readiness">

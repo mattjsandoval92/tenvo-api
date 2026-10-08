@@ -9,11 +9,15 @@ const mocks = vi.hoisted(() => ({
   mapPrice: vi.fn(),
   stripeClient: vi.fn(),
   config: vi.fn(),
+  info: vi.fn(),
+  error: vi.fn(),
 }));
 
 vi.mock("../src/middlewares/auth", () => ({
   requireStaff: () => (req: any, _res: any, next: () => void) => {
-    req.tenantId = "hammer-tenant";
+    req.tenantId = req.header("x-test-unscoped-admin") === "true"
+      ? undefined
+      : "hammer-tenant";
     req.session = { staffRole: req.header("x-test-role") ?? "owner" };
     next();
   },
@@ -45,14 +49,14 @@ function createApp() {
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
-    (req as any).log = { error: vi.fn() };
+    (req as any).log = { info: mocks.info, error: mocks.error };
     next();
   });
   app.use(ownerStripeBillingRouter);
   return app;
 }
 
-describe("owner Stripe billing routes", () => {
+describe("tenant-scoped Stripe billing routes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.config.mockReturnValue({
@@ -62,20 +66,92 @@ describe("owner Stripe billing routes", () => {
     });
   });
 
-  it("restricts onboarding and price-management routes to the actual tenant owner", async () => {
+  it("keeps billing controls unavailable to managers and staff", async () => {
     mocks.status.mockResolvedValue({ credentialConfigured: false });
     const app = createApp();
     await request(app)
       .get("/admin/stripe/billing/status")
       .set("x-test-role", "manager")
       .expect(403)
-      .expect(({ body }) => expect(body.error).toBe("OWNER_REQUIRED"));
+      .expect(({ body }) => expect(body.error).toBe("OWNER_OR_PLATFORM_ADMIN_REQUIRED"));
     await request(app)
       .get("/admin/stripe/club-prices")
       .set("x-test-role", "staff")
       .expect(403);
     expect(mocks.status).not.toHaveBeenCalled();
     expect(mocks.prices).not.toHaveBeenCalled();
+  });
+
+  it("allows a platform admin to view and map billing only in the selected tenant context", async () => {
+    mocks.status.mockResolvedValue({ mode: "live", linkedToTenant: false });
+    const app = createApp();
+    const status = await request(app)
+      .get("/admin/stripe/billing/status")
+      .set("x-test-role", "platform_admin")
+      .expect(200);
+    expect(status.body).toMatchObject({ mode: "live", linkedToTenant: false });
+    expect(mocks.status).toHaveBeenCalledWith("hammer-tenant");
+
+    mocks.mapPrice.mockResolvedValue({ tenantId: "hammer-tenant", mapped: true });
+    await request(app)
+      .post("/admin/stripe/club-prices/map")
+      .set("x-test-role", "platform_admin")
+      .set("Host", "tenvo.test")
+      .set("Origin", "http://tenvo.test")
+      .send({ planId: "paid-mug", priceId: "price_verified" })
+      .expect(200);
+    expect(mocks.mapPrice).toHaveBeenCalledWith({
+      tenantId: "hammer-tenant",
+      planId: "paid-mug",
+      priceId: "price_verified",
+    });
+    expect(mocks.info).toHaveBeenCalledWith({
+      tenantId: "hammer-tenant",
+      planId: "paid-mug",
+      priceId: "price_verified",
+      actorRole: "platform_admin",
+    }, "TapPass club price mapped to tenant plan");
+
+    await request(app)
+      .get("/admin/stripe/billing/status")
+      .set("x-test-role", "platform_admin")
+      .set("x-test-unscoped-admin", "true")
+      .expect(403)
+      .expect(({ body }) => expect(body.error).toBe("STAFF_TENANT_CONTEXT_REQUIRED"));
+    expect(mocks.status).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows a scoped platform admin to link the existing merchant and records the tenant-scoped action", async () => {
+    const stripe = { id: "test-stripe-client" };
+    mocks.config.mockReturnValue({
+      mode: "live",
+      credentialConfigured: true,
+      expectedConnectedAccountId: "acct_hammer",
+    });
+    mocks.stripeClient.mockResolvedValue(stripe);
+    mocks.link.mockResolvedValue({
+      accountId: "acct_hammer",
+      onboardingComplete: true,
+    });
+
+    await request(createApp())
+      .post("/admin/stripe/connect")
+      .set("x-test-role", "platform_admin")
+      .set("Host", "tenvo.test")
+      .set("Origin", "http://tenvo.test")
+      .send({})
+      .expect(200)
+      .expect(({ body }) => expect(body).toMatchObject({
+        accountId: "acct_hammer",
+        onboardingComplete: true,
+      }));
+
+    expect(mocks.link).toHaveBeenCalledWith("hammer-tenant", stripe);
+    expect(mocks.info).toHaveBeenCalledWith({
+      tenantId: "hammer-tenant",
+      connectedAccountId: "acct_hammer",
+      actorRole: "platform_admin",
+    }, "TapPass merchant linked to tenant");
   });
 
   it("exposes status to an owner without exposing credentials", async () => {

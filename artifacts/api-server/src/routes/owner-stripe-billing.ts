@@ -19,15 +19,22 @@ import { getTapPassBillingConfiguration } from "../server/stripe-client";
 
 const router: IRouter = Router();
 
-function requireActualTenantOwner(
+function requireTenantBillingAccess(
   req: TenantRequest,
   res: Response,
   next: NextFunction,
 ): void {
-  if (req.session.staffRole !== "owner") {
+  if (!req.tenantId) {
     res.status(403).json({
-      error: "OWNER_REQUIRED",
-      message: "Only a tenant owner can manage Stripe billing.",
+      error: "STAFF_TENANT_CONTEXT_REQUIRED",
+      message: "Select a tenant context first.",
+    });
+    return;
+  }
+  if (req.session.staffRole !== "owner" && req.session.staffRole !== "platform_admin") {
+    res.status(403).json({
+      error: "OWNER_OR_PLATFORM_ADMIN_REQUIRED",
+      message: "A tenant owner or platform admin in a selected tenant context is required.",
     });
     return;
   }
@@ -65,7 +72,7 @@ function respondWithBillingError(
       tenantId: req.tenantId,
       errorType: error instanceof Error ? error.name : typeof error,
     },
-    "Owner Stripe billing request failed",
+    "Tenant Stripe billing request failed",
   );
   res.status(502).json({
     error: "STRIPE_REQUEST_FAILED",
@@ -73,11 +80,14 @@ function respondWithBillingError(
   });
 }
 
-const ownerOnly = [requireStaff("owner"), requireActualTenantOwner] as const;
+const tenantBillingAccess = [
+  requireStaff("owner"),
+  requireTenantBillingAccess,
+] as const;
 
 router.get(
   "/admin/stripe/billing/status",
-  ...ownerOnly,
+  ...tenantBillingAccess,
   async (req: TenantRequest, res): Promise<void> => {
     try {
       res.set("Cache-Control", "no-store");
@@ -90,7 +100,7 @@ router.get(
 
 router.post(
   "/admin/stripe/connect",
-  ...ownerOnly,
+  ...tenantBillingAccess,
   requireSameOrigin,
   async (req: TenantRequest, res): Promise<void> => {
     try {
@@ -108,6 +118,14 @@ router.post(
       const linked = await linkTapPassMerchantAccountForTenant(
         req.tenantId!,
         stripe,
+      );
+      req.log.info(
+        {
+          tenantId: req.tenantId,
+          connectedAccountId: linked.accountId,
+          actorRole: req.session.staffRole,
+        },
+        "TapPass merchant linked to tenant",
       );
       if (linked.onboardingComplete) {
         res.json({
@@ -143,7 +161,7 @@ router.post(
 
 router.get(
   "/admin/stripe/connect/return",
-  ...ownerOnly,
+  ...tenantBillingAccess,
   async (req: TenantRequest, res): Promise<void> => {
     try {
       const status = await getTapPassOwnerBillingStatus(req.tenantId!);
@@ -161,7 +179,7 @@ router.get(
 
 router.get(
   "/admin/stripe/connect/refresh",
-  ...ownerOnly,
+  ...tenantBillingAccess,
   async (req: TenantRequest, res): Promise<void> => {
     try {
       const status = await getTapPassOwnerBillingStatus(req.tenantId!);
@@ -196,7 +214,7 @@ router.get(
 
 router.get(
   "/admin/stripe/club-prices",
-  ...ownerOnly,
+  ...tenantBillingAccess,
   async (req: TenantRequest, res): Promise<void> => {
     try {
       res.set("Cache-Control", "no-store");
@@ -209,7 +227,7 @@ router.get(
 
 router.post(
   "/admin/stripe/club-prices/map",
-  ...ownerOnly,
+  ...tenantBillingAccess,
   requireSameOrigin,
   async (req: TenantRequest, res): Promise<void> => {
     const body = req.body;
@@ -228,13 +246,21 @@ router.post(
       return;
     }
     try {
-      res.json(
-        await mapVerifiedTapPassPrice({
-          tenantId: req.tenantId!,
+      const result = await mapVerifiedTapPassPrice({
+        tenantId: req.tenantId!,
+        planId: body.planId,
+        priceId: body.priceId,
+      });
+      req.log.info(
+        {
+          tenantId: req.tenantId,
           planId: body.planId,
           priceId: body.priceId,
-        }),
+          actorRole: req.session.staffRole,
+        },
+        "TapPass club price mapped to tenant plan",
       );
+      res.json(result);
     } catch (error) {
       respondWithBillingError(error, req, res);
     }
