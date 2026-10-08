@@ -60,7 +60,7 @@ async function requireHammerClubTenant(tenantId: string): Promise<{
   if (!tenant || tenant.slug !== "hammer-burger") {
     throw new OwnerBillingError(
       "HAMMER_TENANT_REQUIRED",
-      "TapPass test billing controls are restricted to the Hammer tenant.",
+      "Hammer Burger billing controls are restricted to the Hammer tenant.",
       403,
     );
   }
@@ -109,7 +109,7 @@ async function retrieveTapPassConnectedAccount(stripe: Stripe): Promise<Stripe.A
   ) {
     throw new OwnerBillingError(
       "STRIPE_ACCOUNT_INCOMPATIBLE",
-      "The TapPass test merchant is not configured for direct connected-account charges.",
+      `The TapPass ${getTapPassBillingConfiguration().mode} merchant is not configured for direct connected-account charges.`,
       409,
     );
   }
@@ -179,6 +179,17 @@ export async function linkTapPassMerchantAccountForTenant(
   }
   const account = await retrieveTapPassConnectedAccount(stripe);
   const complete = accountOnboardingComplete(account);
+  const configuration = getTapPassBillingConfiguration();
+  if (configuration.mode === "live") {
+    if (!complete) {
+      throw new OwnerBillingError(
+        "LIVE_MERCHANT_NOT_READY",
+        "The existing live merchant is not fully enabled. Its tenant mapping was not changed.",
+        409,
+      );
+    }
+    await verifyLiveTapPassCatalog(stripe);
+  }
   await db.execute(sql`
     UPDATE tenants
     SET stripe_account_id = ${expectedAccountId},
@@ -233,6 +244,63 @@ function priceProductId(price: Stripe.Price): string | undefined {
   return price.product && typeof price.product === "object"
     ? price.product.id
     : undefined;
+}
+
+async function verifyLiveTapPassCatalog(stripe: Stripe): Promise<void> {
+  const configuration = getTapPassBillingConfiguration();
+  for (const definition of paidPlanCatalog()) {
+    let product: Stripe.Product;
+    try {
+      product = await stripe.products.retrieve(
+        definition.productId,
+        {},
+        { stripeAccount: configuration.expectedConnectedAccountId },
+      );
+    } catch {
+      throw new OwnerBillingError(
+        "LIVE_PRODUCT_NOT_VERIFIED",
+        "The supplied live TapPass products could not all be verified. No billing mapping was changed.",
+        409,
+      );
+    }
+    if (
+      product.id !== definition.productId ||
+      !product.active ||
+      product.livemode !== true
+    ) {
+      throw new OwnerBillingError(
+        "LIVE_PRODUCT_NOT_VERIFIED",
+        "A supplied live TapPass product did not match the selected merchant. No billing mapping was changed.",
+        409,
+      );
+    }
+
+    let price: Stripe.Price;
+    try {
+      price = await stripe.prices.retrieve(
+        definition.priceId,
+        {},
+        { stripeAccount: configuration.expectedConnectedAccountId },
+      );
+    } catch {
+      throw new OwnerBillingError(
+        "LIVE_PRICE_NOT_VERIFIED",
+        "The supplied live TapPass prices could not all be verified. No billing mapping was changed.",
+        409,
+      );
+    }
+    if (
+      price.id !== definition.priceId ||
+      priceProductId(price) !== definition.productId ||
+      !priceMatches(price, definition)
+    ) {
+      throw new OwnerBillingError(
+        "LIVE_PRICE_NOT_VERIFIED",
+        "A supplied live TapPass price did not match its approved product and plan. No billing mapping was changed.",
+        409,
+      );
+    }
+  }
 }
 
 export async function listVerifiedTapPassClubPrices(
@@ -300,7 +368,8 @@ export async function listVerifiedTapPassClubPrices(
           { stripeAccount: configuration.expectedConnectedAccountId },
         )).data;
     const verifiedPrices = candidatePrices.filter(
-      (price) => priceProductId(price) === definition.productId &&
+      (price) => (configuration.mode !== "live" || price.id === definition.priceId) &&
+        priceProductId(price) === definition.productId &&
         priceMatches(price, definition),
     );
     const plan = plans.find((candidate) =>
@@ -412,6 +481,9 @@ export async function mapVerifiedTapPassPrice(input: {
 
   const stripe = await stripeClient();
   await retrieveTapPassConnectedAccount(stripe);
+  if (configuration.mode === "live") {
+    await verifyLiveTapPassCatalog(stripe);
+  }
   let price: Stripe.Price;
   try {
     price = await stripe.prices.retrieve(

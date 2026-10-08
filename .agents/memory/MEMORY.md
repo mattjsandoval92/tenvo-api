@@ -8,6 +8,7 @@
 - [Dashboard entrypoint verification](dashboard-entrypoint-verification.md) — verify the served module graph before editing a dashboard; artifact directories may wrap another app’s source.
 - [Runtime package assets](runtime-package-assets.md) — keep runtime-file-dependent packages external; fresh database sign-in catches failures hidden by existing tables.
 - [Stripe account boundary](stripe-account-boundary.md) — TapPass is Tenvo's dedicated account; verify the selected environment and never substitute another account.
+- [Multi-tenant Stripe billing](stripe-multi-tenant-billing.md) — Hammer Burger is the first live merchant, not a global allowlist; resolve all billing events through unique verified tenant mappings.
 - [Hosted preview cookies](preview-cookie-proxy.md) — the hosted proxy can rewrite Lax to None; compare direct headers and retain server-side CSRF protection.
 - [Stripe credential diagnostics](stripe-credential-diagnostics.md) — masked secret entries can resemble network failures; validate format and request secure replacement.
 - [Stripe test clocks](stripe-test-clock-verification.md) — clock readiness does not imply renewal collection; inspect invoice finalization before diagnosing webhook failure.

@@ -82,7 +82,7 @@ function approvedHammerProduct(planName: string, tenantSlug: string): string | u
     : undefined;
 }
 
-function invoiceLinePriceId(line: Stripe.InvoiceLineItem): string | undefined {
+export function invoiceLinePriceId(line: Stripe.InvoiceLineItem): string | undefined {
   const raw = line as unknown as {
     price?: unknown;
     pricing?: { price_details?: { price?: unknown } };
@@ -101,7 +101,7 @@ function invoiceLinePriceId(line: Stripe.InvoiceLineItem): string | undefined {
   return subscriptionId(details?.price);
 }
 
-function paidInvoicePeriod(
+export function paidInvoicePeriod(
   invoice: Stripe.Invoice,
   priceId: string,
 ): { start: Date; end: Date } | undefined {
@@ -113,7 +113,7 @@ function paidInvoicePeriod(
     : undefined;
 }
 
-function invoiceSubscriptionId(invoice: Stripe.Invoice): string | undefined {
+export function invoiceSubscriptionId(invoice: Stripe.Invoice): string | undefined {
   const legacy = subscriptionId(
     (invoice as Stripe.Invoice & { subscription?: unknown }).subscription,
   );
@@ -348,6 +348,7 @@ async function validateStripePrice(
   // Plans currently store integer USD cents. Do not silently accept a price
   // from another currency or a one-time price in a subscription plan.
   if (
+    price.id !== stripePriceId ||
     (options.requireActive !== false && !price.active) ||
     (options.requirePlanAmount !== false &&
       price.unit_amount !== plan.price_cents) ||
@@ -541,10 +542,7 @@ export async function createSubscriptionCheckout(
       409,
     );
   }
-  const expectedProductId =
-    record.slug === "hammer-burger"
-      ? hammerPaidProducts[record.plan_name]
-      : undefined;
+  const expectedProductId = approvedHammerProduct(record.plan_name, record.slug);
   if (
     record.slug === "hammer-burger" &&
     !expectedProductId

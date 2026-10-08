@@ -20,15 +20,16 @@ vi.mock("../src/server/services/stripe-billing", () => ({
 vi.mock("../src/server/stripe-client", () => ({
   TAPPASS_SANDBOX_ACCOUNT_ID: "acct_1UJmbgGR7kIBjgjs",
   TAPPASS_CONNECTED_TEST_ACCOUNT_ID: "acct_1UJmcvGR7keIHPVL",
-  getTapPassSandboxConfiguration: mocks.config,
+  getTapPassBillingConfiguration: mocks.config,
 }));
 
 import {
   OwnerBillingError,
-  linkTapPassTestAccountForTenant,
+  linkTapPassMerchantAccountForTenant,
   listVerifiedTapPassClubPrices,
   mapVerifiedTapPassPrice,
 } from "../src/server/services/owner-stripe-billing";
+import { HAMMER_LIVE_PLANS } from "../src/server/hammer-billing-catalog";
 
 const tenant = {
   slug: "hammer-burger",
@@ -54,9 +55,10 @@ function fakeStripe() {
   const accountRetrieve = vi.fn(async (id?: string) =>
     id ? connectedAccount : { id: "acct_1UJmbgGR7kIBjgjs" },
   );
-  const priceRetrieve = vi.fn(async () => ({
-    id: "price_MugExisting",
+  const priceRetrieve = vi.fn(async (id?: string) => ({
+    id: id ?? "price_MugExisting",
     active: true,
+    livemode: false,
     currency: "usd",
     unit_amount: 1500,
     recurring: { interval: "month", interval_count: 1 },
@@ -66,17 +68,47 @@ function fakeStripe() {
     accounts: { retrieve: accountRetrieve },
     prices: { retrieve: priceRetrieve },
     products: {
-      retrieve: vi.fn(async (id: string) => ({ id, active: true })),
+      retrieve: vi.fn(async (id: string) => ({ id, active: true, livemode: false })),
     },
   };
   mocks.stripeClient.mockResolvedValue(stripe);
   return { stripe, accountRetrieve, priceRetrieve };
 }
 
-describe("owner TapPass test billing service", () => {
+function mockLiveCatalog(
+  stripe: ReturnType<typeof fakeStripe>["stripe"],
+  rejectedPriceId?: string,
+): void {
+  const priceRetrieve = stripe.prices.retrieve as ReturnType<typeof vi.fn>;
+  const productRetrieve = stripe.products.retrieve as ReturnType<typeof vi.fn>;
+  productRetrieve.mockImplementation(async (id: string) => ({
+    id,
+    active: true,
+    livemode: true,
+  }));
+  priceRetrieve.mockImplementation(async (id: string) => {
+    const definition = HAMMER_LIVE_PLANS.find((plan) => plan.priceId === id);
+    if (!definition) throw new Error("Unrecognized fixture price.");
+    return {
+      id,
+      active: true,
+      livemode: id !== rejectedPriceId,
+      currency: "usd",
+      unit_amount: definition.priceCents,
+      recurring: {
+        interval: definition.billingCadence === "monthly" ? "month" : "year",
+        interval_count: 1,
+      },
+      product: definition.productId,
+    };
+  });
+}
+
+describe("owner TapPass billing service", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     mocks.config.mockReturnValue({
+      mode: "sandbox",
       credentialConfigured: true,
       webhookConfigured: true,
       expectedPlatformAccountId: "acct_1UJmbgGR7kIBjgjs",
@@ -90,7 +122,7 @@ describe("owner TapPass test billing service", () => {
     });
     const { stripe, accountRetrieve } = fakeStripe();
     await expect(
-      linkTapPassTestAccountForTenant("hammer-tenant", stripe as never),
+      linkTapPassMerchantAccountForTenant("hammer-tenant", stripe as never),
     ).rejects.toMatchObject({ code: "STRIPE_ACCOUNT_ALREADY_LINKED" });
     expect(accountRetrieve).not.toHaveBeenCalled();
     expect((stripe.accounts as any).create).toBeUndefined();
@@ -105,7 +137,7 @@ describe("owner TapPass test billing service", () => {
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [tenant] });
     const { stripe, accountRetrieve } = fakeStripe();
-    const linked = await linkTapPassTestAccountForTenant(
+    const linked = await linkTapPassMerchantAccountForTenant(
       "hammer-tenant",
       stripe as never,
     );
@@ -225,6 +257,123 @@ describe("owner TapPass test billing service", () => {
     expect(mocks.execute).toHaveBeenCalledTimes(3);
   });
 
+  it("maps only the supplied live price on the verified TapPass live merchant", async () => {
+    const livePlatformId = "acct_1UJmZW2fEW8lhPdR";
+    const liveConnectedId = "acct_1UNmi6K0wEb3Z7Rn";
+    const livePriceId = "price_1UO5q7K0wEb3Z7RnvS5wV94V";
+    mocks.config.mockReturnValue({
+      mode: "live",
+      credentialConfigured: true,
+      webhookConfigured: true,
+      expectedPlatformAccountId: livePlatformId,
+      expectedConnectedAccountId: liveConnectedId,
+    });
+    mocks.execute
+      .mockResolvedValueOnce({
+        rows: [{ ...tenant, stripeAccountId: liveConnectedId }],
+      })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: "paid-mug-plan",
+          name: "Mug Club",
+          priceCents: 1500,
+          billingCadence: "monthly",
+          stripePriceId: null,
+        }],
+      })
+      .mockResolvedValueOnce({ rows: [{ id: "paid-mug-plan" }] });
+    const { stripe, accountRetrieve, priceRetrieve } = fakeStripe();
+    accountRetrieve.mockImplementation(async (id?: string) =>
+      id ? { ...connectedAccount, id: liveConnectedId } : { id: livePlatformId },
+    );
+    mockLiveCatalog(stripe);
+    const productRetrieve = stripe.products.retrieve as ReturnType<typeof vi.fn>;
+
+    const mapped = await mapVerifiedTapPassPrice({
+      tenantId: "hammer-tenant",
+      planId: "paid-mug-plan",
+      priceId: livePriceId,
+    });
+
+    expect(mapped).toEqual({
+      planId: "paid-mug-plan",
+      name: "Mug Club",
+      stripePriceId: livePriceId,
+    });
+    expect(accountRetrieve).toHaveBeenNthCalledWith(1, null);
+    expect(accountRetrieve).toHaveBeenNthCalledWith(2, liveConnectedId);
+    expect(priceRetrieve).toHaveBeenCalledWith(
+      livePriceId,
+      {},
+      { stripeAccount: liveConnectedId },
+    );
+    expect(priceRetrieve).toHaveBeenCalledTimes(HAMMER_LIVE_PLANS.length + 1);
+    expect(productRetrieve).toHaveBeenCalledTimes(HAMMER_LIVE_PLANS.length + 1);
+    expect(mocks.execute).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not write a live tenant account mapping until all supplied prices verify", async () => {
+    const livePlatformId = "acct_1UJmZW2fEW8lhPdR";
+    const liveConnectedId = "acct_1UNmi6K0wEb3Z7Rn";
+    mocks.config.mockReturnValue({
+      mode: "live",
+      credentialConfigured: true,
+      webhookConfigured: true,
+      expectedPlatformAccountId: livePlatformId,
+      expectedConnectedAccountId: liveConnectedId,
+    });
+    mocks.execute.mockResolvedValueOnce({
+      rows: [{ ...tenant, stripeAccountId: null }],
+    });
+    const { stripe, accountRetrieve, priceRetrieve } = fakeStripe();
+    accountRetrieve.mockImplementation(async (id?: string) =>
+      id ? { ...connectedAccount, id: liveConnectedId } : { id: livePlatformId },
+    );
+    mockLiveCatalog(stripe, HAMMER_LIVE_PLANS[1]!.priceId);
+
+    await expect(linkTapPassMerchantAccountForTenant(
+      "hammer-tenant",
+      stripe as never,
+    )).rejects.toMatchObject({ code: "LIVE_PRICE_NOT_VERIFIED" });
+
+    expect(priceRetrieve).toHaveBeenCalledTimes(2);
+    expect(mocks.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses to map a different live price even when the ID is well formed", async () => {
+    const liveConnectedId = "acct_1UNmi6K0wEb3Z7Rn";
+    mocks.config.mockReturnValue({
+      mode: "live",
+      credentialConfigured: true,
+      webhookConfigured: true,
+      expectedPlatformAccountId: "acct_1UJmZW2fEW8lhPdR",
+      expectedConnectedAccountId: liveConnectedId,
+    });
+    mocks.execute
+      .mockResolvedValueOnce({
+        rows: [{ ...tenant, stripeAccountId: liveConnectedId }],
+      })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: "paid-mug-plan",
+          name: "Mug Club",
+          priceCents: 1500,
+          billingCadence: "monthly",
+          stripePriceId: null,
+        }],
+      });
+    const { stripe, priceRetrieve } = fakeStripe();
+
+    await expect(mapVerifiedTapPassPrice({
+      tenantId: "hammer-tenant",
+      planId: "paid-mug-plan",
+      priceId: "price_anotherLivePrice",
+    })).rejects.toMatchObject({ code: "LIVE_PRICE_NOT_APPROVED" });
+    expect(priceRetrieve).not.toHaveBeenCalled();
+    expect(stripe.products.retrieve).not.toHaveBeenCalled();
+    expect(mocks.execute).toHaveBeenCalledTimes(2);
+  });
+
   it("rejects foreign tenant and non-club tenant fixtures before contacting Stripe", async () => {
     mocks.execute
       .mockResolvedValueOnce({
@@ -238,7 +387,7 @@ describe("owner TapPass test billing service", () => {
       listVerifiedTapPassClubPrices("tenant"),
     ).rejects.toBeInstanceOf(OwnerBillingError);
     await expect(
-      linkTapPassTestAccountForTenant("tenant", {} as never),
+      linkTapPassMerchantAccountForTenant("tenant", {} as never),
     ).rejects.toMatchObject({ code: "CLUB_MODE_REQUIRED" });
     expect(accountRetrieve).not.toHaveBeenCalled();
   });

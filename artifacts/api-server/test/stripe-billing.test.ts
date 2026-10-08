@@ -4,12 +4,27 @@ import {
   buildDirectChargeCheckoutParams,
   createDirectChargeCheckoutSession,
   createStandardConnectAccount,
+  invoiceLinePriceId,
+  invoiceSubscriptionId,
   isDirectChargeAccountCompatible,
   BillingRequestError,
+  paidInvoicePeriod,
   processStripeEvent,
   assertSelectedTapPassMerchantAccount,
+  UnknownStripeConnectedAccountError,
   type StripeBillingClient,
 } from "../src/server/services/stripe-billing";
+
+const mocks = vi.hoisted(() => ({
+  txExecute: vi.fn(),
+  transaction: vi.fn(),
+}));
+vi.mock("@workspace/db", () => ({
+  db: {
+    execute: vi.fn(),
+    transaction: mocks.transaction,
+  },
+}));
 
 const compatibleAccount = {
   id: "acct_test_club",
@@ -186,12 +201,85 @@ describe("Stripe Connect direct-charge billing", () => {
           } as unknown as Stripe.Event,
           client,
         ),
-      ).rejects.toThrow(/Live Stripe webhook events are disabled/);
+      ).rejects.toThrow(/event mode does not match TapPass sandbox billing/);
     } finally {
       if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
       else process.env.NODE_ENV = originalNodeEnv;
       if (originalTestMode === undefined) delete process.env.STRIPE_BILLING_TEST_MODE;
       else process.env.STRIPE_BILLING_TEST_MODE = originalTestMode;
+    }
+  });
+
+  it("parses Stripe connected-account snapshots from API version 2026-08-26.dahlia", () => {
+    const invoiceSnapshot = {
+      id: "in_snapshot",
+      object: "invoice",
+      parent: {
+        type: "subscription_details",
+        subscription_details: { subscription: { id: "sub_snapshot" } },
+      },
+      lines: {
+        data: [{
+          pricing: {
+            type: "price_details",
+            price_details: { price: { id: "price_snapshot" } },
+          },
+          period: { start: 1_800_000_000, end: 1_802_592_000 },
+        }],
+      },
+    } as unknown as Stripe.Invoice;
+
+    const subscriptionId = invoiceSubscriptionId(invoiceSnapshot);
+    expect(subscriptionId).toBe("sub_snapshot");
+    expect(invoiceLinePriceId(invoiceSnapshot.lines.data[0]!)).toBe("price_snapshot");
+    expect(paidInvoicePeriod(invoiceSnapshot, "price_snapshot")).toEqual({
+      start: new Date(1_800_000_000 * 1000),
+      end: new Date(1_802_592_000 * 1000),
+    });
+  });
+
+  it("accepts mapped live connected accounts for multiple tenants and rejects unmapped ones", async () => {
+    const originalNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    mocks.transaction.mockImplementation(async (callback: (tx: unknown) => unknown) =>
+      (callback as (tx: unknown) => unknown)({ execute: mocks.txExecute }),
+    );
+    const event = {
+      id: "evt_live_other_tenant",
+      object: "event",
+      account: "acct_live_other_tenant",
+      api_version: "2026-08-26.dahlia",
+      created: 1_800_000_000,
+      data: { object: {} },
+      livemode: true,
+      pending_webhooks: 1,
+      request: null,
+      type: "customer.updated",
+    } as unknown as Stripe.Event;
+
+    try {
+      mocks.txExecute
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [{ id: "tenant-other" }] })
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [] });
+      const { client } = fakeStripe();
+      await expect(processStripeEvent(event, client)).resolves.toBe("processed");
+      expect(mocks.txExecute).toHaveBeenCalledTimes(4);
+
+      mocks.txExecute.mockReset();
+      mocks.txExecute
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [] });
+      await expect(processStripeEvent({
+        ...event,
+        id: "evt_live_unknown_account",
+        account: "acct_live_unmapped",
+      } as Stripe.Event, client)).rejects.toBeInstanceOf(UnknownStripeConnectedAccountError);
+      expect(mocks.txExecute).toHaveBeenCalledTimes(2);
+    } finally {
+      if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = originalNodeEnv;
     }
   });
 });

@@ -120,7 +120,7 @@ function makeEvent(
     id,
     object: "event",
     account: stripeAccountId,
-    api_version: "2026-02-25.clover",
+    api_version: "2026-08-26.dahlia",
     created,
     data: { object },
     livemode: false,
@@ -140,7 +140,10 @@ function invoice(
   return {
     id,
     object: "invoice",
-    subscription: subscriptionId,
+    parent: {
+      type: "subscription_details",
+      subscription_details: { subscription: { id: subscriptionId } },
+    },
     status: paid ? "paid" : "open",
     paid,
     amount_paid: paid ? 2500 : 0,
@@ -151,7 +154,10 @@ function invoice(
         {
           id: `il_${id}`,
           object: "line_item",
-          price: { id: "price_connected_monthly" },
+          pricing: {
+            type: "price_details",
+            price_details: { price: { id: "price_connected_monthly" } },
+          },
           period: { start, end },
         },
       ],

@@ -15,13 +15,15 @@ function client() {
   const retrieve = vi.fn();
   const create = vi.fn();
   const update = vi.fn().mockResolvedValue({});
+  const priceRetrieve = vi.fn();
   return {
     stripe: {
       accounts: { retrieve },
       checkout: { sessions: { create } },
+      prices: { retrieve: priceRetrieve },
       subscriptions: { update },
     } as unknown as StripeBillingClient,
-    retrieve, create, update,
+    retrieve, create, update, priceRetrieve,
   };
 }
 const checkoutRecord = {
@@ -31,7 +33,9 @@ const checkoutRecord = {
   plan_name: "Mug Club (Paid)",
 };
 const cancellationRecord = {
-  id: "membership-fixture", stripe_account_id: accountId,
+  id: "membership-fixture",
+  membership_stripe_account_id: accountId,
+  tenant_stripe_account_id: accountId,
   external_subscription_id: "sub_Synthetic", slug: "hammer-burger",
   current_period_end: new Date(Date.now() + 86400000),
 };
@@ -64,7 +68,13 @@ describe("member sandbox merchant and tenant boundary", () => {
     expect(fake.create).not.toHaveBeenCalled();
   });
   it("rejects wrong merchant cancellation before subscription mutation", async () => {
-    execute.mockResolvedValue({ rows: [{ ...cancellationRecord, stripe_account_id: "acct_other" }] });
+    execute.mockResolvedValue({
+      rows: [{
+        ...cancellationRecord,
+        membership_stripe_account_id: "acct_other",
+        tenant_stripe_account_id: "acct_other",
+      }],
+    });
     const fake = client();
     await expect(cancelSubscriptionAtPeriodEnd("tenant", "member", fake.stripe))
       .rejects.toMatchObject({ code: "TAPPASS_MERCHANT_ACCOUNT_MISMATCH" });
@@ -107,5 +117,72 @@ describe("member sandbox merchant and tenant boundary", () => {
 
     expect(fake.update).toHaveBeenCalledTimes(1);
     expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("routes live checkout and cancellation by each tenant's verified mapping", async () => {
+    const originalNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    try {
+      const liveAccountId = "acct_2LivePartner93";
+      const liveRecord = {
+        ...checkoutRecord,
+        stripe_account_id: liveAccountId,
+        stripe_price_id: "price_partner_live",
+        slug: "another-club-tenant",
+        plan_name: "Partner Club",
+      };
+      const liveStripeAccount = {
+        id: liveAccountId,
+        type: "standard",
+        metadata: { tenantId: "tenant" },
+        details_submitted: true,
+        charges_enabled: true,
+        payouts_enabled: true,
+        controller: {
+          losses: { payments: "stripe" },
+          fees: { payer: "account" },
+          stripe_dashboard: { type: "full" },
+          requirement_collection: "stripe",
+        },
+      };
+      execute.mockResolvedValueOnce({ rows: [liveRecord] });
+      const checkout = client();
+      checkout.retrieve.mockResolvedValueOnce(liveStripeAccount as never);
+      checkout.priceRetrieve.mockResolvedValueOnce({
+        id: "price_partner_live",
+        active: true,
+        livemode: true,
+        currency: "usd",
+        unit_amount: 1500,
+        product: "prod_partner_live",
+        recurring: { interval: "month", interval_count: 1 },
+      } as never);
+      await createSubscriptionCheckout("tenant", "member", "plan", checkout.stripe);
+      expect(checkout.create).toHaveBeenCalledWith(
+        expect.any(Object),
+        { stripeAccount: liveAccountId },
+      );
+
+      execute
+        .mockResolvedValueOnce({
+          rows: [{
+            ...cancellationRecord,
+            membership_stripe_account_id: liveAccountId,
+            tenant_stripe_account_id: liveAccountId,
+            slug: "another-club-tenant",
+          }],
+        })
+        .mockResolvedValueOnce({ rows: [] });
+      const cancellation = client();
+      await cancelSubscriptionAtPeriodEnd("tenant", "member", cancellation.stripe);
+      expect(cancellation.update).toHaveBeenCalledWith(
+        "sub_Synthetic",
+        { cancel_at_period_end: true },
+        { stripeAccount: liveAccountId },
+      );
+    } finally {
+      if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = originalNodeEnv;
+    }
   });
 });

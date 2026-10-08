@@ -1,6 +1,11 @@
 import Stripe from "stripe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { constructStripeEvent, TAPPASS_CONNECTED_TEST_ACCOUNT_ID, TAPPASS_SANDBOX_ACCOUNT_ID } from "../src/server/stripe-client";
+import {
+  constructStripeEvent,
+  TAPPASS_CONNECTED_TEST_ACCOUNT_ID,
+  TAPPASS_LIVE_ACCOUNT_ID,
+  TAPPASS_SANDBOX_ACCOUNT_ID,
+} from "../src/server/stripe-client";
 
 const { retrieveAccount } = vi.hoisted(() => ({ retrieveAccount: vi.fn() }));
 vi.mock("stripe", async (importOriginal) => {
@@ -72,5 +77,24 @@ describe("signed selected-merchant sandbox webhooks", () => {
       payload: body.toString(), secret: signingSecret, timestamp: Math.floor(Date.now() / 1000) - 1000,
     });
     await expect(constructStripeEvent(body, signature)).rejects.toThrow();
+  });
+
+  it("accepts a correctly signed live event for a different connected tenant at the configured snapshot version", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("TENVO_TAPPASS_LIVE_SECRET_KEY", "sk_live_synthetic_fixture_only");
+    vi.stubEnv("TENVO_TAPPASS_LIVE_WEBHOOK_SECRET", signingSecret);
+    retrieveAccount.mockResolvedValue({ id: TAPPASS_LIVE_ACCOUNT_ID });
+    const { body, signature } = signedEvent({
+      account: "acct_live_second_tenant",
+      api_version: "2026-08-26.dahlia",
+      livemode: true,
+    });
+
+    const event = await constructStripeEvent(body, signature);
+
+    expect(event.account).toBe("acct_live_second_tenant");
+    expect(event.api_version).toBe("2026-08-26.dahlia");
+    expect(event.livemode).toBe(true);
+    expect(retrieveAccount).toHaveBeenCalledWith(null);
   });
 });

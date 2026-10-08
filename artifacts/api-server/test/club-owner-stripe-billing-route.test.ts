@@ -31,13 +31,12 @@ vi.mock("../src/server/services/owner-stripe-billing", () => ({
     code = "TEST_BILLING_ERROR";
   },
   getTapPassOwnerBillingStatus: mocks.status,
-  linkTapPassTestAccountForTenant: mocks.link,
+  linkTapPassMerchantAccountForTenant: mocks.link,
   listVerifiedTapPassClubPrices: mocks.prices,
   mapVerifiedTapPassPrice: mocks.mapPrice,
 }));
 vi.mock("../src/server/stripe-client", () => ({
-  getTapPassSandboxConfiguration: mocks.config,
-  TAPPASS_CONNECTED_TEST_ACCOUNT_ID: "acct_1UJmcvGR7keIHPVL",
+  getTapPassBillingConfiguration: mocks.config,
 }));
 
 import ownerStripeBillingRouter from "../src/routes/owner-stripe-billing";
@@ -54,7 +53,14 @@ function createApp() {
 }
 
 describe("owner Stripe billing routes", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.config.mockReturnValue({
+      mode: "sandbox",
+      credentialConfigured: true,
+      expectedConnectedAccountId: "acct_1UJmcvGR7keIHPVL",
+    });
+  });
 
   it("restricts onboarding and price-management routes to the actual tenant owner", async () => {
     mocks.status.mockResolvedValue({ credentialConfigured: false });

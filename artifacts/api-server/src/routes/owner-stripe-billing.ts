@@ -11,12 +11,11 @@ import { stripeClient, BillingRequestError } from "../server/services/stripe-bil
 import {
   OwnerBillingError,
   getTapPassOwnerBillingStatus,
-  linkTapPassTestAccountForTenant,
+  linkTapPassMerchantAccountForTenant,
   listVerifiedTapPassClubPrices,
   mapVerifiedTapPassPrice,
 } from "../server/services/owner-stripe-billing";
-import { getTapPassSandboxConfiguration } from "../server/stripe-client";
-import { TAPPASS_CONNECTED_TEST_ACCOUNT_ID } from "../server/stripe-client";
+import { getTapPassBillingConfiguration } from "../server/stripe-client";
 
 const router: IRouter = Router();
 
@@ -95,16 +94,18 @@ router.post(
   requireSameOrigin,
   async (req: TenantRequest, res): Promise<void> => {
     try {
-      const config = getTapPassSandboxConfiguration();
+      const config = getTapPassBillingConfiguration();
       if (!config.credentialConfigured) {
         res.status(503).json({
-          error: "TAPPASS_SANDBOX_CREDENTIAL_REQUIRED",
-          message: "Configure the TapPass sandbox Stripe credential before connecting its existing merchant.",
+          error: config.mode === "live"
+            ? "TAPPASS_LIVE_CREDENTIAL_REQUIRED"
+            : "TAPPASS_SANDBOX_CREDENTIAL_REQUIRED",
+          message: `Configure the TapPass ${config.mode} Stripe credential before verifying its existing merchant.`,
         });
         return;
       }
       const stripe = await stripeClient();
-      const linked = await linkTapPassTestAccountForTenant(
+      const linked = await linkTapPassMerchantAccountForTenant(
         req.tenantId!,
         stripe,
       );
@@ -116,8 +117,15 @@ router.post(
         });
         return;
       }
+      if (config.mode === "live") {
+        res.status(409).json({
+          error: "LIVE_MERCHANT_NOT_READY",
+          message: "The existing live merchant is not fully enabled. No account or bank details were changed.",
+        });
+        return;
+      }
       const link = await stripe.accountLinks.create({
-        account: TAPPASS_CONNECTED_TEST_ACCOUNT_ID,
+        account: config.expectedConnectedAccountId,
         type: "account_onboarding",
         return_url: absoluteUrl("api", "/api/admin/stripe/connect/return"),
         refresh_url: absoluteUrl("api", "/api/admin/stripe/connect/refresh"),
@@ -157,6 +165,7 @@ router.get(
   async (req: TenantRequest, res): Promise<void> => {
     try {
       const status = await getTapPassOwnerBillingStatus(req.tenantId!);
+      const config = getTapPassBillingConfiguration();
       if (!status.linkedToTenant || !status.connectedAccountVerified) {
         res.redirect(
           absoluteUrl("admin", "/admin?panel=clubtiers&onboarding=unavailable"),
@@ -167,9 +176,13 @@ router.get(
         res.redirect(absoluteUrl("admin", "/admin?panel=clubtiers&onboarding=complete"));
         return;
       }
+      if (config.mode === "live") {
+        res.redirect(absoluteUrl("admin", "/admin?panel=clubtiers&onboarding=unavailable"));
+        return;
+      }
       const stripe = await stripeClient();
       const link = await stripe.accountLinks.create({
-        account: TAPPASS_CONNECTED_TEST_ACCOUNT_ID,
+        account: config.expectedConnectedAccountId,
         type: "account_onboarding",
         return_url: absoluteUrl("api", "/api/admin/stripe/connect/return"),
         refresh_url: absoluteUrl("api", "/api/admin/stripe/connect/refresh"),

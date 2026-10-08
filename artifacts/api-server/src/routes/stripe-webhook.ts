@@ -1,6 +1,10 @@
 import type { RequestHandler } from "express";
 import { constructStripeEvent } from "../server/stripe-client";
-import { processStripeEvent, stripeClient } from "../server/services/stripe-billing";
+import {
+  processStripeEvent,
+  stripeClient,
+  UnknownStripeConnectedAccountError,
+} from "../server/services/stripe-billing";
 
 export const stripeWebhookHandler: RequestHandler = async (req, res) => {
   const signatureHeader = req.headers["stripe-signature"];
@@ -39,6 +43,17 @@ export const stripeWebhookHandler: RequestHandler = async (req, res) => {
     );
     res.json({ received: true, duplicate: result === "duplicate" });
   } catch (error) {
+    if (error instanceof UnknownStripeConnectedAccountError) {
+      req.log.warn(
+        { eventId: event.id, eventType: event.type, stripeAccountId: event.account },
+        "Stripe webhook rejected for an unmapped connected account",
+      );
+      res.status(400).json({
+        error: "UNKNOWN_STRIPE_CONNECTED_ACCOUNT",
+        message: "This connected account is not mapped to a Tenvo tenant.",
+      });
+      return;
+    }
     req.log.error(
       {
         eventId: event.id,
