@@ -806,4 +806,20 @@ router.post(
   },
 );
 
+router.get('/me/club/stamps', requireMember, async (req: AuthenticatedMemberRequest, res): Promise<void> => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const result = await db.execute(sql`
+      SELECT c.event_id AS "eventId", e.title AS "eventTitle", c.checked_in_at AS "checkedInAt"
+      FROM club_check_ins c
+      JOIN events e ON e.id = c.event_id AND e.tenant_id = c.tenant_id
+      WHERE c.tenant_id = ${req.tenantId!} AND c.member_id = ${req.memberId}
+      ORDER BY c.checked_in_at ASC, c.event_id ASC
+    `);
+    res.json({ goal: 6, stamps: rows(result) });
+  } catch {
+    res.status(503).json({ error: 'STAMPS_UNAVAILABLE', message: 'Your event stamps could not be loaded. Please retry.' });
+  }
+});
+
 export default router;

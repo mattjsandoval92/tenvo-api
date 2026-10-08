@@ -14,11 +14,11 @@ vi.mock("@workspace/db", () => ({
 }));
 vi.mock("../src/middlewares/auth", () => ({
   requireMember: (req: any, _res: any, next: () => void) => {
-    req.tenantId = "hammer-tenant";
+    req.tenantId = "hammer-tenant"; req.memberId = "stamp-member";
     next();
   },
   requireStaff: () => (req: any, _res: any, next: () => void) => {
-    req.tenantId = "hammer-tenant";
+    req.tenantId = "hammer-tenant"; req.memberId = "stamp-member";
     req.session = { staffRole: "platform_admin" };
     next();
   },
@@ -96,4 +96,24 @@ describe("club plan readiness response", () => {
     expect(response.body.plans).toHaveLength(1);
     expect(response.body.plans[0]).not.toHaveProperty("active");
   });
+});
+
+describe('member event passport', () => {
+ it('uses only authenticated member and tenant, ignoring query overrides', async () => {
+  mocks.execute.mockReset();
+  mocks.execute.mockResolvedValueOnce({rows:[{eventId:'event-one',eventTitle:'Pop-up',checkedInAt:'2026-10-07T00:00:00Z'}]});
+  const response=await request(createApp()).get('/me/club/stamps?memberId=someone-else&tenantId=other').expect(200);
+  expect(response.headers['cache-control']).toBe('no-store');
+  expect(response.body.goal).toBe(6);
+  expect(response.body.stamps).toHaveLength(1);
+  const {PgDialect}=await import('drizzle-orm/pg-core');
+  const query=new PgDialect().sqlToQuery(mocks.execute.mock.calls[0][0]);
+  expect(query.params).toEqual(['hammer-tenant','stamp-member']);
+ });
+ it('fails closed when attendance cannot be loaded',async()=>{
+  mocks.execute.mockReset();mocks.execute.mockRejectedValueOnce(new Error('offline'));
+  const response=await request(createApp()).get('/me/club/stamps').expect(503);
+  expect(response.body.error).toBe('STAMPS_UNAVAILABLE');
+  expect(response.body).not.toHaveProperty('stamps');
+ });
 });
