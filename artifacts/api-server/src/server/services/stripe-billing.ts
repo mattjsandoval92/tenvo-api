@@ -273,9 +273,10 @@ async function tenantForAccount(
   const result = await tx.execute(sql`
     SELECT id FROM tenants
     WHERE stripe_account_id = ${stripeAccountId}
-    LIMIT 1
+    LIMIT 2
   `);
-  return rows<{ id: string }>(result)[0];
+  const tenants = rows<{ id: string }>(result);
+  return tenants.length === 1 ? tenants[0] : undefined;
 }
 
 async function membershipIdentity(
@@ -706,7 +707,8 @@ export async function cancelSubscriptionAtPeriodEnd(
   assertBillingTestRuntime("checkout");
   const result = await db.execute(sql`
     SELECT m.id, m.external_subscription_id, m.current_period_end, t.slug,
-           COALESCE(m.stripe_account_id, t.stripe_account_id) AS stripe_account_id
+           m.stripe_account_id AS membership_stripe_account_id,
+           t.stripe_account_id AS tenant_stripe_account_id
     FROM memberships m
     JOIN tenants t ON t.id = m.tenant_id
     WHERE m.tenant_id = ${tenantId} AND m.member_id = ${memberId}
@@ -719,25 +721,39 @@ export async function cancelSubscriptionAtPeriodEnd(
     id: string;
     external_subscription_id: string;
     current_period_end: Date;
-    stripe_account_id: string | null;
+    membership_stripe_account_id: string | null;
+    tenant_stripe_account_id: string | null;
     slug: string;
   }>(result)[0];
-  if (!membership?.stripe_account_id) {
+  if (
+    !membership?.tenant_stripe_account_id ||
+    (membership.membership_stripe_account_id &&
+      membership.membership_stripe_account_id !== membership.tenant_stripe_account_id)
+  ) {
     throw new BillingRequestError(
       "ACTIVE_STRIPE_MEMBERSHIP_NOT_FOUND",
-      "No active Stripe membership was found.",
+      "No active Stripe membership was found for this tenant's verified connected account.",
       404,
     );
   }
-  assertSelectedTapPassMerchantAccount(membership.stripe_account_id);
-  if (membership.slug !== "hammer-burger") {
-    throw new BillingRequestError("HAMMER_CLUB_TENANT_REQUIRED",
-      "TapPass sandbox cancellation is restricted to the Hammer tenant.", 403);
+  const billingConfiguration = getTapPassBillingConfiguration();
+  if (billingConfiguration.mode === "sandbox") {
+    assertSelectedTapPassMerchantAccount(membership.tenant_stripe_account_id);
+  }
+  if (
+    billingConfiguration.mode === "sandbox" &&
+    membership.slug !== "hammer-burger"
+  ) {
+    throw new BillingRequestError(
+      "HAMMER_CLUB_TENANT_REQUIRED",
+      "TapPass sandbox cancellation is restricted to the Hammer tenant.",
+      403,
+    );
   }
   await stripe.subscriptions.update(
     membership.external_subscription_id,
     { cancel_at_period_end: true },
-    { stripeAccount: membership.stripe_account_id },
+    { stripeAccount: membership.tenant_stripe_account_id },
   );
   await db.execute(sql`
     UPDATE memberships
@@ -1134,20 +1150,27 @@ export async function processStripeEvent(
   event: Stripe.Event,
   stripe: StripeBillingClient,
 ): Promise<"processed" | "duplicate"> {
-  if (process.env.NODE_ENV === "development" && event.livemode) {
-    throw new Error("Live Stripe webhook events are disabled in development.");
+  const configuration = getTapPassBillingConfiguration();
+  if (event.livemode !== (configuration.mode === "live")) {
+    throw new Error(`Stripe event mode does not match TapPass ${configuration.mode} billing.`);
   }
   const stripeAccountId = event.account;
+  if (!stripeAccountId) {
+    throw new Error("Stripe event is missing connected-account context.");
+  }
   const eventCreatedAt = toDate(event.created);
   return db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${event.id}))`);
+    const tenant = await tenantForAccount(tx, stripeAccountId);
+    if (!tenant) {
+      throw new UnknownStripeConnectedAccountError();
+    }
     const duplicate = await tx.execute(sql`
       SELECT id FROM webhook_events WHERE id = ${event.id} LIMIT 1
     `);
     if (rows(duplicate)[0]) return "duplicate";
 
     if (event.type === "invoice.paid") {
-      if (!stripeAccountId) throw new Error("Paid invoice is missing connected-account context.");
       await processPaidInvoice(
         tx,
         event.data.object as Stripe.Invoice,
@@ -1156,7 +1179,6 @@ export async function processStripeEvent(
         eventCreatedAt,
       );
     } else if (event.type === "invoice.payment_failed") {
-      if (!stripeAccountId) throw new Error("Failed invoice is missing connected-account context.");
       await invalidateForFailedInvoice(
         tx,
         stripeAccountId,
@@ -1168,7 +1190,6 @@ export async function processStripeEvent(
       event.type === "customer.subscription.updated" ||
       event.type === "customer.subscription.deleted"
     ) {
-      if (!stripeAccountId) throw new Error("Subscription event is missing account context.");
       await updateSubscriptionStatus(
         tx,
         stripeAccountId,
@@ -1181,6 +1202,13 @@ export async function processStripeEvent(
     await recordStripeEvent(tx, event);
     return "processed";
   });
+}
+
+export class UnknownStripeConnectedAccountError extends Error {
+  constructor() {
+    super("Stripe connected account is not mapped to exactly one Tenvo tenant.");
+    this.name = "UnknownStripeConnectedAccountError";
+  }
 }
 
 export class BillingRequestError extends Error {
