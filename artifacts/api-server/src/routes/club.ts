@@ -674,7 +674,10 @@ router.get(
   },
 );
 
-async function clubPlanResponse(tenantId: string) {
+async function clubPlanResponse(
+  tenantId: string,
+  includePlanActivationState = false,
+) {
   const modeResult = await db.execute(sql`
     SELECT operating_mode, stripe_account_id, stripe_onboarding_complete
     FROM tenants WHERE id = ${tenantId} LIMIT 1
@@ -688,7 +691,8 @@ async function clubPlanResponse(tenantId: string) {
 
   const planResult = await db.execute(sql`
     SELECT id, name, description, price_cents AS "priceCents",
-      billing_cadence AS "billingCadence", benefits, stripe_price_id AS "stripePriceId"
+      billing_cadence AS "billingCadence", benefits,
+      stripe_price_id AS "stripePriceId", active
     FROM plans
     WHERE tenant_id = ${tenantId} AND program = 'club' AND active = true
     ORDER BY sort_order, name
@@ -701,6 +705,7 @@ async function clubPlanResponse(tenantId: string) {
     billingCadence: "monthly" | "annual";
     benefits: unknown;
     stripePriceId: string | null;
+    active: boolean;
   }>(planResult);
   const plansList = sourcePlans.map((plan) => {
     const benefits = Array.isArray(plan.benefits)
@@ -730,6 +735,7 @@ async function clubPlanResponse(tenantId: string) {
       priceCents: plan.priceCents,
       billingCadence: plan.billingCadence,
       benefits,
+      ...(includePlanActivationState ? { active: plan.active } : {}),
       stripeConfigured,
     };
   });
@@ -754,7 +760,7 @@ router.get(
   requireStaff("manager"),
   requireClubMode,
   async (req: TenantRequest, res): Promise<void> => {
-    res.json(await clubPlanResponse(req.tenantId!));
+    res.json(await clubPlanResponse(req.tenantId!, true));
   },
 );
 
