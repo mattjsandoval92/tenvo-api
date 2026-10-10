@@ -258,7 +258,7 @@ export function EventsPanel({ tenantId }: { tenantId: string | null }) {
               <label>RSVP capacity <span className="muted">(metadata only)</span><input type="number" min="1" step="1" value={draft.rsvpCapacity} onChange={(e) => setDraft({ ...draft, rsvpCapacity: e.target.value })} placeholder="No capacity set" data-testid="input-event-capacity"/></label>
               <label>Visibility<select value={draft.status} onChange={(e) => setDraft({ ...draft, status: e.target.value as EventStatus })} data-testid="select-event-visibility"><option value="draft">Draft</option><option value="published">Published</option>{editing?.status === "canceled" && <option value="canceled">Canceled</option>}</select></label>
             </div>
-            <p className="event-editor-note">Capacity is descriptive only. This panel does not register RSVPs, send notifications, or alter attendance history.</p>
+            <p className="event-editor-note">Published events accept member RSVPs up to this capacity. RSVP does not record attendance. Send event notifications from Announcements.</p>
             <button className="primary" disabled={saving || loading} data-testid="button-save-event">{saving ? "Saving…" : editing ? "Save changes" : "Create draft event"}</button>
           </form>
         </section>
