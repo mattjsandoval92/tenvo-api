@@ -1,3 +1,5 @@
+import {ensurePush,checkPushReceipts} from "./routes/push";
+import {ensureLaunchFeatures} from "./routes/launch-features";
 import {ensureStaffVisits} from "./routes/staff-activity";
 import { ensureSignupPreferences } from "./routes/signup";
 import app from "./app";
@@ -20,6 +22,10 @@ if (Number.isNaN(port) || port <= 0) {
 
 async function start(): Promise<void> {
  await ensureSignupPreferences();
+ await ensurePush();
+ void checkPushReceipts();
+ setInterval(checkPushReceipts,60000).unref();
+ await ensureLaunchFeatures();
   await ensureStaffVisits();
   if (process.env.DEV_ECHO_AUTH_CODE === "true") {
     if (process.env.NODE_ENV === "production") {

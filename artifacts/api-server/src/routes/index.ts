@@ -1,3 +1,5 @@
+import {pushRouter} from "./push";
+import {launchFeaturesRouter} from "./launch-features";
 import staffActivityRouter from "./staff-activity";
 import { Router, type IRouter } from "express";
 import healthRouter from "./health";
@@ -19,6 +21,8 @@ import ownerStripeBillingRouter from "./owner-stripe-billing";
 
 const router: IRouter = Router();
 
+router.use(launchFeaturesRouter);
+router.use(pushRouter);
 router.use(shift4StatusRouter);
 router.use(purchasePointsRouter);
 router.use(platformRouter);
