@@ -12,7 +12,13 @@ export const defaultSocialSettings: TenantSocialSettings = {
 export const instagramAuthorization = {
   status: "not_configured" as const,
   message:
-    "Instagram is not authorized for automatic syncing. A Meta app integration and an owner connection flow must be configured first. A saved profile URL does not connect an account.",
+    "Instagram is not connected. Curated public image and post links continue to work without OAuth. Automatic syncing is not available.",
+  requiredSetup: [
+    "Create and configure a Meta app with the Instagram Graph API product and the permissions required for the intended account type.",
+    "Provide the Meta app ID and app secret through Replit Secrets, plus an exact OAuth redirect URI registered in Meta.",
+    "Implement and secure the owner authorization/callback flow, tenant-scoped token storage, revocation, and token refresh before enabling account connection.",
+    "An owner must authorize the Instagram professional account after the flow is implemented. Never enter an Instagram password here.",
+  ],
 };
 
 let schemaReady: Promise<void> | undefined;

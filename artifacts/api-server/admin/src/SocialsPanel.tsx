@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowDown, ArrowUp, ExternalLink, Eye, EyeOff, Instagram, Plus, Save } from "lucide-react";
+import { ArrowDown, ArrowUp, Camera, ExternalLink, Eye, EyeOff, Plus, Save } from "lucide-react";
 import { api } from "./api";
 
 type Platform = "instagram" | "facebook" | "tiktok" | "youtube" | "x";
@@ -17,7 +17,11 @@ type SocialSettings = {
   profiles: Array<{ platform: Platform; url: string }>;
   posts: SocialPost[];
 };
-type Authorization = { status: "not_configured"; message: string };
+type Authorization = {
+  status: "not_configured";
+  message: string;
+  requiredSetup: string[];
+};
 type NewPost = { imageUrl: string; postUrl: string; caption: string; altText: string };
 
 const platforms: Array<{ value: Platform; label: string }> = [
@@ -137,8 +141,14 @@ export function SocialsPanel({ role }: { role: string }) {
 
     <section className="card">
       <div className="social-connection">
-        <div className="social-connection-icon"><Instagram size={20}/></div>
-        <div><p className="eyebrow">ACCOUNT CONNECTION</p><h3>Instagram authorization</h3><p>{authorization?.status === "not_configured" ? "Not configured" : "Checking connection…"}</p><small>{authorization?.message ?? "Checking server authorization status."}</small></div>
+        <div className="social-connection-icon"><Camera size={20}/></div>
+        <div>
+          <p className="eyebrow">ACCOUNT CONNECTION</p>
+          <h3>Instagram authorization</h3>
+          <p>{authorization?.status === "not_configured" ? "Not configured · owner authorization unavailable" : "Checking connection…"}</p>
+          <small>{authorization?.message ?? "Checking server authorization status."}</small>
+          {authorization?.requiredSetup && <ul className="social-oauth-setup">{authorization.requiredSetup.map((item) => <li key={item}>{item}</li>)}</ul>}
+        </div>
       </div>
       <div className="social-profile-saved"><span>Saved profile link</span>{instagramUrl ? <a href={instagramUrl} target="_blank" rel="noreferrer">{instagramUrl}<ExternalLink size={14}/></a> : <span className="muted">No Instagram profile URL saved.</span>}</div>
     </section>

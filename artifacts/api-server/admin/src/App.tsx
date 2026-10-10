@@ -3,6 +3,7 @@ import {StaffPwa} from "./StaffPwa";
 import { useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
+  Camera,
   CalendarDays,
   CreditCard,
   LayoutDashboard,
@@ -66,7 +67,7 @@ const navigation: Array<{ key: NavKey; label: string; icon: any }> = [
   { key: "staff", label: "Staff", icon: ShieldCheck },
   { key: "reports", label: "Reports", icon: BarChart3 },
   { key: "brand", label: "App content", icon: Palette },
-  { key: "socials", label: "Socials", icon: Instagram },
+  { key: "socials", label: "Socials", icon: Camera },
   { key: "settings", label: "Tenant settings", icon: Settings },
 ];
 if (import.meta.env.DEV) {
