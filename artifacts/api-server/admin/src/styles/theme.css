@@ -487,3 +487,5 @@ header { margin-bottom:30px; }
 .pill{display:inline-block;padding:3px 10px;border-radius:999px;background:var(--tertiary);font-size:12px}
 .pill.ok{color:var(--success)}.pill.bad{color:var(--destructive)}
 .member-page{max-width:880px;margin:0 auto;padding:32px 18px;display:grid;gap:20px}
+
+.staff-launch-button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 16px;border:1px solid var(--border);border-radius:12px;background:var(--primary);color:#fff;font-weight:700;text-decoration:none;white-space:nowrap}.staff-launch-button:hover{filter:brightness(1.08)}.staff-launch-button:focus-visible{outline:2px solid currentColor;outline-offset:3px}@media(max-width:560px){.staff-launch-button{font-size:12px;padding:8px}.app-topbar{gap:10px;flex-wrap:wrap;height:auto;min-height:68px;padding-top:10px;padding-bottom:10px}}

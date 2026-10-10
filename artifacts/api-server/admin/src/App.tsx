@@ -147,7 +147,7 @@ function StaffApp() {
 
   return (
     <div className="admin-app">
-      <div className="app-topbar"><a href="/admin/?staff=1">Staff check-in app</a><a className="wordmark" href="/admin/">tenvo<sup>®</sup></a><span className="workspace-pill"><Monitor size={18}/>{showPlatform ? "Super admin" : "Owner dashboard"}</span><span className="connection-label"><i/>Hosted workspace</span></div>
+      <div className="app-topbar"><a className="staff-launch-button" href="/admin/?staff=1">Staff check-in app</a><a className="wordmark" href="/admin/">tenvo<sup>®</sup></a><span className="workspace-pill"><Monitor size={18}/>{showPlatform ? "Super admin" : "Owner dashboard"}</span><span className="connection-label"><i/>Hosted workspace</span></div>
       <div className="shell">
       <aside className="workspace-sidebar">
         <div className="workspace-identity"><div className="workspace-avatar">{showPlatform ? "T" : tenantName.slice(0,2).toUpperCase()}</div><div><strong>{showPlatform?"Tenvo platform":tenantName}</strong><small>{showPlatform?"All client workspaces":"Client workspace"}</small></div></div>
