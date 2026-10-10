@@ -3,3 +3,4 @@ export * from "./shift4";
 export * from "./staff-password-reset";
 export * from "./club";
 export * from "./signup-preferences";
+export * from "./social-settings";

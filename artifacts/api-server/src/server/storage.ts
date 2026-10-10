@@ -11,6 +11,7 @@ import {
 } from "@workspace/db/schema";
 import type { PublicTenantConfig } from "../shared/types";
 import { normalizeBrandTokens } from "./brand-manager";
+import { getTenantSocialSettings } from "./social-settings";
 
 function compatibleHomeLayout(homeLayout: string): string {
   if (homeLayout === "sunlit-welcome") return "hero_pass";
@@ -48,6 +49,7 @@ export async function getPublicTenantConfig(
     where: and(eq(plans.tenantId, tenantId), eq(plans.active, true), eq(plans.program, tenant.operatingMode)),
     orderBy: [asc(plans.sortOrder), asc(plans.name)],
   });
+  const socialSettings = await getTenantSocialSettings(tenantId);
 
   return {
     name: tenant.name,
@@ -60,6 +62,12 @@ export async function getPublicTenantConfig(
     home_layout: compatibleHomeLayout(tenant.homeLayout),
     tabs: tenant.tabs,
     config_version: tenant.configVersion,
+    socials: {
+      show_on_home: socialSettings.showOnHome,
+      show_follow_button: socialSettings.showFollowButton,
+      profiles: socialSettings.profiles,
+      posts: socialSettings.posts.filter((post) => post.visible),
+    },
     plans: activePlans.map((plan) => ({
       id: plan.id,
       name: plan.name,

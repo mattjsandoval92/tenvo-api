@@ -18,6 +18,7 @@ import platformRouter from "./platform";
 import shift4StatusRouter from "./shift4-status";
 import purchasePointsRouter from "./purchase-points";
 import ownerStripeBillingRouter from "./owner-stripe-billing";
+import adminSocialsRouter from "./admin-socials";
 
 const router: IRouter = Router();
 
@@ -34,6 +35,7 @@ router.use(clubRouter);
 router.use(staffActivityRouter);
 router.use(membershipRouter);
 router.use(ownerStripeBillingRouter);
+router.use(adminSocialsRouter);
 router.use(stripeBillingRouter);
 router.use(adminContentRouter);
 router.use(adminOperationsRouter);

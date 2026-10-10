@@ -29,6 +29,7 @@ import { MemberPage } from "./MemberPage";
 import { AuthView } from "./AuthView";
 import { api, type Session } from "./api";
 import { EventsPanel } from "./EventsPanel";
+import { SocialsPanel } from "./SocialsPanel";
 
 type NavKey =
   | "integrations"
@@ -44,6 +45,7 @@ type NavKey =
   | "staff"
   | "reports"
   | "brand"
+  | "socials"
   | "settings"
   | "pos-test" | "checkin" | "clubtiers" | "attendance";
 
@@ -64,6 +66,7 @@ const navigation: Array<{ key: NavKey; label: string; icon: any }> = [
   { key: "staff", label: "Staff", icon: ShieldCheck },
   { key: "reports", label: "Reports", icon: BarChart3 },
   { key: "brand", label: "App content", icon: Palette },
+  { key: "socials", label: "Socials", icon: Instagram },
   { key: "settings", label: "Tenant settings", icon: Settings },
 ];
 if (import.meta.env.DEV) {
@@ -145,6 +148,7 @@ function StaffApp() {
     active === "locations" ? <LocationsPanel /> :
     active === "staff" ? <StaffPanel /> :
     active === "brand" ? <BrandPanel /> :
+     active === "socials" ? <SocialsPanel role={session.staff.role} /> :
     active === "settings" ? <SettingsPanel role={session.staff.role} onModeChange={refetchSession} /> :
     <OverviewPanel onMembers={()=>setActive("members")} onBrand={()=>setActive("brand")} />;
 
@@ -155,7 +159,7 @@ function StaffApp() {
       <aside className="workspace-sidebar">
         <div className="workspace-identity"><div className="workspace-avatar">{showPlatform ? "T" : tenantName.slice(0,2).toUpperCase()}</div><div><strong>{showPlatform?"Tenvo platform":tenantName}</strong><small>{showPlatform?"All client workspaces":"Client workspace"}</small></div></div>
         <p className="nav-caption">WORKSPACE</p>
-         <nav aria-label="Workspace">{session.staff.role === "platform_admin" && <button className={showPlatform?"active":""} onClick={()=>setPlatform(true)} data-testid="nav-all-clients"><ShieldCheck size={20}/><span>All clients</span></button>}{navigation.filter(item=>(club ? !clubHidden.includes(item.key) && (!isStaff || item.key==="checkin") : !loyaltyHidden.includes(item.key)) && (item.key!=="points" || isHammerPilot) && (club || session.staff.role!=="staff" || item.key==="redeem" || (item.key==="points" && isHammerPilot)) && ((item.key !== "events" && item.key !== "push") || session.staff.role === "owner" || session.staff.role === "platform_admin")).map(({ key, label, icon: Icon }) => <button key={key} disabled={!session.tenantId && key !== "events"} title={!session.tenantId && key === "events" ? "Select a tenant workspace to manage events" : undefined} className={!showPlatform && active === key ? "active" : ""} onClick={() => {setActive(key);setPlatform(false)}} data-testid={`nav-${key}`}><Icon size={20} /><span>{label}</span></button>)}</nav>
+         <nav aria-label="Workspace">{session.staff.role === "platform_admin" && <button className={showPlatform?"active":""} onClick={()=>setPlatform(true)} data-testid="nav-all-clients"><ShieldCheck size={20}/><span>All clients</span></button>}{navigation.filter(item=>(club ? !clubHidden.includes(item.key) && (!isStaff || item.key==="checkin") : !loyaltyHidden.includes(item.key)) && (item.key!=="points" || isHammerPilot) && (club || session.staff.role!=="staff" || item.key==="redeem" || (item.key==="points" && isHammerPilot)) && ((item.key !== "events" && item.key !== "push") || session.staff.role === "owner" || session.staff.role === "platform_admin") && (item.key !== "socials" || session.staff.role === "owner" || session.staff.role === "platform_admin")).map(({ key, label, icon: Icon }) => <button key={key} disabled={!session.tenantId && key !== "events"} title={!session.tenantId && key === "events" ? "Select a tenant workspace to manage events" : undefined} className={!showPlatform && active === key ? "active" : ""} onClick={() => {setActive(key);setPlatform(false)}} data-testid={`nav-${key}`}><Icon size={20} /><span>{label}</span></button>)}</nav>
         <div className="sidebar-footer"><strong>{session.staff.name}</strong><small>{session.staff.role.replaceAll("_"," ")}</small><button onClick={async()=>{await api("/api/staff/logout",{method:"POST"});setSession(null);setPlatform(true)}}><LogOut size={16}/>Sign out</button></div>
       </aside>
       <div className="workspace-main">

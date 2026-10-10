@@ -489,3 +489,48 @@ header { margin-bottom:30px; }
 .member-page{max-width:880px;margin:0 auto;padding:32px 18px;display:grid;gap:20px}
 
 .staff-launch-button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 16px;border:1px solid var(--border);border-radius:12px;background:var(--primary);color:#fff;font-weight:700;text-decoration:none;white-space:nowrap}.staff-launch-button:hover{filter:brightness(1.08)}.staff-launch-button:focus-visible{outline:2px solid currentColor;outline-offset:3px}@media(max-width:560px){.staff-launch-button{font-size:12px;padding:8px}.app-topbar{gap:10px;flex-wrap:wrap;height:auto;min-height:68px;padding-top:10px;padding-bottom:10px}}
+
+.socials-panel{display:grid;gap:18px;min-width:0}
+.socials-heading{align-items:flex-start}
+.socials-save,.socials-bottom-save button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;white-space:nowrap}
+.socials-fieldset{display:grid;gap:14px;border-color:var(--border);background:var(--background)}
+.social-toggle{display:flex;align-items:flex-start;gap:12px;cursor:pointer}
+.social-toggle input{width:18px;height:18px;flex:0 0 auto;margin:2px 0 0;accent-color:var(--primary)}
+.social-toggle span{display:grid;gap:3px}
+.social-toggle small,.social-connection small{font-weight:400;line-height:1.45}
+.social-profile-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.social-profile-grid label,.social-post-fields label{min-width:0}
+.social-connection{display:flex;align-items:flex-start;gap:14px}
+.social-connection-icon{display:grid;place-items:center;flex:0 0 42px;height:42px;border-radius:12px;color:var(--primary);background:var(--tertiary)}
+.social-connection h3{margin:0 0 4px}
+.social-connection p{margin:0 0 4px}
+.social-profile-saved{display:grid;gap:6px;margin-top:18px;padding-top:16px;border-top:1px solid var(--border);font-size:13px}
+.social-profile-saved>a{display:flex;align-items:center;gap:7px;width:fit-content;max-width:100%;overflow-wrap:anywhere;color:var(--primary)}
+.social-preview-track{display:flex;gap:14px;overflow-x:auto;padding:2px 2px 12px;overscroll-behavior-inline:contain;scroll-snap-type:x mandatory}
+.social-preview-card{display:grid;grid-template-rows:auto minmax(34px,auto);gap:8px;flex:0 0 clamp(140px,23vw,210px);min-width:0;color:var(--foreground);text-decoration:none;scroll-snap-align:start}
+.social-preview-card img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;background:var(--tertiary)}
+.social-preview-card span{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;color:var(--muted);font-size:13px}
+.social-preview-card:focus-visible,.social-post-actions button:focus-visible{outline:3px solid var(--primary);outline-offset:3px}
+.socials-empty{padding:32px 20px}
+.social-post-list{display:grid;gap:12px}
+.social-post-editor{display:grid;grid-template-columns:92px minmax(0,1fr) auto;gap:14px;align-items:start;padding:14px;border:1px solid var(--border);border-radius:8px;background:var(--background)}
+.social-post-editor.is-hidden{opacity:.72}
+.social-post-thumb{width:92px;aspect-ratio:1;object-fit:cover;border-radius:8px;background:var(--tertiary)}
+.social-post-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.social-post-fields input{min-width:0}
+.social-post-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.social-post-actions button{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:38px}
+.social-add-form{display:grid;gap:14px;margin-top:24px;padding-top:22px;border-top:1px solid var(--border)}
+.social-add-form h3{display:flex;align-items:center;gap:8px;margin:0}
+.social-add-form p{margin:0}
+.socials-bottom-save{display:flex;justify-content:flex-end}
+@media(max-width:760px){
+  .social-profile-grid,.social-post-fields{grid-template-columns:minmax(0,1fr)}
+  .social-post-editor{grid-template-columns:64px minmax(0,1fr)}
+  .social-post-thumb{width:64px}
+  .social-post-actions{grid-column:1/-1;justify-content:flex-start}
+  .social-post-actions button{min-height:44px}
+  .socials-heading{flex-direction:column}
+  .socials-save{width:100%}
+}
+@media(max-width:430px){.social-preview-card{flex-basis:42vw}.social-post-editor{gap:10px;padding:10px}.socials-fieldset{padding:14px}}

@@ -5,6 +5,7 @@ import { ensureSignupPreferences } from "./routes/signup";
 import app from "./app";
 import { logger } from "./lib/logger";
 import { seedBaseline } from "./baseline-seed";
+import { ensureSocialSettings } from "./server/social-settings";
 
 const rawPort = process.env["PORT"];
 
@@ -22,6 +23,7 @@ if (Number.isNaN(port) || port <= 0) {
 
 async function start(): Promise<void> {
  await ensureSignupPreferences();
+ await ensureSocialSettings();
  await ensurePush();
  void checkPushReceipts();
  setInterval(checkPushReceipts,60000).unref();

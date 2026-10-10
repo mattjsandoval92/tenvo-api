@@ -23,6 +23,19 @@ export interface PublicTenantConfig {
   home_layout: string;
   tabs: Tenant["tabs"];
   config_version: number;
+  socials: {
+    show_on_home: boolean;
+    show_follow_button: boolean;
+    profiles: Array<{ platform: string; url: string }>;
+    posts: Array<{
+      id: string;
+      imageUrl: string;
+      postUrl: string;
+      caption: string;
+      altText: string;
+      visible: boolean;
+    }>;
+  };
   plans: Array<{
     id: string;
     name: string;
