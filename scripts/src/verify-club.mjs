@@ -15,6 +15,8 @@ const { Client } = requireFromDb("pg");
 const requireFromApi = createRequire(path.join(apiRoot, "package.json"));
 const serveSandbox = process.argv.includes("--serve");
 const enableTapPassSandbox = process.argv.includes("--tappass-sandbox");
+const servePort = Number(process.argv.find((arg) => arg.startsWith("--port="))?.slice("--port=".length) ?? "8080");
+if (!Number.isInteger(servePort) || servePort < 1 || servePort > 65535) throw new Error("Invalid isolated preview port.");
 
 const migrationDirectory = path.join(dbRoot, "migrations");
 const fixedTestFiles = [
@@ -33,6 +35,8 @@ const fixedTestFiles = [
   "stripe-merchant-boundary.test.ts",
   "shift4-auth.test.ts",
   "shift4-local.test.ts",
+  "socials.integration.test.ts",
+  "instagram.integration.test.ts",
 ];
 
 let childProcess;
@@ -250,7 +254,7 @@ async function main() {
     // The billing integration suite injects a fake Stripe client. Strip all
     // inherited Stripe credentials/config so no accidental external API call is possible.
     for (const key of Object.keys(childEnv)) {
-      if (/^STRIPE_|^TENVO_TAPPASS_|RESEND|TWILIO|REPL_IDENTITY|WEB_REPL_RENEWAL|REPLIT_CONNECTORS_HOSTNAME/i.test(key)) delete childEnv[key];
+      if (/^STRIPE_|^TENVO_TAPPASS_|^TENVO_INSTAGRAM_|RESEND|TWILIO|REPL_IDENTITY|WEB_REPL_RENEWAL|REPLIT_CONNECTORS_HOSTNAME/i.test(key)) delete childEnv[key];
     }
     childEnv.PGAPPNAME = "tenvo-isolated-club-verification";
 
@@ -315,11 +319,11 @@ async function main() {
       }
       const sandboxOrigin = process.env.REPLIT_DEV_DOMAIN
         ? `https://${process.env.REPLIT_DEV_DOMAIN}`
-        : "http://127.0.0.1:8080";
+        : `http://127.0.0.1:${servePort}`;
       const sandboxEnv = {
         ...childEnv,
         NODE_ENV: "development",
-        PORT: "8080",
+        PORT: String(servePort),
         RUN_SEED_ON_BOOT: "false",
         DEV_ECHO_AUTH_CODE: "true",
         SHIFT4_ENABLED: "false",
@@ -344,7 +348,7 @@ async function main() {
       await run("node", ["--enable-source-maps", "./dist/index.mjs"], {
         cwd: apiRoot,
         env: sandboxEnv,
-        label: "Serve isolated club sandbox on port 8080 (stop process to drop database)",
+        label: `Serve isolated club sandbox on port ${servePort} (stop process to drop database)`,
       });
     }
   } catch (error) {

@@ -12,6 +12,7 @@ import {
 import type { PublicTenantConfig } from "../shared/types";
 import { normalizeBrandTokens } from "./brand-manager";
 import { getTenantSocialSettings } from "./social-settings";
+import { publicSocialPosts } from "./instagram-connection";
 
 function compatibleHomeLayout(homeLayout: string): string {
   if (homeLayout === "sunlit-welcome") return "hero_pass";
@@ -66,7 +67,7 @@ export async function getPublicTenantConfig(
       show_on_home: socialSettings.showOnHome,
       show_follow_button: socialSettings.showFollowButton,
       profiles: socialSettings.profiles,
-      posts: socialSettings.posts.filter((post) => post.visible),
+      posts: await publicSocialPosts(tenantId, socialSettings),
     },
     plans: activePlans.map((plan) => ({
       id: plan.id,

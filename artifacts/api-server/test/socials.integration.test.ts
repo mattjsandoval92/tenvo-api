@@ -22,7 +22,7 @@ let staffAgent: ReturnType<typeof request.agent>;
 
 const rows = <T>(result: { rows: unknown[] }) => result.rows as T[];
 
-describe("tenant socials dashboard and public content contract", () => {
+describe.runIf(process.env.SOCIALS_TEST_DATABASE === "true")("tenant socials dashboard and public content contract", () => {
   beforeAll(async () => {
     await ensureSocialSettings();
     const tenantRows = await db.execute(sql`

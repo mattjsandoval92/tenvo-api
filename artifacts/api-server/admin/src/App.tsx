@@ -107,9 +107,8 @@ function StaffApp() {
   const [tenantName, setTenantName] = useState("Workspace");
   useEffect(() => { document.documentElement.classList.toggle("dark", dark); localStorage.setItem("tenvo-admin-appearance", dark ? "dark" : "light"); }, [dark]);
   const [session, setSession] = useState<Session | null>();
-  const [platform, setPlatform] = useState(true);
-  const [active, setActive] = useState<NavKey>(() =>
-    new URLSearchParams(window.location.search).get("panel") === "clubtiers" ? "clubtiers" : "overview");
+  const [platform, setPlatform] = useState(() => new URLSearchParams(window.location.search).get("panel") !== "socials");
+  const [active, setActive] = useState<NavKey>(() => { const p = new URLSearchParams(window.location.search).get("panel"); return p === "clubtiers" ? "clubtiers" : p === "socials" ? "socials" : "overview"; });
   useEffect(() => { api<Session>("/api/staff/me").then(setSession).catch(() => setSession(null)); }, []);
   useEffect(() => {
     setTenantName("Workspace");

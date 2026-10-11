@@ -6,6 +6,7 @@ import app from "./app";
 import { logger } from "./lib/logger";
 import { seedBaseline } from "./baseline-seed";
 import { ensureSocialSettings } from "./server/social-settings";
+import { synchronizeInstagramConnections } from "./server/instagram-connection";
 
 const rawPort = process.env["PORT"];
 
@@ -24,6 +25,8 @@ if (Number.isNaN(port) || port <= 0) {
 async function start(): Promise<void> {
  await ensureSignupPreferences();
  await ensureSocialSettings();
+  void synchronizeInstagramConnections();
+  setInterval(synchronizeInstagramConnections, 60 * 60 * 1000).unref();
  await ensurePush();
  void checkPushReceipts();
  setInterval(checkPushReceipts,60000).unref();

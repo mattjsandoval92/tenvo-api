@@ -42,3 +42,6 @@ ALLOW_DEV_ORIGINS = "true"
 RUN_SEED_ON_BOOT = "false"
 
 [userenv.development]
+TENVO_INSTAGRAM_APP_ID = "28789592924017071"
+TENVO_INSTAGRAM_DASHBOARD_URL = "https://4e93a57d-ab60-4e32-92c8-620eecb87383-00-17qkhh3l7qwzu.janeway.replit.dev/tenvo-dashboard/"
+TENVO_INSTAGRAM_REDIRECT_URI = "https://4e93a57d-ab60-4e32-92c8-620eecb87383-00-17qkhh3l7qwzu.janeway.replit.dev/api/admin/socials/instagram/callback"
