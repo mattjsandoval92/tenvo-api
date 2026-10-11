@@ -38,6 +38,25 @@ Do not put secrets in chat, frontend configuration, source control, or a URL. Ad
 
 In an embedded workspace preview, Connect first opens the dashboard in a standalone tab. Sign in there if necessary, then connect. This avoids both Meta's iframe restrictions and third-party cookie partitioning; the OAuth flow starts only after that tab has its own staff session.
 
+## Meta deauthorization and data deletion
+
+In **Instagram → API setup with Instagram login → Business login settings**, register:
+
+- Deauthorize callback: `https://4e93a57d-ab60-4e32-92c8-620eecb87383-00-17qkhh3l7qwzu.janeway.replit.dev/api/integrations/instagram/deauthorize`
+- Data deletion request: `https://4e93a57d-ab60-4e32-92c8-620eecb87383-00-17qkhh3l7qwzu.janeway.replit.dev/api/integrations/instagram/data-deletion`
+
+Both are POST endpoints. Do not register a dashboard disconnect endpoint or a receipt status URL as the callback. These are preview-only URLs, not production registrations. The preview server must be awake and reachable by Meta without a workspace protection screen; a browser-accessible preview alone does not prove server-to-server reachability.
+
+- Verify the base64url signed request using HMAC-SHA256 with the Instagram App Secret and constant-time signature comparison before any write. Require the declared algorithm, valid app-scoped user ID and issue time; reject expired/future/incorrect-app payloads, duplicate form fields and oversized bodies. The encryption key is not needed for cleanup.
+- Persist the **app-scoped ID returned by the OAuth token exchange**, independently of the Graph profile ID. Never guess the account from a username, tenant header, Graph ID, or browser-supplied provenance.
+- Erase matching account tokens, cached media, provider-derived selected posts, linked profile metadata and hidden IDs across all affected tenants, including historical imports after account switches. Invalidate pending flows on affected connections; preserve unrelated connections, manual content, membership and billing data.
+- Server-owned source metadata is retained on owner saves. Stale drafts cannot restore erased imports. Connections created before this mapping existed require reconnection; do not backfill by assuming Graph and app-scoped IDs are identical.
+- Cleanup and receipt persistence are one transaction. Identical signed requests return the same confirmation; older events do not erase newer consent. Account locks and minimal privacy tombstones prevent an in-flight OAuth callback from restoring deleted data.
+- Deauthorization returns `{"success":true}`. Deletion returns Meta's `{"url":"…","confirmation_code":"…"}` only after committed cleanup. The returned HTTPS URL ends in `/api/integrations/instagram/data-deletion/status/<confirmation_code>` and displays completion without sign-in, account identity or tenant identifiers. Unknown codes return 404; failures return retryable 503, never false completion.
+- Retain only an opaque confirmation code, request digest, HMAC-protected account key and request/completion timing for receipts and anti-replay protection. No raw account ID, username, token or signed payload is retained in the receipt. Status pages disable caching/referrers/indexing and use no third-party assets; logs omit signed bodies and confirmation codes.
+
+Use the existing private Replit Secrets flow for both credentials. The Instagram App Secret is provided by Meta; the encryption key is an independent 64-character hexadecimal key generated privately with `openssl rand -hex 32`. Do not replace either with the other or rotate the encryption key casually. No secret values should be pasted into chat.
+
 ## Lifecycle and security
 
 - Only authenticated owner-or-higher staff in a tenant context can connect, inspect status, synchronize, or disconnect.
@@ -62,7 +81,8 @@ Run database-backed verification **only** through the isolated harness:
 
 ```sh
 pnpm --filter @workspace/scripts exec node src/verify-club.mjs \
-  --suite=socials.integration.test.ts --suite=instagram.integration.test.ts
+   --suite=socials.integration.test.ts --suite=instagram.integration.test.ts \
+   --suite=instagram-privacy.integration.test.ts
 ```
 
 It creates a disposable database, pushes the schema, applies migrations, strips real provider credentials, runs fake-provider tests, and force-drops that database. Never point these tests at the pinned preview or a customer database.
@@ -73,3 +93,5 @@ It creates a disposable database, pushes the schema, applies migrations, strips 
 - [Business Login: client ID, scope, exchanges and refresh requirements](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/business-login)
 - [Get started: profile and media endpoints](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/get-started)
 - [IG Media: optional media URL and video thumbnail fields](https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-media)
+- [Instagram app setup: deauthorize and data-deletion registration](https://developers.facebook.com/documentation/instagram-platform/create-an-instagram-app)
+- [Meta signed data-deletion callback and confirmation contract](https://developers.facebook.com/docs/development/create-an-app/app-dashboard/data-deletion-callback)

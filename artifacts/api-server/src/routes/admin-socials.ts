@@ -2,7 +2,7 @@ import { Router, type IRouter, type Response } from "express";
 import { z } from "zod";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@workspace/db";
-import { tenantSocialSettings, tenants } from "@workspace/db/schema";
+import { tenantSocialSettings, tenantInstagramConnections, tenants, type TenantSocialSettings } from "@workspace/db/schema";
 import { requireStaff } from "../middlewares/auth";
 import type { TenantRequest } from "../server/request-context";
 import { ensureSocialSettings, getTenantSocialSettings } from "../server/social-settings";
@@ -58,17 +58,43 @@ router.put("/admin/socials", requireStaff("owner"), async (req: TenantRequest, r
   }
   await ensureSocialSettings();
   const saved = await db.transaction(async (tx) => {
+    const [existing] = await tx.select().from(tenantSocialSettings).where(eq(tenantSocialSettings.tenantId, req.tenantId!)).for("update");
+    const [connection] = await tx.select().from(tenantInstagramConnections).where(eq(tenantInstagramConnections.tenantId, req.tenantId!));
+    const knownPosts = new Set([...(existing?.settings.posts ?? []), ...(connection?.media ?? [])].map((post) => post.id));
+    if (parsed.data.posts.some((post) => /^ig_\d+$/.test(post.id) && !knownPosts.has(post.id))) return undefined;
+    // Provenance is server-owned. Ignore browser-supplied account identifiers.
+    const sources = new Map([...(existing?.settings.posts ?? []), ...(connection?.media ?? [])]
+      .filter((post) => post.instagramSource).map((post) => [post.id, post.instagramSource!]));
+    const settings: TenantSocialSettings = { ...parsed.data, posts: parsed.data.posts.map((post) => ({
+      ...post, ...(sources.has(post.id) ? { instagramSource: sources.get(post.id) } : {}),
+    })) };
+    const profileSource = existing?.settings.instagramProfileSource;
+    if (profileSource && settings.profiles.some((profile) => profile.platform === "instagram" && profile.url === profileSource.url)) {
+      settings.instagramProfileSource = profileSource;
+    }
+    const hiddenSources = { ...(existing?.settings.instagramHiddenSources ?? {}), ...Object.fromEntries(sources) };
+    const retainedHiddenSources = Object.fromEntries((settings.instagramHiddenPostIds ?? [])
+      .filter((id) => hiddenSources[id]).map((id) => [id, hiddenSources[id]!]));
+    if (Object.keys(retainedHiddenSources).length) settings.instagramHiddenSources = retainedHiddenSources;
+    if (settings.instagramHiddenPostIds) {
+      settings.instagramHiddenPostIds = settings.instagramHiddenPostIds.filter((id) =>
+        hiddenSources[id] || (existing?.settings.instagramHiddenPostIds ?? []).includes(id));
+    }
     const [row] = await tx.insert(tenantSocialSettings).values({
-      tenantId: req.tenantId!, settings: parsed.data, updatedAt: new Date(),
+      tenantId: req.tenantId!, settings, updatedAt: new Date(),
     }).onConflictDoUpdate({
       target: tenantSocialSettings.tenantId,
-      set: { settings: parsed.data, updatedAt: new Date() },
+      set: { settings, updatedAt: new Date() },
     }).returning();
     await tx.update(tenants).set({
       configVersion: sql`${tenants.configVersion} + 1`, updatedAt: new Date(),
     }).where(eq(tenants.id, req.tenantId!));
     return row!;
   });
+  if (!saved) {
+    res.status(409).json({ error: "INSTAGRAM_CONTENT_CHANGED", message: "Instagram content changed or was deleted. Reload Socials before saving imported posts." });
+    return;
+  }
   req.log.info({ tenantId: req.tenantId!, operation: "social_settings_saved" }, "Tenant social settings saved");
   res.json({ settings: saved.settings, ...await instagramAdminState(req.tenantId!) });
 });
@@ -108,10 +134,10 @@ router.get("/admin/socials/instagram/callback", requireStaff("owner"), async (re
   };
   try {
     if (typeof req.query.state !== "string") throw new InstagramError("invalid_state");
-    const generation = await consumeInstagramState(req.query.state, req.tenantId!, req.session.staffUserId!, req.sessionID);
+    const { generation, startedAt } = await consumeInstagramState(req.query.state, req.tenantId!, req.session.staffUserId!, req.sessionID);
     if (req.query.error) { redirect(req.query.error === "access_denied" ? "denied" : "failed"); return; }
     if (typeof req.query.code !== "string" || !req.query.code || req.query.code.length > 4096) { redirect("failed"); return; }
-    await completeInstagramAuthorization(req.tenantId!, req.session.staffUserId!, generation, req.query.code);
+    await completeInstagramAuthorization(req.tenantId!, req.session.staffUserId!, generation, req.query.code, startedAt);
     req.log.info({ operation: "instagram_connected", tenantId: req.tenantId }, "Instagram connected");
     redirect("connected");
   } catch (error) {

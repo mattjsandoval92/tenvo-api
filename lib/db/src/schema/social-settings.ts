@@ -13,6 +13,7 @@ export type CuratedSocialPost = {
   caption: string;
   altText: string;
   visible: boolean;
+  instagramSource?: { appUserId: string; authorizedAt: string };
 };
 
 export type TenantSocialSettings = {
@@ -22,6 +23,8 @@ export type TenantSocialSettings = {
   posts: CuratedSocialPost[];
   instagramFeedMode?: "selected" | "latest";
   instagramHiddenPostIds?: string[];
+  instagramHiddenSources?: Record<string, { appUserId: string; authorizedAt: string }>;
+  instagramProfileSource?: { appUserId: string; authorizedAt: string; url: string };
 };
 
 export const tenantSocialSettings = pgTable("tenant_social_settings", {
@@ -36,6 +39,8 @@ export type TenantSocialSettingsRow = typeof tenantSocialSettings.$inferSelect;
 export const tenantInstagramConnections = pgTable("tenant_instagram_connections", {
   tenantId: uuid("tenant_id").primaryKey().references(() => tenants.id, { onDelete: "cascade" }),
   instagramUserId: text("instagram_user_id"),
+  instagramAppUserId: text("instagram_app_user_id"),
+  authorizedAt: timestamp("authorized_at", { withTimezone: true }),
   username: text("username"),
   authorizedBy: uuid("authorized_by"),
   tokenCiphertext: text("token_ciphertext"),
@@ -56,4 +61,14 @@ export const instagramOAuthStates = pgTable("instagram_oauth_states", {
   generation: integer("generation").notNull(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   consumedAt: timestamp("consumed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const instagramPrivacyRequests = pgTable("instagram_privacy_requests", {
+  requestHash: text("request_hash").primaryKey(),
+  accountHash: text("account_hash").notNull(),
+  kind: text("kind").notNull(),
+  confirmationCode: text("confirmation_code").notNull().unique(),
+  issuedAt: timestamp("issued_at", { withTimezone: true }).notNull(),
+  completedAt: timestamp("completed_at", { withTimezone: true }).notNull().defaultNow(),
 });

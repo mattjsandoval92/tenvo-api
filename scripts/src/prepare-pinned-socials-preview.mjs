@@ -23,7 +23,7 @@ try {
   if (row?.name !== pinned || !row.has_hammer || !row.has_paid || !row.has_invoice) {
     throw new Error("Pinned synthetic preview identity/evidence did not match; no schema change was made.");
   }
-  for (const migration of ["20261010_tenant_social_settings.sql", "20261011_instagram_login.sql"]) {
+  for (const migration of ["20261010_tenant_social_settings.sql", "20261011_instagram_login.sql", "20261011_instagram_privacy.sql"]) {
     await client.query(await readFile(new URL(`lib/db/migrations/${migration}`, root), "utf8"));
   }
   console.log("Prepared Socials/Instagram schema only in the verified pinned synthetic preview.");

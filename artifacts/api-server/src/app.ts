@@ -11,6 +11,7 @@ import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import router from "./routes";
 import shift4Router from "./routes/shift4";
+import instagramPrivacyRouter from "./routes/instagram-privacy";
 import { logger } from "./lib/logger";
 import { baseUrls } from "./config/base-urls";
 import { pool } from "@workspace/db";
@@ -32,7 +33,7 @@ app.use(
         return {
           id: req.id,
           method: req.method,
-          url: req.url?.split("?")[0],
+          url: req.url?.split("?")[0]?.replace(/(\/integrations\/instagram\/data-deletion\/status\/)[^/]+$/, "$1[confirmation]"),
         };
       },
       res(res) {
@@ -53,6 +54,9 @@ app.get("/admin", (_req, res) => {
 app.get(/^\/admin\/(?!assets(?:\/|$)).*/, (_req, res) => {
   res.sendFile(path.join(adminDist, "index.html"));
 });
+
+// Provider callbacks authenticate their signed body, not staff cookies or CORS.
+app.use("/api/integrations/instagram", instagramPrivacyRouter);
 
 const allowedOrigins = new Set([
   baseUrls.app,

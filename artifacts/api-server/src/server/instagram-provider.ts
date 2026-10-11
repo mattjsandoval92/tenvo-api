@@ -88,7 +88,7 @@ export async function exchangeInstagramCode(code: string) {
   const shortResponse = await providerJson(new URL("https://api.instagram.com/oauth/access_token"), { method: "POST", body: form });
   const short = shortResponse.data?.[0] ?? shortResponse;
   const permissions = Array.isArray(short.permissions) ? short.permissions : String(short.permissions ?? "").split(",");
-  if (!short.access_token || !short.user_id || !permissions.includes(INSTAGRAM_SCOPE)) throw new InstagramError("authorization");
+  if (!short.access_token || typeof short.user_id !== "string" || !/^\d{1,30}$/.test(short.user_id) || !permissions.includes(INSTAGRAM_SCOPE)) throw new InstagramError("authorization");
   const url = graphUrl("/access_token", short.access_token);
   url.searchParams.set("grant_type", "ig_exchange_token");
   url.searchParams.set("client_secret", config.appSecret);
@@ -100,7 +100,7 @@ export async function exchangeInstagramCode(code: string) {
   const profile = profileResponse.data?.[0] ?? profileResponse;
   if (!profile.user_id || !profile.username || !/^\d+$/.test(String(profile.user_id)) ||
       !/^[A-Za-z0-9._]{1,30}$/.test(profile.username)) throw new InstagramError("provider");
-  return { token: String(long.access_token), accountId: String(profile.user_id), username: String(profile.username), expiresIn: Number(long.expires_in) };
+  return { token: String(long.access_token), accountId: String(profile.user_id), appUserId: short.user_id, username: String(profile.username), expiresIn: Number(long.expires_in) };
 }
 
 export async function refreshInstagramToken(token: string) {
@@ -116,7 +116,7 @@ function safeHttps(value: unknown): value is string {
   try { const url = new URL(value); return url.protocol === "https:" && !url.username && !url.password; } catch { return false; }
 }
 
-export async function fetchInstagramMedia(accountId: string, token: string): Promise<CuratedSocialPost[]> {
+export async function fetchInstagramMedia(accountId: string, token: string, source?: CuratedSocialPost["instagramSource"]): Promise<CuratedSocialPost[]> {
   if (!/^\d+$/.test(accountId)) throw new InstagramError("provider");
   const url = graphUrl(`/v25.0/${accountId}/media`, token);
   url.searchParams.set("fields", "id,caption,media_type,media_url,thumbnail_url,permalink,timestamp,children{media_type,media_url,thumbnail_url}");
@@ -130,6 +130,6 @@ export async function fetchInstagramMedia(accountId: string, token: string): Pro
       media.media_type === "CAROUSEL_ALBUM" ? (child?.media_type === "VIDEO" ? child.thumbnail_url : child?.media_url) ?? media.media_url : media.media_url;
     if (!/^\d+$/.test(String(media.id)) || !safeHttps(imageUrl) || !safeHttps(media.permalink)) return [];
     const caption = String(media.caption ?? "").slice(0, 500);
-    return [{ id: `ig_${media.id}`, imageUrl, postUrl: media.permalink, caption, altText: caption.slice(0, 300) || "Instagram post", visible: true }];
+    return [{ id: `ig_${media.id}`, imageUrl, postUrl: media.permalink, caption, altText: caption.slice(0, 300) || "Instagram post", visible: true, ...(source ? { instagramSource: source } : {}) }];
   });
 }

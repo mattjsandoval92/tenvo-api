@@ -3,11 +3,14 @@ import { pool } from "@workspace/db";
 import type { CuratedSocialPost, TenantSocialSettings } from "@workspace/db/schema";
 import { logger } from "../lib/logger";
 import { defaultSocialSettings } from "./social-settings";
+import { lockInstagramAccount, instagramAccountHash } from "./instagram-privacy";
 import { decryptInstagramToken, encryptInstagramToken, exchangeInstagramCode, fetchInstagramMedia, instagramConfig, InstagramError, INSTAGRAM_SCOPE, refreshInstagramToken } from "./instagram-provider";
 
 type Connection = {
   tenant_id: string;
   instagram_user_id: string | null;
+  instagram_app_user_id: string | null;
+  authorized_at: Date | null;
   username: string | null;
   token_ciphertext: string | null;
   expires_at: Date | null;
@@ -40,7 +43,7 @@ export async function instagramAdminState(tenantId: string) {
     needs_authorization: "Owner authorization is required. Connect a professional Instagram account to import its profile and media.",
     connected: "Connected with basic profile/media access only. Latest posts are cached and synchronized periodically; Refresh also updates them now.",
     expired: "The Instagram token expired. Reconnect to authorize again; expired tokens cannot be refreshed.",
-    disconnected: "Disconnected from Tenvo. Curated posts are retained. To also revoke Meta permissions, remove Tappass in Instagram Apps and websites.",
+    disconnected: "Disconnected from Tenvo. Manual content remains; Meta privacy requests remove imported Instagram data. To also revoke Meta permissions after local unlinking, remove Tappass in Instagram Apps and websites.",
   };
   return {
     instagramAuthorization: {
@@ -85,31 +88,39 @@ export async function consumeInstagramState(state: string, tenantId: string, own
   const result = await pool.query(
     `UPDATE instagram_oauth_states SET consumed_at=now()
      WHERE state_hash=$1 AND tenant_id=$2 AND owner_id=$3 AND session_hash=$4
-       AND consumed_at IS NULL AND expires_at > now() RETURNING generation`, params);
+       AND consumed_at IS NULL AND expires_at > now() RETURNING generation,created_at`, params);
   if (!result.rows[0]) {
     const row = (await pool.query("SELECT expires_at,consumed_at FROM instagram_oauth_states WHERE state_hash=$1 AND tenant_id=$2 AND owner_id=$3 AND session_hash=$4", params)).rows[0];
     throw new InstagramError(row && !row.consumed_at && row.expires_at.getTime() <= Date.now() ? "expired_state" : "invalid_state");
   }
-  return Number(result.rows[0].generation);
+  return { generation: Number(result.rows[0].generation), startedAt: result.rows[0].created_at as Date };
 }
 
-export async function completeInstagramAuthorization(tenantId: string, ownerId: string, generation: number, code: string) {
+export async function completeInstagramAuthorization(tenantId: string, ownerId: string, generation: number, code: string, startedAt: Date) {
   const account = await exchangeInstagramCode(code);
-  const media = await fetchInstagramMedia(account.accountId, account.token);
+  const authorizedAt = new Date();
+  const source = { appUserId: account.appUserId, authorizedAt: authorizedAt.toISOString() };
+  const media = await fetchInstagramMedia(account.accountId, account.token, source);
   const ciphertext = encryptInstagramToken(account.token, tenantId, account.accountId);
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    const accountHash = instagramAccountHash(account.appUserId);
+    await lockInstagramAccount(client, accountHash);
+    // An already-started authorization must not resurrect data erased by Meta,
+    // including a first connection whose account was unknown when cleanup began.
+    const erased = await client.query("SELECT 1 FROM instagram_privacy_requests WHERE account_hash=$1 AND completed_at >= $2 LIMIT 1", [accountHash, startedAt]);
+    if (erased.rowCount) throw new InstagramError("conflict");
     const result = await client.query(
       `UPDATE tenant_instagram_connections SET instagram_user_id=$2,username=$3,authorized_by=$4,
        token_ciphertext=$5,expires_at=$6,token_issued_at=now(),status='connected',media=$7,
-       last_synced_at=now(),updated_at=now(),generation=generation+1
+       last_synced_at=now(),updated_at=now(),generation=generation+1,instagram_app_user_id=$9,authorized_at=$10
        WHERE tenant_id=$1 AND generation=$8 RETURNING tenant_id`,
-      [tenantId, account.accountId, account.username, ownerId, ciphertext, new Date(Date.now() + account.expiresIn * 1000), JSON.stringify(media), generation]);
+      [tenantId, account.accountId, account.username, ownerId, ciphertext, new Date(Date.now() + account.expiresIn * 1000), JSON.stringify(media), generation, account.appUserId, authorizedAt]);
     if (!result.rowCount) throw new InstagramError("conflict");
     const saved = (await client.query("SELECT settings FROM tenant_social_settings WHERE tenant_id=$1 FOR UPDATE", [tenantId])).rows[0];
     const settings: TenantSocialSettings = saved?.settings ?? defaultSocialSettings;
-    const connectedSettings = { ...settings, profiles: [
+    const connectedSettings = { ...settings, instagramProfileSource: { ...source, url: `https://www.instagram.com/${account.username}/` }, profiles: [
       ...settings.profiles.filter((profile) => profile.platform !== "instagram"),
       { platform: "instagram", url: `https://www.instagram.com/${account.username}/` },
     ] };
@@ -160,7 +171,9 @@ export async function synchronizeInstagram(tenantId: string) {
       if (!refreshedRow.rowCount) throw new InstagramError("conflict");
       row.token_ciphertext = refreshedCiphertext;
     }
-    const media = await fetchInstagramMedia(row.instagram_user_id, token);
+    const source = row.instagram_app_user_id && row.authorized_at
+      ? { appUserId: row.instagram_app_user_id, authorizedAt: row.authorized_at.toISOString() } : undefined;
+    const media = await fetchInstagramMedia(row.instagram_user_id, token, source);
     const ciphertext = encryptInstagramToken(token, tenantId, row.instagram_user_id);
     const client = await pool.connect();
     try {
@@ -196,11 +209,16 @@ export async function synchronizeInstagram(tenantId: string) {
 }
 
 export async function publicSocialPosts(tenantId: string, settings: TenantSocialSettings) {
-  if (settings.instagramFeedMode !== "latest") return settings.posts.filter((post) => post.visible);
+  // Account provenance is owner-only. Keep the native post contract explicit.
+  const publicPost = (post: CuratedSocialPost) => ({
+    id: post.id, imageUrl: post.imageUrl, postUrl: post.postUrl,
+    caption: post.caption, altText: post.altText, visible: post.visible,
+  });
+  if (settings.instagramFeedMode !== "latest") return settings.posts.filter((post) => post.visible).map(publicPost);
   const row = await connection(tenantId);
   if (!row || row.status !== "connected" || !row.expires_at || row.expires_at.getTime() <= Date.now()) return [];
   const hidden = new Set(settings.instagramHiddenPostIds ?? []);
-  return row.media.filter((post) => !hidden.has(post.id));
+  return row.media.filter((post) => !hidden.has(post.id)).map(publicPost);
 }
 
 let syncing = false;

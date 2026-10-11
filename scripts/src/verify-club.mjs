@@ -37,6 +37,7 @@ const fixedTestFiles = [
   "shift4-local.test.ts",
   "socials.integration.test.ts",
   "instagram.integration.test.ts",
+  "instagram-privacy.integration.test.ts",
 ];
 
 let childProcess;

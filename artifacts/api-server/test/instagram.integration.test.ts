@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -67,6 +67,7 @@ describe.runIf(process.env.INSTAGRAM_TEST_DATABASE === "true")("Instagram Login 
     await staff.post("/api/staff/login").send({ email: `instagram-staff-${suffix}@example.test`, password }).expect(200);
   });
   beforeEach(async () => {
+    await pool.query("DELETE FROM instagram_privacy_requests");
     await pool.query("DELETE FROM instagram_oauth_states WHERE tenant_id IN($1,$2)", [tenantId, otherTenantId]);
     await pool.query("DELETE FROM tenant_instagram_connections WHERE tenant_id IN($1,$2)", [tenantId, otherTenantId]);
     await pool.query("DELETE FROM tenant_social_settings WHERE tenant_id IN($1,$2)", [tenantId, otherTenantId]);
@@ -100,6 +101,23 @@ describe.runIf(process.env.INSTAGRAM_TEST_DATABASE === "true")("Instagram Login 
     expect(decryptInstagramToken(row.token_ciphertext, tenantId, "201")).toBe(longToken);
     expect(() => decryptInstagramToken(row.token_ciphertext, otherTenantId, "201")).toThrow();
     await owner.get(`${path}/callback`).query({ code: "replay", state: url.searchParams.get("state") }).expect(400);
+  });
+
+  it("keeps provenance server-owned and prevents a stale owner draft from restoring deleted imports", async () => {
+    await connect();
+    const payload = (await owner.get("/api/admin/socials").expect(200)).body;
+    const settings = { ...payload.settings, posts: [{ ...payload.instagramMedia[0], instagramSource: { appUserId: "wrong", authorizedAt: new Date().toISOString() } }], instagramHiddenPostIds: ["ig_902"] };
+    const saved = await owner.put("/api/admin/socials").send(settings).expect(200);
+    expect(saved.body.settings.posts[0].instagramSource.appUserId).toBe("101");
+    expect(saved.body.settings.instagramHiddenSources.ig_902.appUserId).toBe("101");
+    const encoded = Buffer.from(JSON.stringify({ algorithm: "HMAC-SHA256", user_id: "101", issued_at: Math.floor(Date.now() / 1000) })).toString("base64url");
+    const signature = createHmac("sha256", "synthetic-meta-secret").update(encoded).digest("base64url");
+    await request(app).post("/api/integrations/instagram/data-deletion").type("form").send({ signed_request: `${signature}.${encoded}` }).expect(200);
+    await owner.put("/api/admin/socials").send(settings).expect(409);
+    const reloaded = await owner.get("/api/admin/socials").expect(200);
+    expect(reloaded.body.settings.posts).toEqual([]);
+    expect(reloaded.body.settings.instagramHiddenPostIds).toEqual([]);
+    expect(reloaded.body.instagramMedia).toEqual([]);
   });
 
   it("rejects missing/expired/replayed states, wrong tenant and a different session for the same owner", async () => {
@@ -149,6 +167,7 @@ describe.runIf(process.env.INSTAGRAM_TEST_DATABASE === "true")("Instagram Login 
     await owner.put("/api/admin/socials").send(settings).expect(200);
     let config = (await request(app).get(`/api/tenant/${slug}`).expect(200)).body;
     expect(Object.keys(config.socials).sort()).toEqual(["posts", "profiles", "show_follow_button", "show_on_home"]);
+    expect(JSON.stringify(config.socials)).not.toMatch(/instagramSource|appUserId|authorizedAt/);
     expect(config.socials.posts.map((p: any) => p.id)).toEqual(["ig_901"]);
     expect(config.instagramAuthorization).toBeUndefined();
     await owner.put("/api/admin/socials").send({ ...settings, instagramFeedMode: "selected", posts: [imported, manual] }).expect(200);
