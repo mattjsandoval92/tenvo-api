@@ -1,6 +1,7 @@
 import { useLayoutEffect, useState, type FormEvent } from "react";
 import { Eye, EyeOff, ArrowLeft, CheckCircle2, AlertCircle } from "lucide-react";
 import { api, type Session } from "./api";
+import { PolicyLinks } from "./PolicyLinks";
 
 function PasswordInput({
   value,
@@ -77,6 +78,7 @@ function LoginForm({ onLogin, onForgot }: { onLogin: (s: Session) => void; onFor
         <p className="eyebrow">YOUR TENVO WORKSPACE</p>
         <h1>Welcome back</h1>
         <p className="muted">Owners, staff, and platform admins sign in here.</p>
+        <PolicyLinks />
         <form onSubmit={submit} data-testid="form-login">
           <label>Email
             <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required disabled={busy} data-testid="input-login-email" />

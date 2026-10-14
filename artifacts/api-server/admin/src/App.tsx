@@ -1,4 +1,5 @@
 import { PushPanel } from "./PushPanel";
+import { PolicyLinks } from "./PolicyLinks";
 import {StaffPwa} from "./StaffPwa";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -168,6 +169,7 @@ function StaffApp() {
           <header><div><p className="eyebrow">{showPlatform?"TENVO PLATFORM":tenantName.toUpperCase()}</p><h1>{showPlatform?"Your client community.":active==="overview"?"Welcome back.":activeLabel}</h1><p className="muted page-description">{showPlatform?"Manage every brand from one place.":active==="overview"?"Here’s how your membership community is doing.":"Manage your workspace."}</p></div></header>
           <div key={session.tenantId || "platform"}>{content}</div>
           <footer className="workspace-footer"><span><i/>Connected to hosted backend</span><span>{showPlatform?"Platform access":"Tenant-scoped workspace"}</span></footer>
+          <PolicyLinks />
         </main>
       </div>
       </div>

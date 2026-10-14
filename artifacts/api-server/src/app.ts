@@ -12,6 +12,7 @@ import connectPgSimple from "connect-pg-simple";
 import router from "./routes";
 import shift4Router from "./routes/shift4";
 import instagramPrivacyRouter from "./routes/instagram-privacy";
+import publicPrivacyRouter from "./routes/public-privacy";
 import { logger } from "./lib/logger";
 import { baseUrls } from "./config/base-urls";
 import { pool } from "@workspace/db";
@@ -57,6 +58,8 @@ app.get(/^\/admin\/(?!assets(?:\/|$)).*/, (_req, res) => {
 
 // Provider callbacks authenticate their signed body, not staff cookies or CORS.
 app.use("/api/integrations/instagram", instagramPrivacyRouter);
+// Public notices do not require a staff/member session or tenant selection.
+app.use(publicPrivacyRouter);
 
 const allowedOrigins = new Set([
   baseUrls.app,
