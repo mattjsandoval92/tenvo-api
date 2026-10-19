@@ -178,6 +178,15 @@ export function EventsPanel({ tenantId }: { tenantId: string | null }) {
     }
   }
 
+  async function addSamples() {
+    if (!tenantId || saving) return;
+    setSaving(true); setError(""); setSuccess("");
+    try {
+      const result=await api<{created:number}>("/api/admin/events/samples",{method:"POST",body:JSON.stringify({})});
+      await load(); setSuccess(result.created ? "Sample events published for app preview. No notifications sent." : "Sample events are already installed.");
+    } catch(cause) {setError(errorMessage(cause));} finally {setSaving(false);}
+  }
+
   async function cancelEvent(event: EventRecord) {
     if (!window.confirm(`Cancel “${event.title}”? The record and its check-in history will be preserved.`)) return;
     setError("");
@@ -205,7 +214,7 @@ export function EventsPanel({ tenantId }: { tenantId: string | null }) {
       <section className="card events-toolbar-card">
         <div className="events-toolbar">
           <div><p className="eyebrow">TENANT EVENTS</p><h2>Event calendar</h2><p className="muted">Drafts stay private. Only published events appear in member listings.</p></div>
-          <button className="primary" onClick={startNew} data-testid="button-create-event"><Plus size={16}/> Create event</button>
+          <button type="button" disabled={saving||loading} onClick={()=>void addSamples()}>Add sample events</button><button className="primary" onClick={startNew} data-testid="button-create-event"><Plus size={16}/> Create event</button>
         </div>
         <div className="events-filters">
           <label className="events-search"><span className="sr-only">Search events</span><Search size={16}/><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search event records" data-testid="input-search-events"/></label>
@@ -224,9 +233,9 @@ export function EventsPanel({ tenantId }: { tenantId: string | null }) {
             <span className="events-timezone" data-testid="text-events-timezone">{tenantTimezone}</span>
           </div>
           {loading ? <div className="events-skeleton" aria-label="Loading event records" data-testid="loading-events"><i/><i/><i/></div> :
-            visibleEvents.length === 0 ? <div className="empty events-empty" data-testid="empty-events"><CalendarDays size={26}/><h3>{events.length ? "No matching events" : "No events yet"}</h3><p>{events.length ? "Adjust the search or status filter." : "Create a draft when the next gathering is ready to plan. No sample events are added."}</p>{!events.length && <button className="primary" onClick={startNew} data-testid="button-create-first-event">Create first event</button>}</div> :
+            visibleEvents.length === 0 ? <div className="empty events-empty" data-testid="empty-events"><CalendarDays size={26}/><h3>{events.length ? "No matching events" : "No events yet"}</h3><p>{events.length ? "Adjust the search or status filter." : "Create a draft when the next gathering is ready to plan. Use Add sample events to preview the app with clearly labeled examples."}</p>{!events.length && <button className="primary" onClick={startNew} data-testid="button-create-first-event">Create first event</button>}</div> :
               <div className="events-list">{visibleEvents.map((record) => <article className={`event-record ${editing?.id === record.id ? "selected" : ""}`} key={record.id} data-testid={`card-event-${record.id}`}>
-                <div className="event-record-main"><div className="event-date-rail"><CalendarDays size={17}/><span>{new Intl.DateTimeFormat(undefined, { timeZone: record.timezone, month: "short", day: "numeric" }).format(new Date(record.startAt))}</span></div>
+                <div className="event-record-main">{record.heroImageUrl&&<img src={record.heroImageUrl} alt="" style={{width:84,height:84,objectFit:"cover",borderRadius:8,flexShrink:0}}/>}<div className="event-date-rail"><CalendarDays size={17}/><span>{new Intl.DateTimeFormat(undefined, { timeZone: record.timezone, month: "short", day: "numeric" }).format(new Date(record.startAt))}</span></div>
                   <div className="event-record-copy"><div className="event-title-line"><h3 data-testid={`text-event-title-${record.id}`}>{record.title}</h3><span className={`pill event-status status-${record.status}`} data-testid={`status-event-${record.id}`}>{statusLabel[record.status]}</span></div>
                     <p><Clock3 size={14}/>{displayDate(record.startAt, record.timezone)} – {displayDate(record.endAt, record.timezone)}</p>
                     <p><MapPin size={14}/>{locationName(record.locationId)} <span className="event-dot">·</span> {record.timezone}</p>

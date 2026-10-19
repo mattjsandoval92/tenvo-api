@@ -428,15 +428,10 @@ router.post(
       member.id,
       mode,
     );
-    const eligible = Boolean(
-      membership &&
-        member.status === "active" &&
-        membership.status === "active" &&
-        membership.periodCurrent &&
-        (mode === "club"
-          ? membership.program === "club" &&
-            membership.paymentSource !== "comp"
-          : true),
+    // Pop-up attendance is available to every active member, including free members.
+    const eligible = eventId ? member.status === "active" : Boolean(
+      membership && member.status === "active" && membership.status === "active" &&
+      membership.periodCurrent && (mode === "club" ? membership.program === "club" && membership.paymentSource !== "comp" : true)
     );
     let alreadyCheckedIn = false;
     if (eventId) {
@@ -527,38 +522,7 @@ router.post(
         return { kind: "check-in" as const, checkIn: previousCheckIn, duplicate: true };
       }
 
-      const modeResult = await tx.execute(sql`
-        SELECT operating_mode FROM tenants WHERE id = ${tenantId} LIMIT 1
-      `);
-      const mode = rows<{ operating_mode: "loyalty" | "club" }>(modeResult)[0]
-        ?.operating_mode;
-      const eligible = await tx.execute(sql`
-        SELECT ms.id
-        FROM memberships ms
-        JOIN plans p ON p.id = ms.plan_id AND p.tenant_id = ms.tenant_id
-        WHERE ms.tenant_id = ${tenantId}
-          AND ms.member_id = ${body.memberId}
-          AND ms.status = 'active'
-          AND ms.current_period_start <= now()
-          AND ms.current_period_end > now()
-          AND EXISTS (
-            SELECT 1 FROM members m
-            WHERE m.id = ms.member_id
-              AND m.tenant_id = ms.tenant_id
-              AND m.status = 'active'
-          )
-          AND (
-            ${mode === "club"}
-            AND p.program = 'club'
-            AND ms.payment_source IN ('stripe', 'pos')
-            OR
-            ${mode === "loyalty"}
-          )
-        ORDER BY ms.current_period_end DESC
-        LIMIT 1
-      `);
-      if (!rows(eligible)[0]) return { kind: "membership-not-eligible" as const };
-
+      // Event punches are free to all active members. Paid benefits retain their own eligibility checks.
       const inserted = await tx.execute(sql`
         INSERT INTO club_check_ins
           (tenant_id, event_id, member_id, staff_user_id)
@@ -602,13 +566,6 @@ router.post(
       res.status(404).json({
         error: "MEMBER_NOT_FOUND",
         message: "The member could not be found.",
-      });
-      return;
-    }
-    if (outcome.kind === "membership-not-eligible") {
-      res.status(409).json({
-        error: "MEMBERSHIP_NOT_ELIGIBLE",
-        message: "An eligible active membership is required to check in.",
       });
       return;
     }
