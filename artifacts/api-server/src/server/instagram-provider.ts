@@ -62,6 +62,7 @@ async function providerJson(url: URL, init: RequestInit = {}): Promise<any> {
     const response = await fetch(url, { ...init, signal: AbortSignal.timeout(15000), redirect: "error" });
     const data: any = await response.json();
     if (!response.ok || data.error || data.error_type) {
+      console.warn("Instagram provider request rejected", { endpoint: url.pathname, status: response.status, code: typeof data.error?.code === "number" ? data.error.code : null });
       if ([190, 102].includes(data.error?.code) || response.status === 401 || response.status === 403) {
         throw new InstagramError("authorization");
       }
@@ -87,8 +88,15 @@ export async function exchangeInstagramCode(code: string) {
   Object.entries({ client_id: config.appId, client_secret: config.appSecret, grant_type: "authorization_code", redirect_uri: config.redirectUri, code }).forEach(([k, v]) => form.set(k, v));
   const shortResponse = await providerJson(new URL("https://api.instagram.com/oauth/access_token"), { method: "POST", body: form });
   const short = shortResponse.data?.[0] ?? shortResponse;
-  const permissions = Array.isArray(short.permissions) ? short.permissions : String(short.permissions ?? "").split(",");
-  if (!short.access_token || typeof short.user_id !== "string" || !/^\d{1,30}$/.test(short.user_id) || !permissions.includes(INSTAGRAM_SCOPE)) throw new InstagramError("authorization");
+  const permissions = (Array.isArray(short.permissions) ? short.permissions : String(short.permissions ?? "").split(",")).map((permission: unknown) => String(permission).trim());
+  // Meta can return an integer ID in the flat token response. Reject unsafe
+  // integers rather than silently rounding an account identifier.
+  const appUserId = typeof short.user_id === "string" ? short.user_id :
+    typeof short.user_id === "number" && Number.isSafeInteger(short.user_id) && short.user_id > 0 ? String(short.user_id) : "";
+  if (typeof short.access_token !== "string" || !short.access_token || !/^\d{1,30}$/.test(appUserId) || !permissions.includes(INSTAGRAM_SCOPE)) {
+    console.warn("Instagram token response rejected", { stage: "short_token", userIdType: typeof short.user_id, validUserId: /^\d{1,30}$/.test(appUserId), hasToken: typeof short.access_token === "string" && !!short.access_token, hasBasicPermission: permissions.includes(INSTAGRAM_SCOPE) });
+    throw new InstagramError("authorization");
+  }
   const url = graphUrl("/access_token", short.access_token);
   url.searchParams.set("grant_type", "ig_exchange_token");
   url.searchParams.set("client_secret", config.appSecret);
@@ -100,7 +108,7 @@ export async function exchangeInstagramCode(code: string) {
   const profile = profileResponse.data?.[0] ?? profileResponse;
   if (!profile.user_id || !profile.username || !/^\d+$/.test(String(profile.user_id)) ||
       !/^[A-Za-z0-9._]{1,30}$/.test(profile.username)) throw new InstagramError("provider");
-  return { token: String(long.access_token), accountId: String(profile.user_id), appUserId: short.user_id, username: String(profile.username), expiresIn: Number(long.expires_in) };
+  return { token: String(long.access_token), accountId: String(profile.user_id), appUserId, username: String(profile.username), expiresIn: Number(long.expires_in) };
 }
 
 export async function refreshInstagramToken(token: string) {
