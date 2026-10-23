@@ -1,3 +1,4 @@
+import memberDeletionRouter from "./member-deletion";
 import {pushRouter} from "./push";
 import {launchFeaturesRouter} from "./launch-features";
 import staffActivityRouter from "./staff-activity";
@@ -31,6 +32,7 @@ router.use(overviewRouter);
 router.use(healthRouter);
 router.use(tenantRouter);
 router.use(authRouter);
+router.use(memberDeletionRouter);
 router.use(clubRouter);
 router.use(staffActivityRouter);
 router.use(membershipRouter);

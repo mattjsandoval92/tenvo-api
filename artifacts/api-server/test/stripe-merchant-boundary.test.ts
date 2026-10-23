@@ -4,6 +4,8 @@ import { PgDialect } from "drizzle-orm/pg-core";
 
 const { execute } = vi.hoisted(() => ({ execute: vi.fn() }));
 vi.mock("@workspace/db", () => ({ db: { execute } }));
+// Merchant validation unit tests mock lifecycle IO; real locking is covered by deletion integration tests.
+vi.mock("../src/server/member-lifecycle", () => ({ withMemberLifecycleLock: async (_tenant: string, _member: string, work: (client: unknown) => Promise<unknown>) => work({}), assertMemberCanSubscribe: async () => {} }));
 import {
   cancelSubscriptionAtPeriodEnd,
   createSubscriptionCheckout,

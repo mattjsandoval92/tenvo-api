@@ -1,3 +1,4 @@
+import { memberDeletionPage } from "../server/member-deletion-page";
 import { Router } from "express";
 import { privacySections, deletionSections, type PrivacySection } from "../server/public-privacy-content";
 
@@ -21,4 +22,5 @@ router.get(["/privacy", "/privacy-policy"], (_req, res) => {
 router.get(["/deletion-instructions", "/data-deletion"], (_req, res) => {
   res.set({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }).type("html").send(privacyPage("Data deletion instructions", deletionSections));
 });
+router.get('/delete-account',(_req,res)=>{const page=memberDeletionPage();res.set({'Cache-Control':'no-store','Content-Security-Policy':page.csp,'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'}).type('html').send(page.html);});
 export default router;

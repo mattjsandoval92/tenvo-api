@@ -28,6 +28,7 @@ const fixedTestFiles = [
   "phase4.integration.test.ts",
   "shift4-persistent.test.ts",
   "stripe-billing.integration.test.ts",
+  "member-deletion.integration.test.ts",
   "stripe-billing.test.ts",
   "stripe-billing-route.test.ts",
   "stripe-client.test.ts",

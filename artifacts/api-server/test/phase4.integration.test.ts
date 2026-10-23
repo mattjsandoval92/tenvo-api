@@ -5,6 +5,7 @@ import request from "supertest";
 import { sql } from "drizzle-orm";
 import { db } from "@workspace/db";
 import app from "../src/app";
+import { ensureLaunchFeatures } from "../src/routes/launch-features";
 
 const suffix = randomUUID();
 const password = `phase4-${suffix}`;
@@ -26,6 +27,7 @@ const rows = <T>(result: { rows: unknown[] }) => result.rows as T[];
 
 describe("Phase 4 tenant isolation and report performance", () => {
   beforeAll(async () => {
+    await ensureLaunchFeatures();
     const tenants = await db.execute(sql`
       INSERT INTO tenants (slug, name)
       VALUES

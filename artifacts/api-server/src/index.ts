@@ -1,3 +1,5 @@
+import { ensureMemberDeletion } from "./server/member-lifecycle";
+import { startAccountDeletionWorker } from "./server/member-deletion";
 import {ensurePush,checkPushReceipts} from "./routes/push";
 import {ensureLaunchFeatures} from "./routes/launch-features";
 import {ensureStaffVisits} from "./routes/staff-activity";
@@ -23,6 +25,8 @@ if (Number.isNaN(port) || port <= 0) {
 }
 
 async function start(): Promise<void> {
+ await ensureMemberDeletion();
+ startAccountDeletionWorker();
  await ensureSignupPreferences();
  await ensureSocialSettings();
   void synchronizeInstagramConnections();

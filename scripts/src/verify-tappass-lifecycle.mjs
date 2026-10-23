@@ -103,7 +103,7 @@ async function assertCurrentPreviewDatabase() {
   }
   const pids = listing.split(/\r?\n/).flatMap((line) => {
     const match = line.trim().match(/^(\d+)\s+(.+)$/);
-    return match && match[2].includes("./dist/index.mjs") ? [match[1]] : [];
+    return match && (match[2].includes("./dist/index.mjs") || match[2].includes("./src/e2e-only.ts")) ? [match[1]] : [];
   });
   const matches = [];
   for (const pid of pids) {
@@ -130,7 +130,7 @@ async function assertCurrentPreviewDatabase() {
     }
     if (databaseUrl) matches.push(databaseUrl);
   }
-  assert(matches.length === 1, "Could not uniquely identify the isolated preview database.");
+  assert(new Set(matches).size === 1, "Could not uniquely identify the isolated preview database.");
   const databaseUrl = matches[0];
   let parsed;
   try { parsed = new URL(databaseUrl); } catch {

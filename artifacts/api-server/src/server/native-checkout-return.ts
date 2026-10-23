@@ -4,6 +4,10 @@ export function isAllowedNativeReturn(value: unknown): value is string {
  const release = "hammer-rewards://checkout-return";
  if(value === release) return true;
  if(process.env.NODE_ENV === "production" || process.env.STRIPE_BILLING_TEST_MODE !== "true") return false;
+ // Dedicated simulator builds may return only within the pinned synthetic database.
+ if(value === "hammer-rewards-e2e://checkout-return" && process.env.REPLIT_DEPLOYMENT !== "1") {
+  try { return new URL(process.env.DATABASE_URL || "").pathname === "/tenvo_club_test_6a5b22e9f27a4252aa0747f77b9a5bdb"; } catch { return false; }
+ }
  const configured = process.env.TENVO_NATIVE_PREVIEW_RETURN_URL;
  if(!configured || value !== configured) return false;
  try { const u=new URL(value); return ["exp:","exps:"].includes(u.protocol) && !u.username && !u.password && !u.search && !u.hash && u.pathname === "/--/checkout-return"; } catch { return false; }

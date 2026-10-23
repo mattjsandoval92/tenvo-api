@@ -1,3 +1,4 @@
+import { processDueAccountDeletions, isDeletedMemberStripeEvent } from "../server/member-deletion";
 import type { RequestHandler } from "express";
 import { constructStripeEvent } from "../server/stripe-client";
 import {
@@ -36,12 +37,20 @@ export const stripeWebhookHandler: RequestHandler = async (req, res) => {
 
   try {
     const stripe = await stripeClient();
-    const result = await processStripeEvent(event, stripe);
+    const deletedMember=await isDeletedMemberStripeEvent(event);
+    const result = deletedMember?'deleted-member':await processStripeEvent(event, stripe);
     req.log.info(
       { eventId: event.id, eventType: event.type, stripeAccountId: event.account, result },
       "Stripe webhook processed",
     );
-    res.json({ received: true, duplicate: result === "duplicate" });
+    // Await due deletion on the paid-period-end event, including duplicate retries.
+    // A failure returns 500 so Stripe retries even if the billing event was already applied.
+    if(event.type==='customer.subscription.deleted'){
+      const metadata=event.data.object.metadata;
+      if(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(metadata?.tenantId??'')&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(metadata?.memberId??''))
+        await processDueAccountDeletions({tenantId:metadata.tenantId,memberId:metadata.memberId},stripe);
+    }
+    res.json({ received: true, duplicate: result === "duplicate",...(deletedMember?{ignored:true}:{}) });
   } catch (error) {
     if (error instanceof UnknownStripeConnectedAccountError) {
       req.log.warn(

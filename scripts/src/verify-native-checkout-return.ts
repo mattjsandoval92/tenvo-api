@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {isAllowedNativeReturn as ok} from '../../artifacts/api-server/src/server/native-checkout-return.ts';
+process.env.NODE_ENV='development'; process.env.STRIPE_BILLING_TEST_MODE='true';
+process.env.DATABASE_URL='postgres://x:x@localhost/tenvo_club_test_6a5b22e9f27a4252aa0747f77b9a5bdb';
+delete process.env.REPLIT_DEPLOYMENT;
+assert(ok('hammer-rewards-e2e://checkout-return'));
+assert(!ok('hammer-rewards-e2e://checkout-return?evil=1'));
+assert(!ok('https://evil.test/checkout-return'));
+process.env.REPLIT_DEPLOYMENT='1'; assert(!ok('hammer-rewards-e2e://checkout-return'));
+delete process.env.REPLIT_DEPLOYMENT; process.env.DATABASE_URL='postgres://x:x@localhost/production'; assert(!ok('hammer-rewards-e2e://checkout-return'));
+process.env.NODE_ENV='production'; assert(!ok('hammer-rewards-e2e://checkout-return')); assert(ok('hammer-rewards://checkout-return'));
+console.log('PASS: E2E isolation, deployment rejection, production rejection, exact callback and release callback');

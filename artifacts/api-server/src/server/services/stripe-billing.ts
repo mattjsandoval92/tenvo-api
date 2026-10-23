@@ -1,3 +1,4 @@
+import { withMemberLifecycleLock, assertMemberCanSubscribe as assertLifecycleCanSubscribe } from "../member-lifecycle";
 import { isAllowedNativeReturn } from "../native-checkout-return";
 import Stripe from "stripe";
 import { db } from "@workspace/db";
@@ -455,7 +456,7 @@ export async function completeConnectOnboarding(
   return complete;
 }
 
-export async function createSubscriptionCheckout(
+async function createSubscriptionCheckoutUnlocked(
   tenantId: string,
   memberId: string,
   planId: string,
@@ -611,7 +612,7 @@ export async function isComplimentaryLoyaltyPlan(
  * Create a complimentary loyalty membership. Club subscriptions can never use
  * this legacy free-plan path, and only loyalty plans receive entitlements.
  */
-export async function createFreeSubscription(
+async function createFreeSubscriptionUnlocked(
   tenantId: string,
   memberId: string,
   planId: string,
@@ -1222,4 +1223,21 @@ export class BillingRequestError extends Error {
 
 export async function stripeClient(): Promise<Stripe> {
   return getStripeClient();
+}
+export async function createSubscriptionCheckout(tenantId:string,memberId:string,planId:string,stripe:StripeBillingClient,returnState?:string,nativeReturnUrl?:string):Promise<Stripe.Checkout.Session>{
+ return withMemberLifecycleLock(tenantId,memberId,async client=>{
+  await assertMemberCanSubscribe(client,tenantId,memberId);
+  return createSubscriptionCheckoutUnlocked(tenantId,memberId,planId,stripe,returnState,nativeReturnUrl);
+ });
+}
+export async function createFreeSubscription(tenantId:string,memberId:string,planId:string):Promise<FreeSubscriptionResult|null>{
+ return withMemberLifecycleLock(tenantId,memberId,async client=>{
+  await assertMemberCanSubscribe(client,tenantId,memberId);
+  return createFreeSubscriptionUnlocked(tenantId,memberId,planId);
+ });
+}
+
+async function assertMemberCanSubscribe(client: Parameters<typeof assertLifecycleCanSubscribe>[0],tenantId:string,memberId:string){
+ try{await assertLifecycleCanSubscribe(client,tenantId,memberId);}
+ catch(e){if(e && typeof e==='object' && 'code' in e && e.code==='ACCOUNT_DELETION_PENDING')throw new BillingRequestError('ACCOUNT_DELETION_PENDING','Account deletion is in progress. New memberships are unavailable.',409);throw e;}
 }

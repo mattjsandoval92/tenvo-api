@@ -663,7 +663,7 @@ describe.skipIf(!databaseOptIn)("Stripe Connect billing database lifecycle", () 
         ),
         fakeStripe,
       ),
-    ).rejects.toThrow(/connected tenant/);
+    ).rejects.toThrow(/connected account is not mapped to exactly one Tenvo tenant/);
   });
 
   it("does not accept an invoice whose paid amount differs from the plan price", async () => {
