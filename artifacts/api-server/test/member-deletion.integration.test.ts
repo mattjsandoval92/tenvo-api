@@ -1,3 +1,4 @@
+import {ensureCardUnlocks} from '../src/routes/card-unlocks';
 import {ensureSignupPreferences} from '../src/routes/signup';
 import {ensureLaunchFeatures} from '../src/routes/launch-features';
 import {ensurePush} from '../src/routes/push';
@@ -28,12 +29,21 @@ describe.skipIf(!enabled)('member account deletion',()=>{
  beforeAll(async()=>{
   const db=(await pool.query('SELECT current_database() AS name')).rows[0].name;
   if(!/^tenvo_club_test_[a-f0-9]{32}$/.test(db))throw Error('Deletion integration tests require a disposable club test database');
-  await ensureMemberDeletion();await ensureSignupPreferences();await ensureLaunchFeatures();await ensurePush();await ensureStaffVisits();
+  await ensureCardUnlocks();await ensureMemberDeletion();await ensureSignupPreferences();await ensureLaunchFeatures();await ensurePush();await ensureStaffVisits();
   tenant=(await pool.query("INSERT INTO tenants(slug,name,operating_mode,stripe_account_id) VALUES($1,'Deletion tenant','club',$2) RETURNING id",['delete-'+suffix,account])).rows[0].id;
   otherTenant=(await pool.query("INSERT INTO tenants(slug,name,operating_mode) VALUES($1,'Other deletion tenant','club') RETURNING id",['delete-other-'+suffix])).rows[0].id;
   plan=(await pool.query("INSERT INTO plans(tenant_id,name,program,price_cents,billing_cadence) VALUES($1,'Deletion paid plan','club',1500,'monthly') RETURNING id",[tenant])).rows[0].id;
  });
  afterAll(async()=>{if(tenant){await pool.query('DELETE FROM shift4_receipts WHERE tenant_id=$1',[tenant]);await pool.query('DELETE FROM shift4_ledgers WHERE tenant_id=$1',[tenant]);await pool.query('DELETE FROM tenants WHERE id=ANY($1::uuid[])',[[tenant,otherTenant]]);}setMemberSmsVerifierForTests(undefined);});
+ it('persists the new included card finishes without granting earned collector cards',async()=>{
+  const id=await member(),token=randomUUID();await pool.query("INSERT INTO member_sessions(tenant_id,member_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '1 day')",[tenant,id,tokenHash(token)]);
+  for(const themeId of ['sapphire','rose','petrol']){
+   const selected=await request(app).post('/api/me/card-unlocks/select').set('X-Tenant-Id','delete-'+suffix).set('Authorization','Bearer '+token).send({themeId}).expect(200);expect(selected.body.selectedTheme).toBe(themeId);
+   const wallet=await request(app).get('/api/me/card-unlocks').set('X-Tenant-Id','delete-'+suffix).set('Authorization','Bearer '+token).expect(200);expect(wallet.body.selectedTheme).toBe(themeId);
+  }
+  await request(app).post('/api/me/card-unlocks/select').set('X-Tenant-Id','delete-'+suffix).set('Authorization','Bearer '+token).send({themeId:'local'}).expect(403);
+  await request(app).post('/api/me/card-unlocks/select').send({themeId:'petrol'}).expect(401);
+ });
  it('removes free account, sessions and consent, leaving an unlinked identifier tombstone',async()=>{
   const id=await member(),s=stripeFor(id);
   await pool.query("INSERT INTO member_sessions(tenant_id,member_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '1 day')",[tenant,id,tokenHash(randomUUID())]);
@@ -136,5 +146,85 @@ describe.skipIf(!enabled)('member account deletion',()=>{
  it('serves a public web path without third-party scripts or storing auth in the URL',async()=>{
   const r=await request(app).get('/delete-account').expect(200);
   expect(r.headers['cache-control']).toBe('no-store');expect(r.headers['content-security-policy']).toContain("connect-src 'self'");expect(r.text).toContain('Delete your member account');expect(r.text).not.toContain('localStorage');
+ });
+});
+
+// Password review access is an ordinary member session, never a staff shortcut.
+import {ensureMemberReviewLogins,hashReviewPassword,normalizeReviewUsername} from '../src/server/member-review-auth';
+describe.skipIf(!enabled)('store reviewer member password authentication',()=>{
+ let reviewTenant='',reviewOther='',passwordHash='',sequence=0;
+ const password='Review-only random password52!';
+ async function reviewer(options:{expired?:boolean;active?:boolean;memberStatus?:string}={}){
+  const memberId=(await pool.query("INSERT INTO members(tenant_id,name,phone,phone_verified_at,status) VALUES($1,'Store Review Member',$2,now(),$3) RETURNING id",[reviewTenant,'+17145556'+String(++sequence).padStart(3,'0'),options.memberStatus??'active'])).rows[0].id;
+  const username='review-'+memberId;
+  await pool.query('INSERT INTO member_review_logins(tenant_id,member_id,username,password_hash,active,expires_at) VALUES($1,$2,$3,$4,$5,$6)',[reviewTenant,memberId,username,passwordHash,options.active??true,new Date(Date.now()+(options.expired?-86400000:86400000))]);
+  return{memberId,username};
+ }
+ const login=(username:string,secret=password,tenant=reviewTenant)=>request(app).post('/api/auth/review-sign-in').set('X-Tenant-Id',tenant).send({username,password:secret});
+ beforeAll(async()=>{
+  const name=(await pool.query('SELECT current_database() AS name')).rows[0].name;
+  if(!/^tenvo_club_test_[a-f0-9]{32}$/.test(name))throw Error('Reviewer tests require a disposable club test database');
+  await ensureMemberDeletion();await ensureMemberReviewLogins();
+  reviewTenant=(await pool.query("INSERT INTO tenants(slug,name,operating_mode) VALUES($1,'Reviewer test tenant','club') RETURNING id",['review-'+suffix])).rows[0].id;
+  reviewOther=(await pool.query("INSERT INTO tenants(slug,name,operating_mode) VALUES($1,'Other reviewer tenant','club') RETURNING id",['review-other-'+suffix])).rows[0].id;
+  passwordHash=await hashReviewPassword(password);
+ });
+ afterAll(async()=>{if(reviewTenant)await pool.query('DELETE FROM tenants WHERE id=ANY($1::uuid[])',[[reviewTenant,reviewOther]]);});
+ it('uses bounded normalized usernames and hashes the full long password',async()=>{
+  expect(normalizeReviewUsername('  Review.User@Example.Test  ')).toBe('review.user@example.test');
+  expect(normalizeReviewUsername('ab')).toBeUndefined();expect(normalizeReviewUsername('x'.repeat(129))).toBeUndefined();
+  await expect(hashReviewPassword('too-short')).rejects.toThrow();
+  const row=await reviewer();
+  const long='Z'.repeat(80)+'correct-tail';
+  await pool.query('UPDATE member_review_logins SET password_hash=$1 WHERE member_id=$2',[await hashReviewPassword(long),row.memberId]);
+  await login(row.username,'Z'.repeat(80)+'different-tail').expect(401);
+  await login(row.username,long).expect(200);
+ },15000);
+ it('returns a normal tenant-scoped member token and complete profile',async()=>{
+  const row=await reviewer();const result=await login(row.username).expect(200);
+  expect(result.body.token).toBeTypeOf('string');expect(result.body.member).toMatchObject({id:row.memberId,name:'Store Review Member',profileComplete:true,phoneVerified:true});
+  await request(app).get('/api/me').set('X-Tenant-Id',reviewTenant).set('Authorization','Bearer '+result.body.token).expect(200);
+  await request(app).post('/api/staff/club/lookup').set('X-Tenant-Id',reviewTenant).set('Authorization','Bearer '+result.body.token).send({phone:result.body.member.phone}).expect(401);
+  const session=(await pool.query('SELECT expires_at FROM member_sessions WHERE member_id=$1',[row.memberId])).rows[0];
+  const credentialExpiry=(await pool.query('SELECT expires_at FROM member_review_logins WHERE member_id=$1',[row.memberId])).rows[0].expires_at;
+  expect(new Date(session.expires_at).getTime()).toBeLessThanOrEqual(new Date(credentialExpiry).getTime());
+ });
+ it('does not enumerate missing credentials or wrong passwords and rejects another tenant',async()=>{
+  const row=await reviewer();const wrong=await login(row.username,'incorrect-password').expect(401);
+  const missing=await login('missing-review-'+suffix).expect(401);expect(missing.body).toEqual(wrong.body);
+  const other=await login(row.username,password,reviewOther).expect(401);expect(other.body).toEqual(wrong.body);
+ });
+ it('rejects expired and inactive credentials and inactive members',async()=>{
+  for(const options of [{expired:true},{active:false},{memberStatus:'inactive'}]){
+   const row=await reviewer(options);await login(row.username).expect(401);
+   expect((await pool.query('SELECT id FROM member_sessions WHERE member_id=$1',[row.memberId])).rowCount).toBe(0);
+  }
+ });
+ it('rate limits password attempts without issuing sessions',async()=>{
+  const row=await reviewer();
+  for(let i=0;i<10;i++)await login(row.username,'incorrect-password').expect(401);
+  await login(row.username).expect(429);
+  expect((await pool.query('SELECT id FROM member_sessions WHERE member_id=$1',[row.memberId])).rowCount).toBe(0);
+ },20000);
+ it('serializes concurrent reviewer logins without needing a second locked pool connection',async()=>{
+  const row=await reviewer();
+  const responses=await Promise.all(Array.from({length:5},()=>login(row.username)));
+  expect(responses.map(r=>r.status)).toEqual([200,200,200,200,200]);
+  expect(new Set(responses.map(r=>r.body.token)).size).toBe(5);
+  expect((await pool.query('SELECT count(*)::int AS count FROM member_sessions WHERE member_id=$1',[row.memberId])).rows[0].count).toBe(5);
+ },15000);
+ it('requires fresh reviewer password for deletion and cascades the credential with sessions',async()=>{
+  const row=await reviewer();const result=await login(row.username).expect(200);
+  const auth=(path:string)=>request(app).post(path).set('X-Tenant-Id',reviewTenant).set('Authorization','Bearer '+result.body.token);
+  const channel=await auth('/api/me/account-deletion/code').send({}).expect(200);expect(channel.body).toEqual({channel:'password'});
+  await auth('/api/me/account-deletion').send({mode:'immediate',code:'867530'}).expect(400);
+  const sessionCount=(await pool.query('SELECT count(*)::int AS count FROM member_sessions WHERE member_id=$1',[row.memberId])).rows[0].count;
+  await auth('/api/me/account-deletion').send({mode:'immediate',password:'incorrect-password'}).expect(401);
+  expect((await pool.query('SELECT count(*)::int AS count FROM member_sessions WHERE member_id=$1',[row.memberId])).rows[0].count).toBe(sessionCount);
+  const deleted=await auth('/api/me/account-deletion').send({mode:'period_end',password}).expect(200);expect(deleted.body.status).toBe('completed');
+  expect((await pool.query('SELECT id FROM member_review_logins WHERE member_id=$1',[row.memberId])).rowCount).toBe(0);
+  expect((await pool.query('SELECT id FROM member_sessions WHERE member_id=$1',[row.memberId])).rowCount).toBe(0);
+  await request(app).get('/api/me').set('X-Tenant-Id',reviewTenant).set('Authorization','Bearer '+result.body.token).expect(401);
+  await login(row.username).expect(401);
  });
 });

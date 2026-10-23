@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS member_card_preferences (
 `);}
 const router: IRouter = Router();
 router.get('/public/event-samples/:photo',(req,res)=>{const image=sampleEventImages[String(req.params.photo)];if(!image){res.sendStatus(404);return;}res.set({'Content-Type':'image/jpeg','Cache-Control':'public,max-age=86400'}).send(image)});
-const included = new Set(['platinum','champagne','porcelain','titanium','gold','green','red','obsidian','opal']);
+const included = new Set(['sapphire','rose','petrol','platinum','champagne','porcelain','titanium','gold','green','red','obsidian','opal']);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 router.use('/me/card-unlocks', (_req, res, next) => {res.set('Cache-Control','no-store');next();});
 

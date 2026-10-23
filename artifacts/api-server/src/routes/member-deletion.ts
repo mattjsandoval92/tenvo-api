@@ -1,3 +1,4 @@
+import {hasMemberReviewLogin,verifyReviewMemberPassword} from '../server/member-review-auth';
 import { Router } from 'express';
 import { requireMember, type AuthenticatedMemberRequest } from '../middlewares/auth';
 import { requestMemberSmsCode, verifyMemberSmsCode } from '../server/member-sms-auth';
@@ -12,6 +13,7 @@ router.get('/me/account-deletion',requireMember,async(req:AuthenticatedMemberReq
 router.post('/me/account-deletion/code',requireMember,async(req:AuthenticatedMemberRequest,res)=>{
  try {
   const m=req.member;
+  if(await hasMemberReviewLogin(req.tenantId!,req.memberId)){res.json({channel:'password'});return;}
   if(m.phone&&m.phoneVerifiedAt){
    const outcome=await requestMemberSmsCode({tenantId:req.tenantId!,phone:m.phone,purpose:'login',ip:clientIp(req.ip)});
    if(outcome!=='ok'){res.status(429).json({message:'Please wait before requesting another code.'});return;}
@@ -24,14 +26,21 @@ router.post('/me/account-deletion/code',requireMember,async(req:AuthenticatedMem
  }catch{res.status(503).json({message:'Unable to send the confirmation code. Your account has not been deleted.'});}
 });
 router.post('/me/account-deletion',requireMember,async(req:AuthenticatedMemberRequest,res)=>{
- const {mode,code}=req.body??{};
- if(!['immediate','period_end'].includes(mode)||typeof code!=='string'||!/^\d{4,10}$/.test(code)||Object.keys(req.body).some(k=>!['mode','code'].includes(k))){res.status(400).json({message:'Choose when to delete and enter your confirmation code.'});return;}
+ const {mode,code,password}=req.body??{};
+ if(!['immediate','period_end'].includes(mode)){res.status(400).json({message:'Choose when to delete and confirm your identity.'});return;}
  try {
   const m=req.member;
-  const verified=m.phone&&m.phoneVerifiedAt
+  if(await hasMemberReviewLogin(req.tenantId!,req.memberId)){
+   if(Object.keys(req.body).some(k=>!['mode','password'].includes(k))){res.status(400).json({message:'Enter your password to confirm deletion.'});return;}
+   const verified=await verifyReviewMemberPassword(req.tenantId!,req.memberId,password,clientIp(req.ip));
+   if(!verified.ok){res.status(verified.reason==='rate_limited'?429:401).json({error:verified.reason==='rate_limited'?'RATE_LIMITED':'CONFIRMATION_INVALID',message:verified.reason==='rate_limited'?'Too many confirmation attempts. Try again later.':'Your confirmation is invalid or no longer available.'});return;}
+  }else{
+   if(typeof code!=='string'||!/^\d{4,10}$/.test(code)||Object.keys(req.body).some(k=>!['mode','code'].includes(k))){res.status(400).json({message:'Choose when to delete and enter your confirmation code.'});return;}
+   const verified=m.phone&&m.phoneVerifiedAt
     ?await verifyMemberSmsCode({tenantId:req.tenantId!,phone:m.phone,code,purpose:'login',ip:clientIp(req.ip),deviceLabel:'Account deletion confirmation'})
     :m.email?await verifyMemberCode(req.tenantId!,m.email,code,'Account deletion confirmation'):null;
-  if(!verified?.ok||verified.member.id!==req.memberId){res.status(401).json({error:'CODE_INVALID',message:'The confirmation code is invalid or expired.'});return;}
+   if(!verified?.ok||verified.member.id!==req.memberId){res.status(401).json({error:'CODE_INVALID',message:'The confirmation code is invalid or expired.'});return;}
+  }
   const result=await requestAccountDeletion(req.tenantId!,req.memberId,mode);
   if(result.status==='completed')clearMemberBrowserSessionCookie(res);
   res.json(result);

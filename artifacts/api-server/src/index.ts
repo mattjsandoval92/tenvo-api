@@ -1,3 +1,4 @@
+import {ensureMemberReviewLogins} from './server/member-review-auth';
 import { ensureMemberDeletion } from "./server/member-lifecycle";
 import { startAccountDeletionWorker } from "./server/member-deletion";
 import {ensurePush,checkPushReceipts} from "./routes/push";
@@ -26,6 +27,7 @@ if (Number.isNaN(port) || port <= 0) {
 
 async function start(): Promise<void> {
  await ensureMemberDeletion();
+ await ensureMemberReviewLogins();
  startAccountDeletionWorker();
  await ensureSignupPreferences();
  await ensureSocialSettings();
