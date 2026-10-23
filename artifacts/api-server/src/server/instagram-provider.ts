@@ -60,7 +60,8 @@ export function decryptInstagramToken(value: string, tenantId: string, accountId
 async function providerJson(url: URL, init: RequestInit = {}): Promise<any> {
   try {
     const response = await fetch(url, { ...init, signal: AbortSignal.timeout(15000), redirect: "error" });
-    const data: any = await response.json();
+    // Preserve exact integer account IDs before JSON.parse can round them.
+    const data: any = JSON.parse((await response.text()).replace(/("user_id"\s*:\s*)((?:0|[1-9]\d*))(?=\s*[,}])/g, '$1"$2"'));
     if (!response.ok || data.error || data.error_type) {
       console.warn("Instagram provider request rejected", { endpoint: url.pathname, status: response.status, code: typeof data.error?.code === "number" ? data.error.code : null });
       if ([190, 102].includes(data.error?.code) || response.status === 401 || response.status === 403) {

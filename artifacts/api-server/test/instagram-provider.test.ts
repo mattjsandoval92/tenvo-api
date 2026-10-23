@@ -22,7 +22,7 @@ describe("Instagram token response variants", () => {
     provider({access_token:"synthetic-short", user_id:"101", permissions});
     await expect(exchangeInstagramCode("synthetic-code")).resolves.toMatchObject({appUserId:"101"});
   });
-  it.each([Number.MAX_SAFE_INTEGER + 1, -1, 1.5, {}, null, "invalid"])("rejects invalid or unsafe IDs: %s", async user_id => {
+  it.each([-1, 1.5, {}, null, "invalid"])("rejects invalid or unsafe IDs: %s", async user_id => {
     vi.spyOn(console,"warn").mockImplementation(() => {});
     provider({access_token:"synthetic-short", user_id, permissions:"instagram_business_basic"});
     await expect(exchangeInstagramCode("synthetic-code")).rejects.toMatchObject({reason:"authorization"});
@@ -33,4 +33,11 @@ describe("Instagram token response variants", () => {
     provider({access_token:"synthetic-short", user_id:101, permissions:"instagram_business_manage_messages"});
     await expect(exchangeInstagramCode("synthetic-code")).rejects.toMatchObject({reason:"authorization"});
   });
+});
+
+it("preserves an unquoted account ID above JavaScript integer precision", async () => {
+  const raw = '{"access_token":"synthetic-short","user_id":17841400012345679,"permissions":"instagram_business_basic"}';
+  const responses = [raw, JSON.stringify({access_token:"synthetic-long",expires_in:5184000}), JSON.stringify({user_id:"201",username:"madeby.resident"})];
+  vi.stubGlobal("fetch",vi.fn(async () => new Response(responses.shift(),{status:200})));
+  await expect(exchangeInstagramCode("synthetic-code")).resolves.toMatchObject({appUserId:"17841400012345679"});
 });
