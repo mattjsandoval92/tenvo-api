@@ -1,3 +1,4 @@
+import { serializeEventStamps } from '../server/event-stamps';
 import { createHash } from "node:crypto";
 import {
   Router,
@@ -773,7 +774,7 @@ router.get('/me/club/stamps', requireMember, async (req: AuthenticatedMemberRequ
       WHERE c.tenant_id = ${req.tenantId!} AND c.member_id = ${req.memberId}
       ORDER BY c.checked_in_at ASC, c.event_id ASC
     `);
-    res.json({ goal: 6, stamps: rows(result) });
+    res.json({ goal: 6, stamps: serializeEventStamps(rows<Record<string, unknown>>(result)) });
   } catch {
     res.status(503).json({ error: 'STAMPS_UNAVAILABLE', message: 'Your event stamps could not be loaded. Please retry.' });
   }
