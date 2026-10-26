@@ -20,6 +20,7 @@ describe("public privacy notices", () => {
   it("documents limited scope, encrypted tokens and retained historical imports", async () => {
     const result = await request(app).get("/privacy-policy").expect(200);
     expect(result.text).toContain("instagram_business_basic");
+    for (const identity of ["Hammer Burger privacy policy", "HAMMER BURGER LLC", "com.hammerburger.members", "Resident LLC", "info@hammerburger.com"]) expect(result.text).toContain(identity);
     expect(result.text).toContain("AES-256-GCM");
     expect(result.text).toContain("Disconnect is not a promise to erase historical imports");
     expect(result.text).toContain("hashed account/request identifiers");
@@ -28,7 +29,7 @@ describe("public privacy notices", () => {
   it("provides separate member, disconnect, Meta and support deletion paths", async () => {
     const result = await request(app).get("/deletion-instructions").expect(200);
     expect(result.text).toContain("does not erase historical imported posts");
-    expect(result.text).toContain("does not itself cancel subscriptions");
+    expect(result.text).toContain("cancels or schedules cancellation of subscriptions");
     expect(result.text).toContain("fixed completion deadline");
     expect(result.text).toContain("raw request payload");
   });

@@ -17,7 +17,7 @@ export function privacyPage(title: string, sections: PrivacySection[]) {
   </main></body></html>`;
 }
 router.get(["/privacy", "/privacy-policy"], (_req, res) => {
-  res.set({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }).type("html").send(privacyPage("Privacy policy", privacySections));
+  res.set({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }).type("html").send(privacyPage("Hammer Burger privacy policy", privacySections));
 });
 router.get(["/deletion-instructions", "/data-deletion"], (_req, res) => {
   res.set({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }).type("html").send(privacyPage("Data deletion instructions", deletionSections));
