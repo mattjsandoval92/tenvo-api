@@ -1,0 +1,97 @@
+import express,{Router} from "express";
+import {pool} from "@workspace/db";
+import {z} from "zod";
+import {requireMember,requireStaff} from "../middlewares/auth";
+import {actor,assertSandbox,authorize,endpoint,owner,pagination,uuid} from "./core";
+import {directory,saveBar,saveReading} from "./directory";
+import {assignStaff,enrollPartner,redeemOffer,saveLocation,saveOffer} from "./offers";
+import * as community from "./community";
+import * as shop from "./shopify";
+import {baseUrls} from "../config/base-urls";
+
+export const cbtWebhooks=Router();
+cbtWebhooks.post("/:tenantId",express.raw({type:"application/json",limit:"100kb"}),endpoint(async(req,res)=>{
+  if(!Buffer.isBuffer(req.body)){res.status(400).json({message:"Raw signed request required"});return}
+  res.json(await shop.webhook(uuid.parse(req.params.tenantId),req.get("x-shopify-shop-domain")??"",req.get("x-shopify-topic")??"",req.body,req.get("x-shopify-hmac-sha256")??""));
+}));
+const router=Router();
+router.use((req,res,next)=>{assertSandbox().then(()=>next()).catch(()=>res.status(404).json({message:"Not available"}))});
+router.use("/admin",requireStaff("staff"));
+router.use("/staff",requireStaff("staff"));
+router.use("/member",requireMember);
+router.use(["/admin","/staff"],(req,res,next)=>{
+  if(["GET","HEAD","OPTIONS"].includes(req.method)){next();return}
+  try{if(new URL(req.get("origin")??"").origin===new URL(baseUrls.admin).origin){next();return}}catch{}
+  res.status(403).json({message:"Open the configured owner dashboard to make changes"});
+});
+router.use(["/admin","/staff","/member"],(req,res,next)=>{authorize(actor(req).tenantId).then(()=>next()).catch(()=>res.status(403).json({message:"Cold Beer Tracker business access required"}))});
+
+router.get("/admin/state",endpoint(async(req,res)=>{
+  const a=actor(req);owner(a);
+  const data=await Promise.all([
+    pool.query("SELECT * FROM cbt_bars WHERE tenant_id=$1 ORDER BY name",[a.tenantId]),
+    pool.query("SELECT * FROM cbt_locations WHERE tenant_id=$1 ORDER BY name",[a.tenantId]),
+    pool.query("SELECT * FROM cbt_partners WHERE tenant_id=$1",[a.tenantId]),
+    pool.query("SELECT * FROM cbt_offers WHERE tenant_id=$1 ORDER BY name",[a.tenantId]),
+    pool.query("SELECT id,name,role FROM staff_users WHERE tenant_id=$1 AND active",[a.tenantId]),
+    pool.query("SELECT * FROM cbt_assignments WHERE tenant_id=$1",[a.tenantId]),
+    pool.query("SELECT id,name FROM members WHERE tenant_id=$1 ORDER BY name LIMIT 200",[a.tenantId]),
+    pool.query("SELECT id,name FROM plans WHERE tenant_id=$1 ORDER BY name",[a.tenantId]),
+    pool.query("SELECT * FROM cbt_member_controls WHERE tenant_id=$1",[a.tenantId]),
+  ]);
+  res.json({bars:data[0].rows,locations:data[1].rows,partners:data[2].rows,offers:data[3].rows,staff:data[4].rows,assignments:data[5].rows,
+    members:data[6].rows,plans:data[7].rows,memberControls:data[8].rows,store:await shop.storeStatus(a),synthetic:true,liveOffersEnabled:false});
+}));
+router.get("/admin/directory",endpoint(async(req,res)=>res.json(await directory(actor(req),req.query))));
+router.post("/admin/bars",endpoint(async(req,res)=>res.status(201).json(await saveBar(actor(req),req.body))));
+router.post("/admin/readings",endpoint(async(req,res)=>res.status(201).json(await saveReading(actor(req),req.body))));
+router.post("/admin/import",endpoint(async(req,res)=>{
+  owner(actor(req));const rows=z.array(z.object({bar:z.unknown(),reading:z.record(z.string(),z.unknown()).optional()}).strict()).min(1).max(200).parse(req.body);
+  // Imports are restartable per source key. Explicit partial progress lets a corrected file resume safely.
+  let imported=0;
+  for(const item of rows){try{const bar=await saveBar(actor(req),item.bar);if(item.reading)await saveReading(actor(req),{...item.reading,barId:bar.id});imported++}
+    catch{res.status(400).json({message:"Import stopped at invalid row; correct and retry with the same source keys",imported,failedRow:imported+1});return}}
+  res.json({imported,synthetic:true});
+}));
+router.put("/admin/partners/:barId",endpoint(async(req,res)=>res.json(await enrollPartner(actor(req),uuid.parse(req.params.barId),z.object({enrolled:z.boolean()}).strict().parse(req.body).enrolled))));
+router.post("/admin/locations",endpoint(async(req,res)=>res.status(201).json(await saveLocation(actor(req),req.body))));
+router.put("/admin/assignments",endpoint(async(req,res)=>res.json(await assignStaff(actor(req),req.body))));
+router.post("/admin/offers",endpoint(async(req,res)=>res.json(await saveOffer(actor(req),req.body))));
+router.get("/staff/state",endpoint(async(req,res)=>{
+  const a=actor(req);
+  const locations=(await pool.query(`SELECT l.* FROM cbt_locations l WHERE l.tenant_id=$1 AND l.active AND ($2 OR EXISTS(
+    SELECT 1 FROM cbt_assignments s WHERE s.tenant_id=l.tenant_id AND s.location_id=l.id AND s.staff_id=$3))`,[a.tenantId,a.role==="owner",a.id])).rows;
+  const offers=(await pool.query("SELECT * FROM cbt_offers WHERE tenant_id=$1 AND status='test'",[a.tenantId])).rows;
+  res.json({locations,offers,synthetic:true});
+}));
+router.post("/staff/redemptions",endpoint(async(req,res)=>res.json(await redeemOffer(actor(req),req.body))));
+router.get("/admin/audit",endpoint(async(req,res)=>{
+  const a=actor(req);owner(a);const q=pagination.parse(req.query);
+  res.json({items:(await pool.query("SELECT * FROM cbt_audit WHERE tenant_id=$1 ORDER BY id DESC LIMIT $2 OFFSET $3",[a.tenantId,q.pageSize,(q.page-1)*q.pageSize])).rows});
+}));
+router.get("/member/directory",endpoint(async(req,res)=>res.json(await directory(actor(req),req.query))));
+router.get("/member/offers",endpoint(async(req,res)=>res.json({items:(await pool.query("SELECT * FROM cbt_offers WHERE tenant_id=$1",[actor(req).tenantId])).rows,synthetic:true,notice:"Draft/test configurations only; no live commercial offers"})));
+router.get("/member/posts",endpoint(async(req,res)=>res.json(await community.feed(actor(req),req.query))));
+router.post("/member/posts",endpoint(async(req,res)=>res.status(201).json(await community.createPost(actor(req),req.body))));
+router.get("/member/posts/:id",endpoint(async(req,res)=>res.json(await community.getPost(actor(req),uuid.parse(req.params.id)))));
+router.patch("/member/posts/:id",endpoint(async(req,res)=>res.json(await community.editPost(actor(req),uuid.parse(req.params.id),z.object({body:z.string()}).strict().parse(req.body).body))));
+router.delete("/member/posts/:id",endpoint(async(req,res)=>res.json(await community.editPost(actor(req),uuid.parse(req.params.id),null))));
+router.put("/member/posts/:id/reaction",endpoint(async(req,res)=>res.json(await community.react(actor(req),uuid.parse(req.params.id),z.object({reaction:z.string().nullable()}).strict().parse(req.body).reaction))));
+router.post("/member/posts/:id/report",endpoint(async(req,res)=>res.json(await community.report(actor(req),uuid.parse(req.params.id),z.object({reason:z.string()}).strict().parse(req.body).reason))));
+router.put("/member/blocks/:id",endpoint(async(req,res)=>res.json(await community.block(actor(req),uuid.parse(req.params.id),z.object({blocked:z.boolean()}).strict().parse(req.body).blocked))));
+for(const scope of ["admin","member"]){
+  router.get(`/${scope}/moderation`,endpoint(async(req,res)=>res.json(await community.moderationQueue(actor(req),req.query))));
+  router.post(`/${scope}/moderation/:id`,endpoint(async(req,res)=>res.json(await community.moderate(actor(req),uuid.parse(req.params.id),req.body))));
+  router.put(`/${scope}/member-controls/:id`,endpoint(async(req,res)=>res.json(await community.controlMember(actor(req),uuid.parse(req.params.id),req.body))));
+}
+router.get("/admin/store",endpoint(async(req,res)=>{owner(actor(req));res.json(await shop.storeStatus(actor(req)))}));
+router.post("/admin/store/authorize",endpoint(async(req,res)=>{
+  owner(actor(req));res.status(409).json({message:"Authorization pending: per-business connection and permanent myshopify domain required. No global store credentials will be reused."});
+}));
+router.post("/admin/store/disconnect",endpoint(async(req,res)=>res.json(await shop.disconnect(actor(req)))));
+router.get("/admin/store/catalog",endpoint(async(req,res)=>res.json(await shop.products(actor(req),true))));
+router.put("/admin/store/products",endpoint(async(req,res)=>res.json(await shop.selectProducts(actor(req),z.object({productIds:z.unknown()}).strict().parse(req.body).productIds))));
+router.get("/member/store/catalog",endpoint(async(req,res)=>res.json(await shop.products(actor(req)))));
+router.post("/member/store/carts",endpoint(async(req,res)=>res.status(201).json(await shop.createCart(actor(req),z.object({lines:z.unknown()}).strict().parse(req.body).lines))));
+router.get("/member/store/carts/:id/checkout",endpoint(async(req,res)=>res.json(await shop.checkout(actor(req),uuid.parse(req.params.id)))));
+export default router;

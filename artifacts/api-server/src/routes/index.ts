@@ -21,8 +21,10 @@ import shift4StatusRouter from "./shift4-status";
 import purchasePointsRouter from "./purchase-points";
 import ownerStripeBillingRouter from "./owner-stripe-billing";
 import adminSocialsRouter from "./admin-socials";
+import cbtRouter from "../cbt/router";
 
 const router: IRouter = Router();
+router.use("/cbt",cbtRouter);
 
 router.use(launchFeaturesRouter);
 router.use(pushRouter);

@@ -1,6 +1,7 @@
 import { PushPanel } from "./PushPanel";
 import { PolicyLinks } from "./PolicyLinks";
 import {StaffPwa} from "./StaffPwa";
+import { ColdBeerPanel } from "./ColdBeerPanel";
 import { useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
@@ -13,7 +14,7 @@ import {
   Palette,
   Settings,
   ShieldCheck,
-  Users, Sun, Moon, ChevronRight, Monitor, LogOut, ScanLine, Terminal, Star,
+  Users, Sun, Moon, ChevronRight, Monitor, LogOut, ScanLine, Terminal, Star, Beer,
 } from "lucide-react";
 import { PosTestConsole } from "./PosTestConsole";
 import { LocationsPanel, MembersPanel, PlansPanel, ReportsPanel, SettingsPanel, StaffPanel } from "./Phase4Panels";
@@ -49,9 +50,10 @@ type NavKey =
   | "brand"
   | "socials"
   | "settings"
-  | "pos-test" | "checkin" | "clubtiers" | "attendance";
+  | "pos-test" | "coldbeer" | "checkin" | "clubtiers" | "attendance";
 
 const navigation: Array<{ key: NavKey; label: string; icon: any }> = [
+  { key: "coldbeer", label: "Cold Beer Tracker", icon: Beer },
   { key: "checkin", label: "Check-in", icon: ScanLine },
   { key: "clubtiers", label: "Club tiers", icon: CreditCard },
   { key: "attendance", label: "Attendance", icon: BarChart3 },
@@ -117,7 +119,7 @@ function StaffApp() {
     if (session?.tenantId) api<{tenant:{name:string}}>("/api/admin/overview").then(d=>{if(current)setTenantName(d.tenant.name)}).catch(()=>{});
     return ()=>{current=false};
   }, [session?.tenantId]);
-  useEffect(()=>{if(session?.staff.role === "staff")setActive(session.operatingMode==="club"?"checkin":session.tenantSlug === "hammer-burger" ? "points" : "redeem")},[session?.staff.role, session?.tenantSlug, session?.operatingMode]);
+  useEffect(()=>{if(session?.staff.role === "staff")setActive(session.tenantSlug==="cold-beer-tracker"?"coldbeer":session.operatingMode==="club"?"checkin":session.tenantSlug === "hammer-burger" ? "points" : "redeem")},[session?.staff.role, session?.tenantSlug, session?.operatingMode]);
   const activeLabel = useMemo(() => navigation.find((item) => item.key === active)!.label, [active]);
   if (session === undefined) return <main className="loading">Loading Tenvo…</main>;
   if (!session) return <AuthView onLogin={setSession} />;
@@ -128,10 +130,12 @@ function StaffApp() {
   const clubHidden = ["integrations","redeem","points","pos-test","plans"];
   const loyaltyHidden = ["checkin","clubtiers","attendance"];
   const isHammerPilot = session.tenantSlug === "hammer-burger";
+  const isCbt = session.tenantSlug === "cold-beer-tracker";
   const refetchSession = async () => setSession(await api<Session>("/api/staff/me"));
   if(staffMode && session.tenantId && !showPlatform) return <StaffPwa key={session.tenantId} session={session} name={tenantName} onLogout={async()=>{await api("/api/staff/logout",{method:"POST"});setSession(null);setPlatform(true)}}/>;
   const content =
     showPlatform ? <PlatformPanel onSelect={async()=>{setSession(await api<Session>("/api/staff/me"));setPlatform(false);setActive("overview")}}/> :
+    active === "coldbeer" && isCbt ? <ColdBeerPanel key={session.tenantId} session={session} /> :
     club && active === "checkin" ? <AttendancePanel /> :
     club && active === "clubtiers" && !isStaff ? <ClubTiersPanel role={session.staff.role} /> :
     club && active === "attendance" && !isStaff ? <AttendanceReport /> :
@@ -155,12 +159,12 @@ function StaffApp() {
 
   return (
     <div className="admin-app">
-      <div className="app-topbar"><a className="staff-launch-button" href="/admin/?staff=1">Staff check-in app</a><a className="wordmark" href="/admin/">tenvo<sup>®</sup></a><span className="workspace-pill"><Monitor size={18}/>{showPlatform ? "Super admin" : "Owner dashboard"}</span><span className="connection-label"><i/>Hosted workspace</span></div>
+      <div className="app-topbar"><a className="staff-launch-button" href="/admin/?staff=1">Staff check-in app</a><a className="wordmark" href="/admin/">tenvo<sup>®</sup></a><span className="workspace-pill"><Monitor size={18}/>{showPlatform ? "Super admin" : isCbt && isStaff ? "Staff dashboard" : "Owner dashboard"}</span><span className="connection-label"><i/>Hosted workspace</span></div>
       <div className="shell">
       <aside className="workspace-sidebar">
         <div className="workspace-identity"><div className="workspace-avatar">{showPlatform ? "T" : tenantName.slice(0,2).toUpperCase()}</div><div><strong>{showPlatform?"Tenvo platform":tenantName}</strong><small>{showPlatform?"All client workspaces":"Client workspace"}</small></div></div>
         <p className="nav-caption">WORKSPACE</p>
-         <nav aria-label="Workspace">{session.staff.role === "platform_admin" && <button className={showPlatform?"active":""} onClick={()=>setPlatform(true)} data-testid="nav-all-clients"><ShieldCheck size={20}/><span>All clients</span></button>}{navigation.filter(item=>(club ? !clubHidden.includes(item.key) && (!isStaff || item.key==="checkin") : !loyaltyHidden.includes(item.key)) && (item.key!=="points" || isHammerPilot) && (club || session.staff.role!=="staff" || item.key==="redeem" || (item.key==="points" && isHammerPilot)) && ((item.key !== "events" && item.key !== "push") || session.staff.role === "owner" || session.staff.role === "platform_admin") && (item.key !== "socials" || session.staff.role === "owner" || session.staff.role === "platform_admin")).map(({ key, label, icon: Icon }) => <button key={key} disabled={!session.tenantId && key !== "events"} title={!session.tenantId && key === "events" ? "Select a tenant workspace to manage events" : undefined} className={!showPlatform && active === key ? "active" : ""} onClick={() => {setActive(key);setPlatform(false)}} data-testid={`nav-${key}`}><Icon size={20} /><span>{label}</span></button>)}</nav>
+         <nav aria-label="Workspace">{session.staff.role === "platform_admin" && <button className={showPlatform?"active":""} onClick={()=>setPlatform(true)} data-testid="nav-all-clients"><ShieldCheck size={20}/><span>All clients</span></button>}{navigation.filter(item=>item.key==="coldbeer" ? isCbt : (club ? !clubHidden.includes(item.key) && (!isStaff || item.key==="checkin") : !loyaltyHidden.includes(item.key)) && (item.key!=="points" || isHammerPilot) && (club || session.staff.role!=="staff" || item.key==="redeem" || (item.key==="points" && isHammerPilot)) && ((item.key !== "events" && item.key !== "push") || session.staff.role === "owner" || session.staff.role === "platform_admin") && (item.key !== "socials" || session.staff.role === "owner" || session.staff.role === "platform_admin")).map(({ key, label, icon: Icon }) => <button key={key} disabled={!session.tenantId && key !== "events"} title={!session.tenantId && key === "events" ? "Select a tenant workspace to manage events" : undefined} className={!showPlatform && active === key ? "active" : ""} onClick={() => {setActive(key);setPlatform(false)}} data-testid={`nav-${key}`}><Icon size={20} /><span>{label}</span></button>)}</nav>
         <div className="sidebar-footer"><strong>{session.staff.name}</strong><small>{session.staff.role.replaceAll("_"," ")}</small><button onClick={async()=>{await api("/api/staff/logout",{method:"POST"});setSession(null);setPlatform(true)}}><LogOut size={16}/>Sign out</button></div>
       </aside>
       <div className="workspace-main">

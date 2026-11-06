@@ -14,3 +14,4 @@
 - [Stripe credential diagnostics](stripe-credential-diagnostics.md) — masked secret entries can resemble network failures; validate format and request secure replacement.
 - [Stripe test clocks](stripe-test-clock-verification.md) — clock readiness does not imply renewal collection; inspect invoice finalization before diagnosing webhook failure.
 - [Instagram owner OAuth boundary](instagram-owner-oauth-boundary.md) — per-tenant merchant-app authorization; callbacks share the dashboard’s host-only staff-session origin.
+- [Cold Beer Tracker boundary](cold-beer-tracker-boundary.md) — separate business, synthetic-only development; Hammer Burger and the separate mobile design must remain unchanged.
