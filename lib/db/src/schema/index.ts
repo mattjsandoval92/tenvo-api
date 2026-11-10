@@ -8,3 +8,4 @@ export * from "./social-settings";
 export * from "./member-cards";
 
 export * from "./member-lifecycle";
+export * from "./square";

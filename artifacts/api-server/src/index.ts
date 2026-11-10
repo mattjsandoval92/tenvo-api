@@ -10,6 +10,7 @@ import { logger } from "./lib/logger";
 import { seedBaseline } from "./baseline-seed";
 import { ensureSocialSettings } from "./server/social-settings";
 import { synchronizeInstagramConnections } from "./server/instagram-connection";
+import {renewSquareConnections} from "./server/square/connections";
 
 const rawPort = process.env["PORT"];
 
@@ -31,6 +32,8 @@ async function start(): Promise<void> {
  startAccountDeletionWorker();
  await ensureSignupPreferences();
  await ensureSocialSettings();
+  void renewSquareConnections();
+  setInterval(renewSquareConnections,15*60*1000).unref();
   void synchronizeInstagramConnections();
   setInterval(synchronizeInstagramConnections, 60 * 60 * 1000).unref();
  await ensurePush();

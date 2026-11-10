@@ -15,3 +15,4 @@
 - [Stripe test clocks](stripe-test-clock-verification.md) — clock readiness does not imply renewal collection; inspect invoice finalization before diagnosing webhook failure.
 - [Instagram owner OAuth boundary](instagram-owner-oauth-boundary.md) — per-tenant merchant-app authorization; callbacks share the dashboard’s host-only staff-session origin.
 - [Cold Beer Tracker boundary](cold-beer-tracker-boundary.md) — separate business, synthetic-only development; Hammer Burger and the separate mobile design must remain unchanged.
+- [Square seller boundary](square-seller-boundary.md) — seller authorization is separate from Stripe memberships and member rewards; Square retains program settings.

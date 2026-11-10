@@ -22,8 +22,10 @@ import purchasePointsRouter from "./purchase-points";
 import ownerStripeBillingRouter from "./owner-stripe-billing";
 import adminSocialsRouter from "./admin-socials";
 import cbtRouter from "../cbt/router";
+import squareRouter from "./square";
 
 const router: IRouter = Router();
+router.use(squareRouter);
 router.use("/cbt",cbtRouter);
 
 router.use(launchFeaturesRouter);

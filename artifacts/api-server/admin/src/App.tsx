@@ -14,7 +14,7 @@ import {
   Palette,
   Settings,
   ShieldCheck,
-  Users, Sun, Moon, ChevronRight, Monitor, LogOut, ScanLine, Terminal, Star, Beer,
+  Users, Sun, Moon, ChevronRight, Monitor, LogOut, ScanLine, Terminal, Star, Beer, Link2,
 } from "lucide-react";
 import { PosTestConsole } from "./PosTestConsole";
 import { LocationsPanel, MembersPanel, PlansPanel, ReportsPanel, SettingsPanel, StaffPanel } from "./Phase4Panels";
@@ -25,6 +25,7 @@ import {OverviewPanel} from "./OverviewPanel";
 import {PlatformPanel} from "./PlatformPanel";
 
 import { Shift4Panel } from "./Shift4Panel";
+import { SquarePanel } from "./SquarePanel";
 import { PointsPanel } from "./PointsPanel";
 
 import { AttendancePanel, AttendanceReport, ClubTiersPanel } from "./ClubPanels";
@@ -50,7 +51,7 @@ type NavKey =
   | "brand"
   | "socials"
   | "settings"
-  | "pos-test" | "coldbeer" | "checkin" | "clubtiers" | "attendance";
+  | "pos-test" | "coldbeer" | "checkin" | "clubtiers" | "attendance" | "square";
 
 const navigation: Array<{ key: NavKey; label: string; icon: any }> = [
   { key: "coldbeer", label: "Cold Beer Tracker", icon: Beer },
@@ -58,6 +59,7 @@ const navigation: Array<{ key: NavKey; label: string; icon: any }> = [
   { key: "clubtiers", label: "Club tiers", icon: CreditCard },
   { key: "attendance", label: "Attendance", icon: BarChart3 },
   { key: "integrations", label: "POS connection", icon: Settings },
+  { key: "square", label: "Square connection", icon: Link2 },
   { key: "overview", label: "Overview", icon: LayoutDashboard },
   { key: "redeem", label: "Lookup & redeem", icon: ScanLine },
   { key: "points", label: "Points (Hammer)", icon: Star },
@@ -110,8 +112,32 @@ function StaffApp() {
   const [tenantName, setTenantName] = useState("Workspace");
   useEffect(() => { document.documentElement.classList.toggle("dark", dark); localStorage.setItem("tenvo-admin-appearance", dark ? "dark" : "light"); }, [dark]);
   const [session, setSession] = useState<Session | null>();
-  const [platform, setPlatform] = useState(() => new URLSearchParams(window.location.search).get("panel") !== "socials");
-  const [active, setActive] = useState<NavKey>(() => { const p = new URLSearchParams(window.location.search).get("panel"); return p === "clubtiers" ? "clubtiers" : p === "socials" ? "socials" : "overview"; });
+  const [platform, setPlatform] = useState(() => { const p = new URLSearchParams(window.location.search).get("panel"); return p !== "socials" && p !== "square"; });
+  const [active, setActive] = useState<NavKey>(() => { const p = new URLSearchParams(window.location.search).get("panel"); return p === "clubtiers" ? "clubtiers" : p === "socials" ? "socials" : p === "square" ? "square" : "overview"; });
+  useEffect(() => {
+    const onPop = () => {
+      const saved = window.history.state?.tenvoPanel;
+      if (new URLSearchParams(window.location.search).get("panel") === "square") {
+        setActive("square"); setPlatform(false);
+      } else if (navigation.some(item => item.key === saved)) {
+        setActive(saved as NavKey); setPlatform(false);
+      } else setActive(cur => cur === "square" ? "overview" : cur);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  const go = (key: NavKey) => {
+    const q = new URLSearchParams(window.location.search);
+    const isSq = q.get("panel") === "square";
+    // Preserve both sides of a Square navigation so Forward restores the actual page.
+    window.history.replaceState({ ...window.history.state, tenvoPanel: active }, "");
+    if ((key === "square" && !isSq) || (key !== "square" && isSq)) {
+      if (key === "square") q.set("panel", "square"); else q.delete("panel");
+      const qs = q.toString();
+      window.history.pushState({ tenvoPanel: key }, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
+    } else window.history.replaceState({ ...window.history.state, tenvoPanel: key }, "");
+    setActive(key);
+  };
   useEffect(() => { api<Session>("/api/staff/me").then(setSession).catch(() => setSession(null)); }, []);
   useEffect(() => {
     setTenantName("Workspace");
@@ -133,8 +159,10 @@ function StaffApp() {
   const isCbt = session.tenantSlug === "cold-beer-tracker";
   const refetchSession = async () => setSession(await api<Session>("/api/staff/me"));
   if(staffMode && session.tenantId && !showPlatform) return <StaffPwa key={session.tenantId} session={session} name={tenantName} onLogout={async()=>{await api("/api/staff/logout",{method:"POST"});setSession(null);setPlatform(true)}}/>;
+  const canSquare = session.staff.role === "owner" || session.staff.role === "platform_admin";
   const content =
     showPlatform ? <PlatformPanel onSelect={async()=>{setSession(await api<Session>("/api/staff/me"));setPlatform(false);setActive("overview")}}/> :
+    active === "square" && canSquare && session.tenantId ? <SquarePanel key={`${session.tenantId}-square`} /> :
     active === "coldbeer" && isCbt ? <ColdBeerPanel key={session.tenantId} session={session} /> :
     club && active === "checkin" ? <AttendancePanel /> :
     club && active === "clubtiers" && !isStaff ? <ClubTiersPanel role={session.staff.role} /> :
@@ -164,7 +192,7 @@ function StaffApp() {
       <aside className="workspace-sidebar">
         <div className="workspace-identity"><div className="workspace-avatar">{showPlatform ? "T" : tenantName.slice(0,2).toUpperCase()}</div><div><strong>{showPlatform?"Tenvo platform":tenantName}</strong><small>{showPlatform?"All client workspaces":"Client workspace"}</small></div></div>
         <p className="nav-caption">WORKSPACE</p>
-         <nav aria-label="Workspace">{session.staff.role === "platform_admin" && <button className={showPlatform?"active":""} onClick={()=>setPlatform(true)} data-testid="nav-all-clients"><ShieldCheck size={20}/><span>All clients</span></button>}{navigation.filter(item=>item.key==="coldbeer" ? isCbt : (club ? !clubHidden.includes(item.key) && (!isStaff || item.key==="checkin") : !loyaltyHidden.includes(item.key)) && (item.key!=="points" || isHammerPilot) && (club || session.staff.role!=="staff" || item.key==="redeem" || (item.key==="points" && isHammerPilot)) && ((item.key !== "events" && item.key !== "push") || session.staff.role === "owner" || session.staff.role === "platform_admin") && (item.key !== "socials" || session.staff.role === "owner" || session.staff.role === "platform_admin")).map(({ key, label, icon: Icon }) => <button key={key} disabled={!session.tenantId && key !== "events"} title={!session.tenantId && key === "events" ? "Select a tenant workspace to manage events" : undefined} className={!showPlatform && active === key ? "active" : ""} onClick={() => {setActive(key);setPlatform(false)}} data-testid={`nav-${key}`}><Icon size={20} /><span>{label}</span></button>)}</nav>
+         <nav aria-label="Workspace">{session.staff.role === "platform_admin" && <button className={showPlatform?"active":""} onClick={()=>setPlatform(true)} data-testid="nav-all-clients"><ShieldCheck size={20}/><span>All clients</span></button>}{navigation.filter(item=>item.key==="square" ? canSquare : item.key==="coldbeer" ? isCbt : (club ? !clubHidden.includes(item.key) && (!isStaff || item.key==="checkin") : !loyaltyHidden.includes(item.key)) && (item.key!=="points" || isHammerPilot) && (club || session.staff.role!=="staff" || item.key==="redeem" || (item.key==="points" && isHammerPilot)) && ((item.key !== "events" && item.key !== "push") || session.staff.role === "owner" || session.staff.role === "platform_admin") && (item.key !== "socials" || session.staff.role === "owner" || session.staff.role === "platform_admin")).map(({ key, label, icon: Icon }) => <button key={key} disabled={!session.tenantId && key !== "events"} title={!session.tenantId && key === "events" ? "Select a tenant workspace to manage events" : undefined} className={!showPlatform && active === key ? "active" : ""} onClick={() => {go(key);setPlatform(false)}} data-testid={`nav-${key}`}><Icon size={20} /><span>{label}</span></button>)}</nav>
         <div className="sidebar-footer"><strong>{session.staff.name}</strong><small>{session.staff.role.replaceAll("_"," ")}</small><button onClick={async()=>{await api("/api/staff/logout",{method:"POST"});setSession(null);setPlatform(true)}}><LogOut size={16}/>Sign out</button></div>
       </aside>
       <div className="workspace-main">
