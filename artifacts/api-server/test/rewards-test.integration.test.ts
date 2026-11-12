@@ -31,6 +31,7 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
   let earnedKeys = new Set<string>();
   let pointsEvents: any[] = [];
   let loseNextPaymentResponse = false;
+  let rejectNextOrder = false;
   let paymentCreateCount = 0;
   const fetchMock = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(String(input));
@@ -52,6 +53,10 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
     if (url.pathname === "/v2/loyalty/events/search")
       return new Response(JSON.stringify({ events: pointsEvents }));
     if (url.pathname === "/v2/orders" && init.method === "POST") {
+      if (rejectNextOrder) {
+        rejectNextOrder = false;
+        return new Response(JSON.stringify({ errors: [{ code: "BAD_REQUEST", field: "order.reference_id" }] }), { status: 400 });
+      }
       if (typeof payload.order.reference_id !== "string" || payload.order.reference_id.length > 40)
         return new Response(JSON.stringify({ errors: [{ code: "BAD_REQUEST", field: "order.reference_id" }] }), { status: 400 });
       const id = "synthetic-order-" + randomUUID();
@@ -139,7 +144,7 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
     await pool.query("TRUNCATE rewards_test_workspaces,rewards_test_throttle CASCADE");
     deviceToken = ""; devices = []; currentBalance = 0; lifetimePoints = 0;
     orders = new Map(); payments = new Map(); rewards = new Map(); paymentKeys = new Map(); rewardKeys = new Map();
-    earnedKeys = new Set(); pointsEvents = []; loseNextPaymentResponse = false; paymentCreateCount = 0;
+    earnedKeys = new Set(); pointsEvents = []; loseNextPaymentResponse = false; rejectNextOrder = false; paymentCreateCount = 0;
     fetchMock.mockClear();
   });
   afterAll(async () => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); await pool.end(); });
@@ -273,6 +278,17 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
       .toBe(`rt_${pending.body.operation.id.replaceAll("-", "")}_payment`);
     const persisted = (await pool.query("SELECT lease_token,lease_expires_at FROM rewards_test_operations WHERE id=$1", [pending.body.operation.id])).rows[0];
     expect(persisted).toMatchObject({ lease_token: null, lease_expires_at: null });
+  });
+
+  it("marks a definitive Square validation rejection failed and permits a fresh safe test", async () => {
+    const paired = await createDevice();
+    rejectNextOrder = true;
+    const rejected = await request(app).post(route + "/operations").set("Authorization", "Bearer " + paired.deviceToken)
+      .send({ requestId: randomUUID(), kind: "purchase", amountCents: 1000, confirmed: true }).expect(409);
+    expect(rejected.body.operation).toMatchObject({ state: "failed", errorCode: "SQUARE_REQUEST_REJECTED", orderId: null, paymentId: null });
+    const success = await request(app).post(route + "/operations").set("Authorization", "Bearer " + paired.deviceToken)
+      .send({ requestId: randomUUID(), kind: "purchase", amountCents: 1000, confirmed: true }).expect(200);
+    expect(success.body.operation).toMatchObject({ state: "confirmed", synthetic: true });
   });
 
   it("rejects real-customer fields, client-selected tenants, and source IDs", async () => {
