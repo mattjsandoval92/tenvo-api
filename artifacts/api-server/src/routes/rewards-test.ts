@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireStaff } from "../middlewares/auth";
 import type { TenantRequest } from "../server/request-context";
 import { RewardsTestError } from "../server/rewards-test/provider";
-import { authenticateDevice, claimPairing, throttle } from "../server/rewards-test/store";
+import { authenticateDevice, claimPairing, throttle, WORKSPACE_KEY } from "../server/rewards-test/store";
 import { createSyntheticWorkspace, readRewardsSnapshot, createRewardsPairing, revokeRewardsTestDevice, disconnectRewardsTestDevice, listRewardsTestOperations, submitRewardsTestOperation, retryRewardsTestOperation, readRewardsTestOperation } from "../server/rewards-test/service";
 
 const admin: IRouter = Router(), device: IRouter = Router();
@@ -137,9 +137,21 @@ device.post(mobile + "/device/disconnect", (req: TenantRequest, res) => void dev
 }));
 device.post(mobile + "/pair", (req: TenantRequest, res) => void (async () => {
   try {
-    const input = body(z.object({ code: z.string().regex(/^[A-F0-9]{24}$/), deviceName: name }).strict(), req, res); if (!input) return;
-    await throttle("pair:" + req.ip, 12);
-    res.status(201).json(await claimPairing(input.code, input.deviceName));
+    const input = body(z.object({
+      code: z.string().trim().regex(/^(?:\d{6}|\d{3} \d{3}|[A-Fa-f0-9]{24})$/),
+      deviceName: name,
+    }).strict(), req, res);
+    if (!input) return;
+    await throttle("pair-attempt-ip:" + req.ip, 12);
+    try {
+      res.status(201).json(await claimPairing(input.code, input.deviceName));
+    } catch (error) {
+      if (error instanceof RewardsTestError && error.code === "PAIRING_INVALID") {
+        await throttle("pair-failed-ip:" + req.ip, 5);
+        await throttle("pair-failed-global:" + WORKSPACE_KEY, 30);
+      }
+      throw error;
+    }
   } catch (error) { failed(req, res, error); }
 })());
 

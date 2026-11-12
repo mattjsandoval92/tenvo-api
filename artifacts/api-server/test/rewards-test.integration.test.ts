@@ -5,6 +5,7 @@ import { pool } from "@workspace/db";
 import app from "../src/app";
 import { baseUrls } from "../src/config/base-urls";
 import { seedSynthetic } from "../src/cbt/synthetic";
+import { createPairing, digest, pairingDigest, WORKSPACE_KEY } from "../src/server/rewards-test/store";
 
 describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square rewards sandbox isolation (disposable database only)", () => {
   const route = "/api/rewards-test/v1";
@@ -303,6 +304,14 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
     const before = (await pool.query("SELECT count(*) AS n FROM members")).rows[0].n;
     const pairing = await platform.post(adminRoute + "/pairings").set("Origin", sandboxOrigin())
       .send({ name: "Synthetic tablet", lifetimeMinutes: 60 }).expect(201);
+    expect(pairing.body.code).toMatch(/^\d{3} \d{3}$/);
+    const rawPairingCode = pairing.body.code.replace(" ", "");
+    const ttl = Date.parse(pairing.body.expiresAt) - Date.now();
+    expect(ttl).toBeGreaterThan(9 * 60 * 1000);
+    expect(ttl).toBeLessThanOrEqual(10 * 60 * 1000);
+    const pairingRow = (await pool.query("SELECT code_hash FROM rewards_test_pairings WHERE id=$1", [pairing.body.id])).rows[0];
+    expect(pairingRow.code_hash).toBe(pairingDigest(rawPairingCode));
+    expect(pairingRow.code_hash).not.toBe(createHash("sha256").update(rawPairingCode).digest("hex"));
     const [first, replay] = await Promise.all([
       request(app).post(route + "/pair").send({ code: pairing.body.code, deviceName: "Synthetic tablet" }),
       request(app).post(route + "/pair").send({ code: pairing.body.code, deviceName: "Synthetic tablet" }),
@@ -319,6 +328,63 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
     await request(app).get(route + "/status").set("Authorization", "Bearer " + deviceToken).expect(401);
     await request(app).get("/api/staff/me").set("Authorization", "Bearer " + deviceToken).expect(401);
     expect((await pool.query("SELECT count(*) AS n FROM members")).rows[0].n).toEqual(before);
+  });
+
+  it("accepts leading zeros with or without a space and preserves unexpired legacy codes", async () => {
+    await provision();
+    const ws = (await pool.query("SELECT id FROM rewards_test_workspaces WHERE key=$1", [WORKSPACE_KEY])).rows[0];
+    const seedCode = async (code: string, codeHash: string) => {
+      await pool.query(`INSERT INTO rewards_test_pairings(workspace_id,code_hash,name,created_by,device_minutes,expires_at)
+        VALUES($1,$2,'Synthetic compatibility test',$3,60,now()+interval '10 minutes')`,
+        [ws.id, codeHash, fixture.owner.id]);
+      return request(app).post(route + "/pair").send({ code, deviceName: "Synthetic compatibility device" }).expect(201);
+    };
+
+    const spaced = await seedCode("000 042", pairingDigest("000042"));
+    const unspaced = await seedCode("000043", pairingDigest("000043"));
+    const legacyCode = "0123456789ABCDEF01234567";
+    const legacy = await seedCode(legacyCode, digest(legacyCode));
+    expect(spaced.body.deviceToken).toMatch(/^rtest_[A-Za-z0-9_-]{43}$/);
+    expect(unspaced.body.deviceToken).toMatch(/^rtest_[A-Za-z0-9_-]{43}$/);
+    expect(legacy.body.deviceToken).toMatch(/^rtest_[A-Za-z0-9_-]{43}$/);
+  });
+
+  it("rejects an expired six-digit code", async () => {
+    await provision();
+    const pairing = await platform.post(adminRoute + "/pairings").set("Origin", sandboxOrigin())
+      .send({ name: "Synthetic expiring device", lifetimeMinutes: 60 }).expect(201);
+    await pool.query("UPDATE rewards_test_pairings SET expires_at=now()-interval '1 second' WHERE id=$1", [pairing.body.id]);
+    const response = await request(app).post(route + "/pair").send({
+      code: pairing.body.code.replace(" ", ""), deviceName: "Synthetic expired device",
+    }).expect(401);
+    expect(response.body.error).toBe("PAIRING_INVALID");
+  });
+
+  it("retries generated code collisions and keeps active codes unique", async () => {
+    await provision();
+    const candidates = ["000123", "000123", "000124"];
+    let generated = 0;
+    const nextCandidate = () => candidates[generated++] ?? "000125";
+    const first = await createPairing("Synthetic collision one", 60, fixture.owner.id, nextCandidate);
+    const second = await createPairing("Synthetic collision two", 60, fixture.owner.id, nextCandidate);
+    expect(first.code).toBe("000 123");
+    expect(second.code).toBe("000 124");
+    expect(generated).toBe(3);
+    const active = await pool.query(`SELECT count(*)::int AS total,count(DISTINCT code_hash)::int AS unique_codes
+      FROM rewards_test_pairings WHERE consumed_at IS NULL AND expires_at>now()`);
+    expect(active.rows[0]).toEqual({ total: 2, unique_codes: 2 });
+  });
+
+  it("limits failed short-code guesses per IP and across the workspace", async () => {
+    await provision();
+    const attempt = (ip: string) => request(app).post(route + "/pair")
+      .set("X-Forwarded-For", ip).send({ code: "000000", deviceName: "Synthetic guess" });
+
+    for (let i = 0; i < 5; i++) await attempt("198.51.100.1").expect(401);
+    await attempt("198.51.100.1").expect(429);
+    for (let i = 0; i < 25; i++) await attempt(`198.51.100.${10 + i}`).expect(401);
+    const globallyLimited = await attempt("198.51.100.50").expect(429);
+    expect(globallyLimited.body.error).toBe("TEST_RATE_LIMITED");
   });
 
   it("confirms Square balances, executes a sandbox purchase and reward redemption, and shares the order", async () => {

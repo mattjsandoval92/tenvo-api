@@ -250,7 +250,7 @@ export function RewardsTestPanel() {
       </Card>
 
       <Card>
-        <CardHeader><div><CardTitle>Paired test devices</CardTitle><CardDescription>Codes are one-time and expire. They are not permanent credentials.</CardDescription></div></CardHeader>
+        <CardHeader><div><CardTitle>Paired test devices</CardTitle><CardDescription>Pairing codes contain six digits, work once, and expire after 10 minutes. Enter the code with or without its space.</CardDescription></div></CardHeader>
         <CardContent>
           <form className="rt-pair" onSubmit={pair}>
             <div><Label htmlFor="rt-pname">Device name</Label><Input id="rt-pname" value={pairName} onChange={e => setPairName(e.target.value)} maxLength={60} required data-testid="input-device-name" /></div>
@@ -258,7 +258,7 @@ export function RewardsTestPanel() {
             <Button type="submit" disabled={busy === "pair" || !snap.ready} data-testid="button-create-pairing"><KeyRound size={16} />{busy === "pair" ? "Creating" : "Create pairing code"}</Button>
           </form>
           {pairing && <div className="rt-code" role="status" data-testid="text-pairing-code">
-            <small>Shown once. Expires {when(pairing.expiresAt)}. Paired device access lasts {pairing.deviceExpiresInMinutes} minutes.</small>
+            <small>Shown once. Enter with or without the space. Expires {when(pairing.expiresAt)}. Paired device access lasts {pairing.deviceExpiresInMinutes} minutes.</small>
             <strong className="mono">{pairing.code}</strong>
             <Button size="sm" variant="ghost" onClick={() => setPairing(null)} data-testid="button-dismiss-code">Hide code</Button>
           </div>}

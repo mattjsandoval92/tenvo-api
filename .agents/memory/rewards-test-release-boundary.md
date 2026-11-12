@@ -34,3 +34,15 @@ the reserved synthetic phone already mapped in that program.
 
 **How to apply:** Treat the Sandbox account as shared provider state, not as a
 per-deployment resource. Fail closed if the search is incomplete or ambiguous.
+
+Six-digit pairing codes have low entropy and must use a server-keyed HMAC at
+rest, preserving leading zeros in the canonical string. Continue verifying
+unexpired legacy 24-character codes with their original hash format. Keep
+device-token hashing and authorization separate and unchanged.
+
+**Why:** Short codes are easy to enumerate from an unkeyed database hash, while
+existing issued codes and installed device clients must remain compatible.
+
+**How to apply:** Normalize only the new code's optional display space before
+HMAC verification; never parse it as a number or reuse the pairing hash for
+device access tokens.

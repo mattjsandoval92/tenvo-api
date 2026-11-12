@@ -1,10 +1,25 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt } from "node:crypto";
 import { pool, type PoolClient } from "@workspace/db";
 import { configuration, requireConfigured, RewardsTestError } from "./provider";
 import type { RewardsTestDevice, RewardsTestOperation } from "../../shared/rewards-test";
 
 export const WORKSPACE_KEY = "tenvo-synthetic-square-rewards";
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+const pairingPepper = () => process.env.SESSION_SECRET
+  ?? (process.env.NODE_ENV === "production" ? "" : "development-only-session-secret");
+export const pairingDigest = (value: string) => {
+  const secret = pairingPepper();
+  if (!secret) throw new RewardsTestError("PAIRING_UNAVAILABLE", "Pairing is temporarily unavailable.", 503);
+  return createHmac("sha256", secret).update("tenvo-rewards-test-pairing-v1\0").update(value).digest("hex");
+};
+export function normalizePairingCode(value: string): { canonical: string; legacy: boolean } | null {
+  const trimmed = value.trim();
+  if (/^\d{6}$/.test(trimmed)) return { canonical: trimmed, legacy: false };
+  if (/^\d{3} \d{3}$/.test(trimmed)) return { canonical: trimmed.replace(" ", ""), legacy: false };
+  if (/^[A-Fa-f0-9]{24}$/.test(trimmed)) return { canonical: trimmed.toUpperCase(), legacy: true };
+  return null;
+}
+const formatPairingCode = (code: string) => `${code.slice(0, 3)} ${code.slice(3)}`;
 export type Actor = { deviceId: string | null };
 export async function workspace(requireReady = true) {
   const c = requireConfigured();
@@ -39,12 +54,23 @@ export const deviceDto = (row: any): RewardsTestDevice => ({
   id: row.id, name: row.name, expiresAt: new Date(row.expires_at).toISOString(),
   revokedAt: row.revoked_at ? new Date(row.revoked_at).toISOString() : null, createdAt: new Date(row.created_at).toISOString(),
 });
-export async function createPairing(name: string, minutes: number, adminId: string) {
+export async function createPairing(name: string, minutes: number, adminId: string, codeFactory = () =>
+  randomInt(0, 1_000_000).toString().padStart(6, "0")) {
   const ws = await workspace();
-  const code = randomBytes(12).toString("hex").toUpperCase(); // 96-bit, returned once, hashed at rest.
-  const row = (await pool.query(`INSERT INTO rewards_test_pairings(workspace_id,code_hash,name,created_by,device_minutes,expires_at)
-    VALUES($1,$2,$3,$4,$5,now()+interval '10 minutes') RETURNING id,expires_at`, [ws.id, digest(code), name, adminId, minutes])).rows[0];
-  return { id: row.id, code, expiresAt: new Date(row.expires_at).toISOString(), deviceExpiresInMinutes: minutes };
+  for (let attempt = 0; attempt < 32; attempt++) {
+    const code = codeFactory();
+    if (!/^\d{6}$/.test(code))
+      throw new RewardsTestError("PAIRING_CODE_INVALID", "Pairing code generation failed. Try again.", 503);
+    const row = (await pool.query(`INSERT INTO rewards_test_pairings(workspace_id,code_hash,name,created_by,device_minutes,expires_at)
+      VALUES($1,$2,$3,$4,$5,now()+interval '10 minutes')
+      ON CONFLICT (code_hash) DO NOTHING RETURNING id,expires_at`,
+      [ws.id, pairingDigest(code), name, adminId, minutes])).rows[0];
+    if (row) return {
+      id: row.id, code: formatPairingCode(code), expiresAt: new Date(row.expires_at).toISOString(),
+      deviceExpiresInMinutes: minutes,
+    };
+  }
+  throw new RewardsTestError("PAIRING_CODE_UNAVAILABLE", "Could not create a unique pairing code. Try again.", 503);
 }
 export async function throttle(key: string, maximum: number, minutes = 10) {
   const bucket = digest(`${key}:${Math.floor(Date.now() / (minutes * 60000))}`);
@@ -53,12 +79,16 @@ export async function throttle(key: string, maximum: number, minutes = 10) {
   if (count > maximum) throw new RewardsTestError("TEST_RATE_LIMITED", "Too many test requests. Wait before trying again.", 429);
 }
 export async function claimPairing(code: string, name: string) {
+  const normalized = normalizePairingCode(code);
+  if (!normalized)
+    throw new RewardsTestError("PAIRING_INVALID", "Pairing code is expired, used or invalid. Ask a platform administrator for a new code.", 401);
   const ws = await workspace();
+  const codeHash = normalized.legacy ? digest(normalized.canonical) : pairingDigest(normalized.canonical);
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
     const pairing = (await client.query(`SELECT * FROM rewards_test_pairings WHERE code_hash=$1 AND workspace_id=$2
-      AND consumed_at IS NULL AND expires_at>now() FOR UPDATE`, [digest(code.toUpperCase()), ws.id])).rows[0];
+      AND consumed_at IS NULL AND expires_at>now() FOR UPDATE`, [codeHash, ws.id])).rows[0];
     if (!pairing) throw new RewardsTestError("PAIRING_INVALID", "Pairing code is expired, used or invalid. Ask a platform administrator for a new code.", 401);
     const token = "rtest_" + randomBytes(32).toString("base64url");
     const device = (await client.query(`INSERT INTO rewards_test_devices(workspace_id,token_hash,name,expires_at)
