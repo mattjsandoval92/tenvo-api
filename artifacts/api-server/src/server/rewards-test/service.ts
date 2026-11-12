@@ -84,14 +84,35 @@ export async function createSyntheticWorkspace() {
     || ws.location_id !== locationId || ws.program_id !== program.id)
     throw new RewardsTestError("TEST_WORKSPACE_MISMATCH", "The isolated test workspace is bound to a different sandbox merchant or program. No live connection was changed.", 409);
   if (!ws.account_id || !ws.customer_id) {
-    const response = await square("/v2/loyalty/accounts", {
-      loyalty_account: { program_id: ws.program_id, mapping: { phone_number: SYNTHETIC_PHONE } },
-      idempotency_key: operationKey(ws.provision_key, "account"),
+    const search = await square("/v2/loyalty/accounts/search", {
+      query: { mappings: [{ phone_number: SYNTHETIC_PHONE }] },
+      limit: 200,
     });
-    const account = response.loyalty_account;
-    if (!account || account.program_id !== ws.program_id || account.mapping?.phone_number !== SYNTHETIC_PHONE)
-      throw new RewardsTestError("SYNTHETIC_ACCOUNT_CREATE_UNCONFIRMED", "Square did not confirm the reserved synthetic loyalty account.", 502);
-    const accountId = providerId(account.id), customerId = providerId(account.customer_id);
+    if (!Array.isArray(search.loyalty_accounts))
+      throw new RewardsTestError("SYNTHETIC_ACCOUNT_SEARCH_UNCONFIRMED", "Square could not verify the reserved synthetic loyalty account.", 502);
+    const matches = search.loyalty_accounts.filter((account: any) =>
+      account?.program_id === ws.program_id && account?.mapping?.phone_number === SYNTHETIC_PHONE);
+    if (matches.length > 1)
+      throw new RewardsTestError("SYNTHETIC_ACCOUNT_AMBIGUOUS", "More than one matching synthetic loyalty account was found; no account was changed.", 409);
+    if (matches.length === 0 && search.cursor)
+      throw new RewardsTestError("SYNTHETIC_ACCOUNT_SEARCH_INCOMPLETE", "Square returned incomplete results; no synthetic account was created.", 503);
+
+    let accountId: string;
+    let customerId: string;
+    if (matches.length === 1) {
+      accountId = providerId(matches[0].id);
+      customerId = providerId(matches[0].customer_id);
+    } else {
+      const response = await square("/v2/loyalty/accounts", {
+        loyalty_account: { program_id: ws.program_id, mapping: { phone_number: SYNTHETIC_PHONE } },
+        idempotency_key: operationKey(ws.provision_key, "account"),
+      });
+      const account = response.loyalty_account;
+      if (!account || account.program_id !== ws.program_id || account.mapping?.phone_number !== SYNTHETIC_PHONE)
+        throw new RewardsTestError("SYNTHETIC_ACCOUNT_CREATE_UNCONFIRMED", "Square did not confirm the reserved synthetic loyalty account.", 502);
+      accountId = providerId(account.id);
+      customerId = providerId(account.customer_id);
+    }
     const confirmed = accountShape((await square(`/v2/loyalty/accounts/${encodeURIComponent(accountId)}`)).loyalty_account,
       { ...ws, account_id: accountId, customer_id: customerId });
     const updated = await pool.query(`UPDATE rewards_test_workspaces SET account_id=$1,customer_id=$2
