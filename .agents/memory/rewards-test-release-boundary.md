@@ -21,3 +21,16 @@ remain unchanged while testing rewards.
 **How to apply:** Use separately named private sandbox credentials and
 sandbox-only provider hosts; do not activate live rewards or use live seller data
 as fixtures.
+
+Development and production may share one Square Sandbox merchant and loyalty
+program even though each has separate application database rows. Provisioning
+must search the reserved synthetic phone within the verified program, verify a
+single matching account, and reuse it; create only when the search is complete
+and returns no match. Keep creation idempotent so retries can recover safely.
+
+**Why:** The production provision request passed Sandbox preflight but Square
+rejected account creation with `BAD_REQUEST`; a read-only Sandbox search found
+the reserved synthetic phone already mapped in that program.
+
+**How to apply:** Treat the Sandbox account as shared provider state, not as a
+per-deployment resource. Fail closed if the search is incomplete or ambiguous.
