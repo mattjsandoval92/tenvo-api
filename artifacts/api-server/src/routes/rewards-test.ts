@@ -43,7 +43,7 @@ async function adminCall(req: TenantRequest, res: Response, fn: () => Promise<vo
     await fn();
   } catch (error) { failed(req, res, error); }
 }
-admin.use(noStore);
+admin.use(prefix, noStore);
 admin.use(prefix, (req: Request, res: Response, next: () => void) => {
   if (/^Bearer rtest_/.test(req.get("Authorization") ?? "")) {
     res.status(403).json({ error: "TEST_DEVICE_SCOPE_REJECTED", message: "A paired test device cannot act as dashboard staff." });
@@ -88,8 +88,7 @@ admin.post(prefix + "/devices/:id/revoke", (req: TenantRequest, res) => void adm
   res.json(await revokeRewardsTestDevice(id.data));
 }));
 
-device.use(noStore);
-device.use((req: Request, res: Response, next: () => void) => {
+device.use(mobile, noStore, (req: Request, res: Response, next: () => void) => {
   if (req.get("X-Tenant-Id")) {
     res.status(400).json({ error: "CLIENT_TENANT_REJECTED", message: "Test devices cannot select a restaurant or tenant." });
     return;

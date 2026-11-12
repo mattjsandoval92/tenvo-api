@@ -19,6 +19,7 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
   let platform: ReturnType<typeof request.agent>;
   let owner: ReturnType<typeof request.agent>;
   let fixture: Awaited<ReturnType<typeof seedSynthetic>>;
+  let routeRegressionTenantId = "";
   let deviceToken = "";
   let devices: Array<{ deviceId: string; codeHash: string }> = [];
   let currentBalance = 0;
@@ -131,6 +132,10 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
     vi.stubEnv("TENVO_REWARDS_TEST_SQUARE_SANDBOX_LOCATION_ID", locationId);
     vi.stubGlobal("fetch", fetchMock);
     fixture = await seedSynthetic();
+    routeRegressionTenantId = (await pool.query(
+      "INSERT INTO tenants(slug,name,operating_mode) VALUES($1,$2,'club') RETURNING id",
+      ["hammer-burger", "Synthetic Hammer Burger routing regression fixture"],
+    )).rows[0].id;
     const passwordHash = (await pool.query("SELECT password_hash FROM staff_users WHERE id=$1", [fixture.owner.id])).rows[0].password_hash;
     await pool.query("INSERT INTO staff_users(tenant_id,email,name,role,password_hash) VALUES(NULL,$1,'Synthetic platform administrator','platform_admin',$2)",
       [`rewards-admin-${randomUUID()}@example.test`, passwordHash]);
@@ -168,6 +173,37 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
     await provision();
     return pair();
   }
+
+  it("keeps the rewards-test tenant guard scoped across the combined application routes", async () => {
+    const tenantHeader = { "X-Tenant-Id": "hammer-burger" };
+
+    const tenantConfig = await request(app).get("/api/tenant/hammer-burger").set(tenantHeader).expect(200);
+    expect(tenantConfig.body.name).toBe("Synthetic Hammer Burger routing regression fixture");
+    expect(tenantConfig.headers["cache-control"]).toContain("public");
+
+    const memberCatalog = await request(app).get("/api/member/points/catalog").set(tenantHeader).expect(401);
+    expect(memberCatalog.body.error).toBe("MEMBER_AUTH_REQUIRED");
+    expect(memberCatalog.headers["cache-control"]).not.toBe("no-store, private");
+    await request(app).get("/api/club/plans").set(tenantHeader).expect(401);
+    await request(app).get("/api/staff/me").set(tenantHeader).expect(401);
+
+    const signedIn = await owner.get("/api/staff/me").set(tenantHeader).expect(200);
+    expect(signedIn.body.tenantId).toBe(fixture.tenant);
+    const overview = await owner.get("/api/admin/overview").set(tenantHeader).expect(200);
+    expect(overview.body.tenant.name).toBe("Cold Beer Tracker · Synthetic sandbox");
+    const platformTenants = await platform.get("/api/platform/tenants").set(tenantHeader).expect(200);
+    expect(platformTenants.headers["cache-control"]).not.toBe("no-store, private");
+    expect(platformTenants.body.tenants.some((tenant: any) => tenant.id === routeRegressionTenantId)).toBe(true);
+
+    const squareStatus = await owner.get("/api/admin/integrations/square/production").set(tenantHeader).expect(200);
+    expect(squareStatus.body.environment).toBe("production");
+
+    await request(app).get(route + "/status").expect(401).expect(({ body }) => {
+      expect(body.error).toBe("TEST_DEVICE_AUTH_REQUIRED");
+    });
+    const tenantOverride = await request(app).get(route + "/status").set(tenantHeader).expect(400);
+    expect(tenantOverride.body).toMatchObject({ error: "CLIENT_TENANT_REJECTED" });
+  });
 
   it("limits administrator controls to platform admins and never inherits a restaurant tenant", async () => {
     await owner.get(adminRoute).expect(403);
