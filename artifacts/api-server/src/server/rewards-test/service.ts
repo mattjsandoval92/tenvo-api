@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { pool } from "@workspace/db";
 import type { RewardsTestIntent, RewardsTestSnapshot } from "../../shared/rewards-test";
 import { configuration, providerId, requireConfigured, RewardsTestError, square, SYNTHETIC_PHONE, TEST_SOURCE, verifyAccount, verifySandbox } from "./provider";
@@ -20,8 +21,7 @@ async function accountSnapshot(ws: any) {
 async function squareSnapshot(ws: any) {
   const [points, result] = await Promise.all([
     accountSnapshot(ws),
-    square("/v2/loyalty/events/search", { query: { filter: { loyalty_account_filter: { loyalty_account_id: ws.account_id } },
-      sort: { field: "CREATED_AT", order: "DESC" } } }),
+    square("/v2/loyalty/events/search", { query: { filter: { loyalty_account_filter: { loyalty_account_id: ws.account_id } } } }),
   ]);
   const events = Array.isArray(result.events) ? result.events.slice(0, 25) : [];
   return { points, activity: events.map((event: any) => ({
@@ -141,7 +141,7 @@ async function purchaseOrder(client: import("@workspace/db").PoolClient, op: any
   if (op.order_id) return fetchOrder(op.order_id);
   const result = await square("/v2/orders", { order: {
     location_id: ws.location_id, customer_id: ws.customer_id,
-    reference_id: `SYNTHETIC_REWARDS_TEST_${op.id.replaceAll("-", "")}`,
+    reference_id: `RT_${op.id.replaceAll("-", "")}`,
     line_items: [{ name: "SYNTHETIC Tenvo rewards test", quantity: "1",
       base_price_money: { amount: op.amount_cents, currency: "USD" } }],
   }, idempotency_key: operationKey(op.id, "order") });
@@ -156,6 +156,22 @@ async function paymentForOrder(client: import("@workspace/db").PoolClient, op: a
   if (!total || total.currency !== "USD" || !Number.isSafeInteger(total.amount) || total.amount < 0 || total.amount > 10000)
     throw new RewardsTestError("SYNTHETIC_ORDER_AMOUNT_UNSAFE", "Square returned an unsupported synthetic order total. No payment was requested.", 409);
   if (total.amount === 0) {
+    if (order.state === "COMPLETED") {
+      const paymentIds = [...new Set((order.tenders ?? []).map((tender: any) => tender.payment_id).filter((id: unknown) => typeof id === "string"))];
+      if (paymentIds.length === 1) {
+        const paymentId = providerId(paymentIds[0]);
+        const payment = await getOperationPayment(paymentId);
+        if (payment?.status !== "COMPLETED" || payment.order_id !== op.order_id || payment.location_id !== ws.location_id
+          || payment.amount_money?.currency !== "USD")
+          throw new RewardsTestError("SQUARE_PAYMENT_UNCONFIRMED", "Square has not confirmed the payment attached to this synthetic order.", 502);
+        await saveStep(client, op, "payment_id", paymentId);
+        return payment;
+      }
+      // Only a fully discounted redemption may complete without a payment.
+      if (op.kind !== "redeem" || paymentIds.length)
+        throw new RewardsTestError("SQUARE_PAYMENT_UNRESOLVED", "The completed order does not identify one verified payment. Stop and reconcile this operation.", 409);
+      return null;
+    }
     const paid = (await square(`/v2/orders/${encodeURIComponent(op.order_id)}/pay`, {
       idempotency_key: operationKey(op.id, "payzero"), payment_ids: [],
     })).order;
@@ -222,10 +238,17 @@ async function resume(client: import("@workspace/db").PoolClient, row: any): Pro
   let op = (await client.query("SELECT * FROM rewards_test_operations WHERE id=$1 FOR UPDATE", [row.id])).rows[0];
   if (op.state !== "pending") return op;
   if (Date.now() - new Date(op.created_at).getTime() > operationAgeLimitMs || op.attempts >= maxAttempts) {
-    await client.query("UPDATE rewards_test_operations SET state='needs_review',error_code='OPERATION_REVIEW_REQUIRED',updated_at=now() WHERE id=$1", [op.id]);
+    await client.query(`UPDATE rewards_test_operations SET state='needs_review',error_code='OPERATION_REVIEW_REQUIRED',
+      lease_token=NULL,lease_expires_at=NULL,updated_at=now() WHERE id=$1`, [op.id]);
     return (await client.query("SELECT * FROM rewards_test_operations WHERE id=$1", [op.id])).rows[0];
   }
-  await client.query("UPDATE rewards_test_operations SET attempts=attempts+1,updated_at=now() WHERE id=$1", [op.id]);
+  const leaseToken = randomUUID();
+  const claimed = await client.query(`UPDATE rewards_test_operations
+    SET lease_token=$1,lease_expires_at=now()+interval '3 minutes',attempts=attempts+1,updated_at=now()
+    WHERE id=$2 AND state='pending' AND (lease_expires_at IS NULL OR lease_expires_at<=now())
+    RETURNING *`, [leaseToken, op.id]);
+  if (!claimed.rowCount) return (await client.query("SELECT * FROM rewards_test_operations WHERE id=$1", [op.id])).rows[0];
+  op = claimed.rows[0];
   try {
     // The explicit test intent was durably stored before contacting Square.
     // Revoking a device blocks new actions, but does not abandon that saved payment.
@@ -264,9 +287,15 @@ async function resume(client: import("@workspace/db").PoolClient, row: any): Pro
       "SYNTHETIC_ORDER_MISMATCH", "SYNTHETIC_ORDER_AMOUNT_MISMATCH", "SANDBOX_PROGRAM_MISMATCH",
       "SQUARE_REWARD_MISMATCH", "SYNTHETIC_ACCOUNT_MISMATCH",
     ].includes(e.code);
+    const state = review ? "needs_review" : e.definitiveFailure
+      ? current.reward_id || current.payment_id ? "needs_review" : "failed"
+      : "pending";
     await client.query(`UPDATE rewards_test_operations SET state=$1,error_code=$2,updated_at=now(),
       next_attempt_at=now()+interval '30 seconds' WHERE id=$3`,
-      [review ? "needs_review" : "pending", e.code, op.id]);
+      [state, e.code, op.id]);
+  } finally {
+    await client.query(`UPDATE rewards_test_operations SET lease_token=NULL,lease_expires_at=NULL,updated_at=now()
+      WHERE id=$1 AND lease_token=$2`, [op.id, leaseToken]);
   }
   return (await client.query("SELECT * FROM rewards_test_operations WHERE id=$1", [op.id])).rows[0];
 }

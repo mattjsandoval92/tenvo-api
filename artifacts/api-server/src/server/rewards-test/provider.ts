@@ -3,7 +3,7 @@ export const SANDBOX_HOST = "https://connect.squareupsandbox.com";
 export const SYNTHETIC_PHONE = "+12025550184"; // NANPA-reserved fictional 202-555-01xx.
 export const TEST_SOURCE = "cnon:card-nonce-ok";
 export class RewardsTestError extends Error {
-  constructor(readonly code: string, message: string, readonly status = 503) { super(message); }
+  constructor(readonly code: string, message: string, readonly status = 503, readonly definitiveFailure = false) { super(message); }
 }
 export function configuration() {
   const names = ["TENVO_REWARDS_TEST_SQUARE_SANDBOX_ACCESS_TOKEN", "TENVO_REWARDS_TEST_SQUARE_SANDBOX_MERCHANT_ID", "TENVO_REWARDS_TEST_SQUARE_SANDBOX_LOCATION_ID"];
@@ -37,10 +37,12 @@ export async function square(path: string, body?: unknown): Promise<any> {
   const data: any = await response.json().catch(() => ({}));
   if (!response.ok || data.errors?.length) {
     const auth = response.status === 401 || response.status === 403;
+    const definitiveFailure = response.status >= 400 && response.status < 500
+      && ![408, 425, 429].includes(response.status);
     // Never relay Square response bodies, customer details, headers or credentials.
     throw new RewardsTestError(auth ? "SANDBOX_CREDENTIAL_REJECTED" : "SQUARE_REQUEST_REJECTED",
       auth ? "Square sandbox rejected the dedicated credential. Production credentials are not accepted." :
-        "Square did not confirm this sandbox action. Check setup, balance and tier eligibility; keep the same operation ID.", auth ? 503 : 502);
+        "Square did not confirm this sandbox action. Check setup, balance and tier eligibility; keep the same operation ID.", auth ? 503 : 502, definitiveFailure && !auth);
   }
   return data;
 }

@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, integer, boolean, timestamp, uniqueIndex, check } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, integer, boolean, timestamp, uniqueIndex, index, check } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
 // Deliberately NOT a normal tenant/member workspace: test credentials cannot become staff/member sessions.
@@ -32,6 +32,7 @@ export const rewardsTestOperations = pgTable("rewards_test_operations", {
   orderId: text("order_id"), paymentId: text("payment_id"), rewardId: text("reward_id"),
   earnConfirmed: boolean("earn_confirmed").notNull().default(false),
   errorCode: text("error_code"), attempts: integer("attempts").notNull().default(0),
+  leaseToken: uuid("lease_token"), leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
   nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(), updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, t => [
@@ -39,6 +40,7 @@ export const rewardsTestOperations = pgTable("rewards_test_operations", {
   check("rewards_test_operation_kind", sql`${t.kind} IN ('purchase','redeem')`),
   check("rewards_test_operation_state", sql`${t.state} IN ('pending','confirmed','failed','needs_review')`),
   check("rewards_test_operation_amount", sql`${t.amountCents} BETWEEN 100 AND 10000`),
+  index("rewards_test_pending_due").on(t.workspaceId, t.nextAttemptAt).where(sql`${t.state} = 'pending'`),
 ]);
 export const rewardsTestThrottle = pgTable("rewards_test_throttle", {
   bucket: text("bucket").primaryKey(), count: integer("count").notNull(), expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),

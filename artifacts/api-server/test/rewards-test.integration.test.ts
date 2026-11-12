@@ -52,6 +52,8 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
     if (url.pathname === "/v2/loyalty/events/search")
       return new Response(JSON.stringify({ events: pointsEvents }));
     if (url.pathname === "/v2/orders" && init.method === "POST") {
+      if (typeof payload.order.reference_id !== "string" || payload.order.reference_id.length > 40)
+        return new Response(JSON.stringify({ errors: [{ code: "BAD_REQUEST", field: "order.reference_id" }] }), { status: 400 });
       const id = "synthetic-order-" + randomUUID();
       const amount = payload.order.line_items[0].base_price_money.amount;
       const order = { id, location_id: locationId, customer_id: customerId, state: "OPEN",
@@ -102,6 +104,7 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
         payment = { id: "synthetic-payment-" + randomUUID(), order_id: order.id, location_id: locationId,
           status: "COMPLETED", amount_money: payload.amount_money };
         paymentKeys.set(payload.idempotency_key, payment); payments.set(payment.id, payment);
+        order.tenders = [{ payment_id: payment.id }];
         order.state = "COMPLETED"; order.net_amount_due_money.amount = 0;
         for (const reward of rewards.values()) if (reward.order_id === order.id) reward.status = "REDEEMED";
       }
@@ -240,7 +243,7 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
     expect((await pool.query("SELECT count(*) AS n FROM memberships")).rows[0].n).toEqual(unchanged.memberships);
   });
 
-  it("returns 202 when Square's payment response is lost and retries the same idempotent charge", async () => {
+  it("returns 202 when Square's payment response is lost and reconciles the already-paid order", async () => {
     const paired = await createDevice();
     const requestId = randomUUID();
     loseNextPaymentResponse = true;
@@ -249,15 +252,27 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
       .send(intent).expect(202);
     expect(pending.body.operation).toMatchObject({ requestId, state: "pending", synthetic: true });
     expect(pending.body.operation.paymentId).toBeNull();
+    const leaseToken = randomUUID();
+    await pool.query(`UPDATE rewards_test_operations SET lease_token=$1,lease_expires_at=now()+interval '3 minutes'
+      WHERE id=$2`, [leaseToken, pending.body.operation.id]);
+    const beforeBusyRetry = fetchMock.mock.calls.length;
+    const busy = await request(app).post(route + "/operations/" + pending.body.operation.id + "/retry")
+      .set("Authorization", "Bearer " + paired.deviceToken).send({}).expect(202);
+    expect(busy.body.operation).toMatchObject({ id: pending.body.operation.id, state: "pending" });
+    expect(fetchMock.mock.calls).toHaveLength(beforeBusyRetry);
+    await pool.query("UPDATE rewards_test_operations SET lease_expires_at=now()-interval '1 second' WHERE id=$1", [pending.body.operation.id]);
     const retry = await request(app).post(route + "/operations/" + pending.body.operation.id + "/retry")
       .set("Authorization", "Bearer " + paired.deviceToken).send({});
     expect(`${retry.body.operation.state}:${retry.body.operation.errorCode}`).toBe("confirmed:null");
     expect(retry.body.operation).toMatchObject({ id: pending.body.operation.id, requestId, state: "confirmed" });
-    expect(paymentCreateCount).toBe(2);
-    expect(paymentKeys.size).toBe(1); // Both provider attempts carry the same persisted idempotency key.
+    expect(paymentCreateCount).toBe(1); // Reconcile Square's confirmed order tender; never issue a second charge.
+    expect(paymentKeys.size).toBe(1);
     const paymentRequests = fetchMock.mock.calls.filter(c => new URL(String(c[0])).pathname === "/v2/payments");
-    expect(paymentRequests.map(c => JSON.parse(String(c[1]?.body)).idempotency_key)).toHaveLength(2);
-    expect(new Set(paymentRequests.map(c => JSON.parse(String(c[1]?.body)).idempotency_key)).size).toBe(1);
+    expect(paymentRequests).toHaveLength(1);
+    expect(JSON.parse(String(paymentRequests[0][1]?.body)).idempotency_key)
+      .toBe(`rt_${pending.body.operation.id.replaceAll("-", "")}_payment`);
+    const persisted = (await pool.query("SELECT lease_token,lease_expires_at FROM rewards_test_operations WHERE id=$1", [pending.body.operation.id])).rows[0];
+    expect(persisted).toMatchObject({ lease_token: null, lease_expires_at: null });
   });
 
   it("rejects real-customer fields, client-selected tenants, and source IDs", async () => {
