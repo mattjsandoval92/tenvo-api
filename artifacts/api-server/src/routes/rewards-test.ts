@@ -24,7 +24,11 @@ const body = (schema: z.ZodTypeAny, req: Request, res: Response): any => {
 const failed = (req: TenantRequest, res: Response, error: unknown) => {
   const known = error instanceof RewardsTestError;
   const code = known ? error.code : "TEST_SERVICE_UNAVAILABLE";
-  req.log.warn({ operation: "rewards_test_request", reason: code }, "Synthetic rewards test request did not complete");
+  req.log.warn({
+    operation: "rewards_test_request",
+    reason: code,
+    ...(known && error.providerDiagnostic ? { provider: error.providerDiagnostic } : {}),
+  }, "Synthetic rewards test request did not complete");
   res.status(known ? error.status : 503).json({
     error: code,
     message: known ? error.message : "The synthetic rewards test service could not verify this request. Retry the same operation or check service setup.",

@@ -2,8 +2,38 @@
 export const SANDBOX_HOST = "https://connect.squareupsandbox.com";
 export const SYNTHETIC_PHONE = "+12025550184"; // NANPA-reserved fictional 202-555-01xx.
 export const TEST_SOURCE = "cnon:card-nonce-ok";
+export type ProviderDiagnostic = {
+  endpoint: string;
+  method: "GET" | "POST";
+  httpStatus: number;
+  errorCount: number;
+  errors: Array<{ category: string | null; code: string | null; field: string | null }>;
+};
 export class RewardsTestError extends Error {
-  constructor(readonly code: string, message: string, readonly status = 503, readonly definitiveFailure = false) { super(message); }
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly status = 503,
+    readonly definitiveFailure = false,
+    readonly providerDiagnostic?: ProviderDiagnostic,
+  ) { super(message); }
+}
+const providerEnum = (value: unknown) =>
+  typeof value === "string" && /^[A-Z0-9_]{1,64}$/.test(value) ? value : null;
+const providerField = (value: unknown) =>
+  typeof value === "string" && /^[A-Za-z][A-Za-z0-9_.[\]-]{0,127}$/.test(value) ? value : null;
+function safeEndpoint(path: string) {
+  if ([
+    "/v2/merchants/me", "/v2/locations", "/v2/loyalty/programs/main",
+    "/v2/loyalty/accounts", "/v2/loyalty/accounts/search", "/v2/loyalty/events/search",
+    "/v2/loyalty/rewards", "/v2/orders", "/v2/payments",
+  ].includes(path)) return path;
+  if (/^\/v2\/loyalty\/accounts\/[^/]+\/accumulate$/.test(path)) return "/v2/loyalty/accounts/{id}/accumulate";
+  if (/^\/v2\/loyalty\/accounts\/[^/]+$/.test(path)) return "/v2/loyalty/accounts/{id}";
+  if (/^\/v2\/loyalty\/rewards\/[^/]+$/.test(path)) return "/v2/loyalty/rewards/{id}";
+  if (/^\/v2\/orders\/[^/]+$/.test(path)) return "/v2/orders/{id}";
+  if (/^\/v2\/payments\/[^/]+$/.test(path)) return "/v2/payments/{id}";
+  return "/v2/[redacted]";
 }
 export function configuration() {
   const names = ["TENVO_REWARDS_TEST_SQUARE_SANDBOX_ACCESS_TOKEN", "TENVO_REWARDS_TEST_SQUARE_SANDBOX_MERCHANT_ID", "TENVO_REWARDS_TEST_SQUARE_SANDBOX_LOCATION_ID"];
@@ -39,10 +69,23 @@ export async function square(path: string, body?: unknown): Promise<any> {
     const auth = response.status === 401 || response.status === 403;
     const definitiveFailure = response.status >= 400 && response.status < 500
       && ![408, 425, 429].includes(response.status);
+    const providerErrors = Array.isArray(data.errors) ? data.errors : [];
+    const providerDiagnostic: ProviderDiagnostic = {
+      endpoint: safeEndpoint(path),
+      method: body === undefined ? "GET" : "POST",
+      httpStatus: response.status,
+      errorCount: providerErrors.length,
+      errors: providerErrors.slice(0, 3).map((error: any) => ({
+        category: providerEnum(error?.category),
+        code: providerEnum(error?.code),
+        field: providerField(error?.field),
+      })),
+    };
     // Never relay Square response bodies, customer details, headers or credentials.
     throw new RewardsTestError(auth ? "SANDBOX_CREDENTIAL_REJECTED" : "SQUARE_REQUEST_REJECTED",
       auth ? "Square sandbox rejected the dedicated credential. Production credentials are not accepted." :
-        "Square did not confirm this sandbox action. Check setup, balance and tier eligibility; keep the same operation ID.", auth ? 503 : 502, definitiveFailure && !auth);
+        "Square did not confirm this sandbox action. Check setup, balance and tier eligibility; keep the same operation ID.",
+      auth ? 503 : 502, definitiveFailure && !auth, providerDiagnostic);
   }
   return data;
 }

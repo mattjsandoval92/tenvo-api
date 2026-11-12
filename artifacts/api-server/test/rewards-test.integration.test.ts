@@ -33,6 +33,8 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
   let pointsEvents: any[] = [];
   let loseNextPaymentResponse = false;
   let rejectNextOrder = false;
+  let rejectNextAccount = false;
+  const accountCreationKeys: string[] = [];
   let paymentCreateCount = 0;
   const fetchMock = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(String(input));
@@ -45,9 +47,20 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
       reward_tiers: [{ id: tierId, name: "10% off test sale", points: 10 }],
       accrual_rules: [{ accrual_type: "SPEND", points: 1 }],
     } }));
-    if (url.pathname === "/v2/loyalty/accounts" && init.method === "POST")
+    if (url.pathname === "/v2/loyalty/accounts" && init.method === "POST") {
+      accountCreationKeys.push(payload.idempotency_key);
+      if (rejectNextAccount) {
+        rejectNextAccount = false;
+        return new Response(JSON.stringify({ errors: [{
+          category: "INVALID_REQUEST_ERROR",
+          code: "BAD_REQUEST",
+          field: "loyalty_account.mapping.phone_number",
+          detail: "Synthetic response includes a reserved phone and SYNTHETIC_SECRET_SENTINEL; neither may be logged.",
+        }] }), { status: 400 });
+      }
       return new Response(JSON.stringify({ loyalty_account: { id: accountId, program_id: programId,
         customer_id: customerId, mapping: { phone_number: "+12025550184" }, balance: currentBalance, lifetime_points: lifetimePoints } }));
+    }
     if (url.pathname === `/v2/loyalty/accounts/${accountId}` && init.method === "GET")
       return new Response(JSON.stringify({ loyalty_account: { id: accountId, program_id: programId, customer_id: customerId,
         mapping: { phone_number: "+12025550184" }, balance: currentBalance, lifetime_points: lifetimePoints } }));
@@ -149,7 +162,8 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
     await pool.query("TRUNCATE rewards_test_workspaces,rewards_test_throttle CASCADE");
     deviceToken = ""; devices = []; currentBalance = 0; lifetimePoints = 0;
     orders = new Map(); payments = new Map(); rewards = new Map(); paymentKeys = new Map(); rewardKeys = new Map();
-    earnedKeys = new Set(); pointsEvents = []; loseNextPaymentResponse = false; rejectNextOrder = false; paymentCreateCount = 0;
+    earnedKeys = new Set(); pointsEvents = []; loseNextPaymentResponse = false; rejectNextOrder = false;
+    rejectNextAccount = false; accountCreationKeys.length = 0; paymentCreateCount = 0;
     fetchMock.mockClear();
   });
   afterAll(async () => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); await pool.end(); });
@@ -203,6 +217,27 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
     });
     const tenantOverride = await request(app).get(route + "/status").set(tenantHeader).expect(400);
     expect(tenantOverride.body).toMatchObject({ error: "CLIENT_TENANT_REJECTED" });
+  });
+
+  it("logs sanitized Square account rejections and retries with the same synthetic idempotency key", async () => {
+    rejectNextAccount = true;
+    const failedProvision = await platform.post(adminRoute + "/provision")
+      .set("Origin", sandboxOrigin()).send({}).expect(502);
+    expect(failedProvision.body).toMatchObject({ error: "SQUARE_REQUEST_REJECTED" });
+    expect(JSON.stringify(failedProvision.body)).not.toContain("BAD_REQUEST");
+    expect(JSON.stringify(failedProvision.body)).not.toContain("SYNTHETIC_SECRET_SENTINEL");
+
+    const workspace = (await pool.query(
+      "SELECT provision_key,account_id FROM rewards_test_workspaces WHERE key=$1",
+      ["tenvo-synthetic-square-rewards"],
+    )).rows[0];
+    expect(workspace.account_id).toBeNull();
+    const expectedKey = `rt_${String(workspace.provision_key).replaceAll("-", "")}_account`;
+
+    const recovered = await platform.post(adminRoute + "/provision")
+      .set("Origin", sandboxOrigin()).send({}).expect(200);
+    expect(recovered.body.ready).toBe(true);
+    expect(accountCreationKeys).toEqual([expectedKey, expectedKey]);
   });
 
   it("limits administrator controls to platform admins and never inherits a restaurant tenant", async () => {
