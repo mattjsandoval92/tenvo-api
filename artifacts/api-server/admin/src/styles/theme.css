@@ -1,4 +1,5 @@
-@import url("https://api.fontshare.com/v2/css?f[]=switzer@400,500,600,700&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Instrument+Sans:wght@400;500;600;700&display=swap");
+@import "../components/ui/ui.css";
 
 :root {
   --slate-50: #f8fafc; --slate-100: #f1f5f9; --slate-200: #e2e8f0;
@@ -11,7 +12,7 @@
   --destructive: #b3261e; --success: #2e7d5b; --warning: #b8811e;
   --info: #2563a8; --info-secondary: #dbeafe; --info-hover: #1d4f86;
   --offer: #7c3aed; --offer-secondary: #ede9fe; --offer-hover: #6d28d9;
-  font-family: "Switzer", system-ui, sans-serif; color: var(--foreground); background: var(--background);
+  font-family: "Instrument Sans", system-ui, sans-serif; color: var(--foreground); background: var(--background);
 }
 .dark { --background: #000; --foreground: var(--slate-50); --card: var(--slate-950); --secondary: var(--slate-950); --tertiary: var(--slate-900); --muted: var(--slate-400); --border: var(--slate-700); }
 * { box-sizing: border-box; }
@@ -558,3 +559,39 @@ input[aria-invalid=true]{border-color:var(--destructive)}
 .social-badge{font-size:11px;color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:2px 8px;width:fit-content}
 .social-toggle{min-height:44px}
 @media(max-width:560px){.social-conn-actions button,.social-confirm button{flex:1 1 100%}}
+
+/* Design system adoption: grouped navigation, mono metrics, consistent focus. */
+.metric strong,.stats strong,.points-summary strong,time,code,.events-timezone { font-family: var(--font-mono); font-feature-settings:"tnum" 1; }
+.metric strong { letter-spacing:-.04em; }
+td { font-variant-numeric: tabular-nums; }
+.nav-group { display:grid; gap:3px; }
+.nav-group + .nav-group { margin-top:18px; }
+.nav-group-label { color:#7f8f92; font-size:10px; font-weight:600; letter-spacing:1.5px; text-transform:uppercase; margin:0 13px 6px; }
+.workspace-sidebar nav { display:block; overflow-y:auto; }
+.mobile-workspace-nav { display:none; }
+@media(max-width:560px) {
+  .workspace-sidebar .mobile-workspace-nav { display:grid; gap:5px; padding:5px 10px; font-size:12px; color:#d8e0dd; }
+  .mobile-workspace-nav select { width:100%; min-height:44px; color:#f4f0e7; background:#253b47; border:1px solid #60717b; }
+  .workspace-sidebar nav[aria-label="Workspace"] { display:none; }
+}
+.workspace-sidebar nav button { width:100%; padding:10px 12px; border-radius:10px; position:relative; }
+.workspace-sidebar nav button.active::before { content:""; position:absolute; left:-18px; top:9px; bottom:9px; width:3px; border-radius:0 3px 3px 0; background:#e5a18a; }
+.workspace-sidebar nav button:focus-visible { outline:2px solid #e5a18a; outline-offset:1px; }
+.workspace-sidebar nav button:disabled { cursor:not-allowed; }
+.skip-link { position:absolute; left:12px; top:-60px; z-index:50; padding:10px 14px; border-radius:10px; background:var(--primary); color:var(--background); font-weight:600; }
+.skip-link:focus { top:12px; }
+@media(max-width:900px){ .nav-group-label{display:none} .nav-group+.nav-group{margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.08)} .workspace-sidebar nav button.active::before{left:-10px} }
+@media(max-width:560px){ .workspace-sidebar nav{display:flex;gap:4px} .nav-group{display:flex;gap:4px} .nav-group+.nav-group{margin:0;padding:0;border:0} .workspace-sidebar nav button.active::before{display:none} }
+
+/* Global admin data readability. */
+table th { font-size:11px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; background:var(--secondary); position:sticky; top:0; }
+table td { padding:12px 10px; }
+table tbody tr { transition:background .12s; }
+table tbody tr:hover { background:color-mix(in srgb,var(--accent-soft) 50%,transparent); }
+.table-wrap { border:1px solid var(--border); border-radius:12px; }
+.table-wrap table tbody tr:last-child td { border-bottom:0; }
+.record-list small,.timeline time,.stats strong,.billing-account-grid code,.event-date-rail { font-family:var(--font-mono); font-feature-settings:"tnum" 1; }
+.record-list>button { transition:border-color .15s,background .15s; }
+.record-list>button:hover { border-color:color-mix(in srgb,var(--primary) 35%,var(--border)); }
+.stats span,.metric span { letter-spacing:.02em; }
+@media(prefers-reduced-motion:reduce){ table tbody tr,.record-list>button{transition:none} }

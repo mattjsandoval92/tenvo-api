@@ -5,6 +5,7 @@ import {launchFeaturesRouter} from "./launch-features";
 import staffActivityRouter from "./staff-activity";
 import { Router, type IRouter } from "express";
 import healthRouter from "./health";
+import ownerPaymentsRouter from "./owner-payments";
 import tenantRouter from "./tenant";
 import authRouter from "./auth";
 import membershipRouter from "./membership";
@@ -25,6 +26,7 @@ import cbtRouter from "../cbt/router";
 import squareRouter from "./square";
 
 const router: IRouter = Router();
+router.use(ownerPaymentsRouter);
 router.use(squareRouter);
 router.use("/cbt",cbtRouter);
 
