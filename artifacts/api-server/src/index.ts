@@ -11,6 +11,7 @@ import { seedBaseline } from "./baseline-seed";
 import { ensureSocialSettings } from "./server/social-settings";
 import { synchronizeInstagramConnections } from "./server/instagram-connection";
 import {renewSquareConnections} from "./server/square/connections";
+import { startRewardsTestRecovery } from "./server/rewards-test/service";
 
 const rawPort = process.env["PORT"];
 
@@ -27,6 +28,7 @@ if (Number.isNaN(port) || port <= 0) {
 }
 
 async function start(): Promise<void> {
+ startRewardsTestRecovery();
  await ensureMemberDeletion();
  await ensureMemberReviewLogins();
  startAccountDeletionWorker();

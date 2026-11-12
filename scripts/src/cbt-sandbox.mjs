@@ -52,7 +52,7 @@ async function main(){
     await run("node",["--enable-source-maps","dist/index.mjs"],env,root+"artifacts/api-server");
   }else{
     env.CBT_TEST_DATABASE="true";env.CLUB_TEST_DATABASE="true";
-    const suites=process.argv.includes("--payments-only")?["owner-payments.test.ts","owner-payments.integration.test.ts","payments-format.test.ts","payment-filters.test.ts"]:process.argv.includes("--square-only")?["square.integration.test.ts","square-provider.test.ts","instagram-provider.test.ts"]:process.argv.includes("--cbt-only")?["cbt.integration.test.ts"]:
+    const suites=process.argv.includes("--rewards-only")?["rewards-test.integration.test.ts"]:process.argv.includes("--payments-only")?["owner-payments.test.ts","owner-payments.integration.test.ts","payments-format.test.ts","payment-filters.test.ts"]:process.argv.includes("--square-only")?["square.integration.test.ts","square-provider.test.ts","instagram-provider.test.ts"]:process.argv.includes("--cbt-only")?["cbt.integration.test.ts"]:
       ["cbt.integration.test.ts","entitlements.integration.test.ts","club.integration.test.ts","club-tiers.integration.test.ts","club-owner-stripe-billing.test.ts","club-owner-stripe-billing-route.test.ts","club-plan-readiness.test.ts","phase4.integration.test.ts","../src/routes/launch-features.test.ts"];
     for(const file of suites){
       const source=await readFile(root+"artifacts/api-server/test/"+file,"utf8");
@@ -61,7 +61,7 @@ async function main(){
     await run("pnpm",["exec","vitest","run","--maxWorkers=1",...suites.map(s=>"test/"+s)],env,root+"artifacts/api-server");
     // This legacy constraint suite expects a Hammer member already present.
     // Run it AFTER the tier installer suite, which requires owning the exact slug itself.
-    if(!process.argv.includes("--cbt-only")&&!process.argv.includes("--square-only")&&!process.argv.includes("--payments-only")){
+    if(!process.argv.includes("--cbt-only")&&!process.argv.includes("--square-only")&&!process.argv.includes("--payments-only")&&!process.argv.includes("--rewards-only")){
     const fixture=new Client({connectionString:target.href});await fixture.connect();
     try{
       const hammer=(await fixture.query("INSERT INTO tenants(slug,name,operating_mode) VALUES('hammer-burger','Synthetic Hammer regression fixture','club') ON CONFLICT(slug) DO UPDATE SET name=excluded.name RETURNING id")).rows[0].id;

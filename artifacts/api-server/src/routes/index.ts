@@ -24,10 +24,13 @@ import ownerStripeBillingRouter from "./owner-stripe-billing";
 import adminSocialsRouter from "./admin-socials";
 import cbtRouter from "../cbt/router";
 import squareRouter from "./square";
+import { rewardsTestAdminRouter, rewardsTestDeviceRouter } from "./rewards-test";
 
 const router: IRouter = Router();
 router.use(ownerPaymentsRouter);
 router.use(squareRouter);
+router.use(rewardsTestAdminRouter);
+router.use(rewardsTestDeviceRouter);
 router.use("/cbt",cbtRouter);
 
 router.use(launchFeaturesRouter);

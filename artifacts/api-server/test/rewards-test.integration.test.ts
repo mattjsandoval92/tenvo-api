@@ -1,0 +1,276 @@
+import { createHash, randomUUID } from "node:crypto";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import request from "supertest";
+import { pool } from "@workspace/db";
+import app from "../src/app";
+import { baseUrls } from "../src/config/base-urls";
+import { seedSynthetic } from "../src/cbt/synthetic";
+
+describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square rewards sandbox isolation (disposable database only)", () => {
+  const route = "/api/rewards-test/v1";
+  const adminRoute = "/api/admin/rewards-test";
+  const merchantId = "synthetic-sandbox-merchant";
+  const locationId = "synthetic-sandbox-location";
+  const programId = "synthetic-sandbox-program";
+  const tierId = "synthetic-sandbox-tier";
+  const accountId = "synthetic-loyalty-account";
+  const customerId = "synthetic-customer";
+  const sandboxOrigin = "http://127.0.0.1";
+  let platform: ReturnType<typeof request.agent>;
+  let owner: ReturnType<typeof request.agent>;
+  let fixture: Awaited<ReturnType<typeof seedSynthetic>>;
+  let deviceToken = "";
+  let devices: Array<{ deviceId: string; codeHash: string }> = [];
+  let currentBalance = 0;
+  let lifetimePoints = 0;
+  let orders = new Map<string, any>();
+  let payments = new Map<string, any>();
+  let rewards = new Map<string, any>();
+  let paymentKeys = new Map<string, any>();
+  let rewardKeys = new Map<string, any>();
+  let earnedKeys = new Set<string>();
+  let pointsEvents: any[] = [];
+  let loseNextPaymentResponse = false;
+  let paymentCreateCount = 0;
+  const fetchMock = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = new URL(String(input));
+    if (url.origin !== "https://connect.squareupsandbox.com") throw new Error("Only the fixed Square sandbox host is allowed.");
+    const payload = typeof init.body === "string" ? JSON.parse(init.body) : {};
+    if (url.pathname === "/v2/merchants/me") return new Response(JSON.stringify({ merchant: { id: merchantId } }));
+    if (url.pathname === "/v2/locations") return new Response(JSON.stringify({ locations: [{ id: locationId, merchant_id: merchantId, status: "ACTIVE", currency: "USD" }] }));
+    if (url.pathname === "/v2/loyalty/programs/main") return new Response(JSON.stringify({ program: {
+      id: programId, status: "ACTIVE", location_ids: [locationId],
+      reward_tiers: [{ id: tierId, name: "10% off test sale", points: 10 }],
+      accrual_rules: [{ accrual_type: "SPEND", points: 1 }],
+    } }));
+    if (url.pathname === "/v2/loyalty/accounts" && init.method === "POST")
+      return new Response(JSON.stringify({ loyalty_account: { id: accountId, program_id: programId,
+        customer_id: customerId, mapping: { phone_number: "+12025550184" }, balance: currentBalance, lifetime_points: lifetimePoints } }));
+    if (url.pathname === `/v2/loyalty/accounts/${accountId}` && init.method === "GET")
+      return new Response(JSON.stringify({ loyalty_account: { id: accountId, program_id: programId, customer_id: customerId,
+        mapping: { phone_number: "+12025550184" }, balance: currentBalance, lifetime_points: lifetimePoints } }));
+    if (url.pathname === "/v2/loyalty/events/search")
+      return new Response(JSON.stringify({ events: pointsEvents }));
+    if (url.pathname === "/v2/orders" && init.method === "POST") {
+      const id = "synthetic-order-" + randomUUID();
+      const amount = payload.order.line_items[0].base_price_money.amount;
+      const order = { id, location_id: locationId, customer_id: customerId, state: "OPEN",
+        total_money: { amount, currency: "USD" }, net_amount_due_money: { amount, currency: "USD" } };
+      orders.set(id, order);
+      return new Response(JSON.stringify({ order }));
+    }
+    const rewardMatch = url.pathname.match(/^\/v2\/loyalty\/rewards\/([A-Za-z0-9_-]+)$/);
+    if (rewardMatch && init.method === "GET")
+      return new Response(JSON.stringify({ reward: rewards.get(rewardMatch[1]) }));
+    const accountEarn = url.pathname.match(/^\/v2\/loyalty\/accounts\/([A-Za-z0-9_-]+)\/accumulate$/);
+    if (accountEarn && init.method === "POST") {
+      const key = payload.idempotency_key;
+      let events = pointsEvents.filter(e => e.idempotency_key === key);
+      if (!earnedKeys.has(key)) {
+        earnedKeys.add(key);
+        const order = orders.get(payload.accumulate_points.order_id);
+        const points = Math.floor((order.total_money.amount * (order.total_money.currency === "USD" ? 1 : 0)) / 100);
+        if (points > 0) { currentBalance += points; lifetimePoints += points; }
+        events = points > 0 ? [{ id: "synthetic-event-" + randomUUID(), type: "ACCUMULATE_POINTS",
+          accumulate_points: { points }, created_at: new Date().toISOString(), idempotency_key: key }] : [];
+        pointsEvents.push(...events);
+      }
+      return new Response(JSON.stringify({ events }));
+    }
+    if (url.pathname === "/v2/loyalty/rewards" && init.method === "POST") {
+      const key = payload.idempotency_key;
+      let reward = rewardKeys.get(key);
+      if (!reward) {
+        const order = orders.get(payload.reward.order_id);
+        const discount = Math.floor(order.total_money.amount / 10);
+        order.total_money.amount -= discount;
+        order.net_amount_due_money.amount -= discount;
+        reward = { id: "synthetic-reward-" + randomUUID(), loyalty_account_id: accountId,
+          order_id: order.id, reward_tier_id: tierId, status: "ISSUED" };
+        rewardKeys.set(key, reward); rewards.set(reward.id, reward);
+        currentBalance -= 10;
+      }
+      return new Response(JSON.stringify({ reward }));
+    }
+    if (url.pathname === "/v2/payments" && init.method === "POST") {
+      paymentCreateCount++;
+      let payment = paymentKeys.get(payload.idempotency_key);
+      if (!payment) {
+        const order = orders.get(payload.order_id);
+        if (!order || payload.source_id !== "cnon:card-nonce-ok" || payload.location_id !== locationId
+          || payload.amount_money.amount !== order.net_amount_due_money.amount) throw new Error("Sandbox payment does not match the saved synthetic order.");
+        payment = { id: "synthetic-payment-" + randomUUID(), order_id: order.id, location_id: locationId,
+          status: "COMPLETED", amount_money: payload.amount_money };
+        paymentKeys.set(payload.idempotency_key, payment); payments.set(payment.id, payment);
+        order.state = "COMPLETED"; order.net_amount_due_money.amount = 0;
+        for (const reward of rewards.values()) if (reward.order_id === order.id) reward.status = "REDEEMED";
+      }
+      if (loseNextPaymentResponse) { loseNextPaymentResponse = false; throw new Error("SYNTHETIC_LOST_PROVIDER_RESPONSE"); }
+      return new Response(JSON.stringify({ payment }));
+    }
+    const orderMatch = url.pathname.match(/^\/v2\/orders\/([A-Za-z0-9_-]+)$/);
+    if (orderMatch && init.method === "GET") return new Response(JSON.stringify({ order: orders.get(orderMatch[1]) }));
+    const paymentMatch = url.pathname.match(/^\/v2\/payments\/([A-Za-z0-9_-]+)$/);
+    if (paymentMatch && init.method === "GET") return new Response(JSON.stringify({ payment: payments.get(paymentMatch[1]) }));
+    throw new Error(`Unexpected mocked sandbox endpoint ${url.pathname}.`);
+  });
+  beforeAll(async () => {
+    if (!/^tenvo_cbt_test_[a-f0-9]{32}$/.test(new URL(process.env.DATABASE_URL!).pathname.slice(1)))
+      throw new Error("A disposable rewards-test database is required.");
+    vi.stubEnv("TENVO_REWARDS_TEST_ENABLED", "true");
+    vi.stubEnv("TENVO_REWARDS_TEST_SQUARE_SANDBOX_ACCESS_TOKEN", "unit-only-synthetic-sandbox-token");
+    vi.stubEnv("TENVO_REWARDS_TEST_SQUARE_SANDBOX_MERCHANT_ID", merchantId);
+    vi.stubEnv("TENVO_REWARDS_TEST_SQUARE_SANDBOX_LOCATION_ID", locationId);
+    vi.stubGlobal("fetch", fetchMock);
+    fixture = await seedSynthetic();
+    const passwordHash = (await pool.query("SELECT password_hash FROM staff_users WHERE id=$1", [fixture.owner.id])).rows[0].password_hash;
+    await pool.query("INSERT INTO staff_users(tenant_id,email,name,role,password_hash) VALUES(NULL,$1,'Synthetic platform administrator','platform_admin',$2)",
+      [`rewards-admin-${randomUUID()}@example.test`, passwordHash]);
+    const emails = (await pool.query("SELECT email FROM staff_users WHERE role='platform_admin' AND tenant_id IS NULL")).rows;
+    platform = request.agent(app); owner = request.agent(app);
+    const platformEmail = emails.find(r => String(r.email).startsWith("rewards-admin-"))!.email;
+    await platform.post("/api/staff/login").send({ email: platformEmail, password: "Synthetic-Cold-Beer-Only-2026" }).expect(200);
+    await owner.post("/api/staff/login").send({ email: "cbt-owner@example.test", password: "Synthetic-Cold-Beer-Only-2026" }).expect(200);
+  });
+  beforeEach(async () => {
+    await pool.query("TRUNCATE rewards_test_workspaces,rewards_test_throttle CASCADE");
+    deviceToken = ""; devices = []; currentBalance = 0; lifetimePoints = 0;
+    orders = new Map(); payments = new Map(); rewards = new Map(); paymentKeys = new Map(); rewardKeys = new Map();
+    earnedKeys = new Set(); pointsEvents = []; loseNextPaymentResponse = false; paymentCreateCount = 0;
+    fetchMock.mockClear();
+  });
+  afterAll(async () => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); await pool.end(); });
+
+  async function provision() {
+    const r = await platform.post(adminRoute + "/provision").set("Origin", sandboxOrigin).send({}).expect(200);
+    expect(r.body.ready).toBe(true);
+    expect(r.body.points).toEqual({ available: 0, lifetime: 0, customerLabel: "Synthetic rewards tester" });
+    return r.body;
+  }
+  async function pair() {
+    const pairing = await platform.post(adminRoute + "/pairings").set("Origin", sandboxOrigin)
+      .send({ name: "Synthetic test phone", lifetimeMinutes: 60 }).expect(201);
+    const response = await request(app).post(route + "/pair").send({ code: pairing.body.code, deviceName: "Synthetic test phone" }).expect(201);
+    deviceToken = response.body.deviceToken;
+    devices.push({ deviceId: response.body.deviceId,
+      codeHash: createHash("sha256").update(deviceToken).digest("hex") });
+    return response.body;
+  }
+  async function createDevice() {
+    await provision();
+    return pair();
+  }
+
+  it("limits administrator controls to platform admins and never inherits a restaurant tenant", async () => {
+    await owner.get(adminRoute).expect(403);
+    await request(app).get(adminRoute).expect(401);
+    const setup = await platform.get(adminRoute).expect(200);
+    expect(setup.body).toMatchObject({ enabled: true, configured: true, ready: false, storageReady: true,
+      workspace: null, points: null, tiers: [], activity: [], operations: [], setupNeeded: ["synthetic_workspace_not_provisioned"] });
+    expect(fetchMock).not.toHaveBeenCalled();
+    await provision();
+    expect(fetchMock.mock.calls.every(call => new URL(String(call[0])).origin === "https://connect.squareupsandbox.com")).toBe(true);
+    await platform.get(adminRoute + "?tenantId=" + fixture.tenant).expect(400);
+    await platform.post(adminRoute + "/provision").set("Origin", "https://attacker.example").send({}).expect(403);
+    await owner.get(adminRoute).set("Authorization", "Bearer rtest_synthetic-token").expect(403);
+  });
+
+  it("consumes a pairing code once, stores only a token hash, and can revoke a device", async () => {
+    await provision();
+    const before = (await pool.query("SELECT count(*) AS n FROM members")).rows[0].n;
+    const pairing = await platform.post(adminRoute + "/pairings").set("Origin", sandboxOrigin)
+      .send({ name: "Synthetic tablet", lifetimeMinutes: 60 }).expect(201);
+    const [first, replay] = await Promise.all([
+      request(app).post(route + "/pair").send({ code: pairing.body.code, deviceName: "Synthetic tablet" }),
+      request(app).post(route + "/pair").send({ code: pairing.body.code, deviceName: "Synthetic tablet" }),
+    ]);
+    expect([first.status, replay.status].sort()).toEqual([201, 401]);
+    const paired = first.status === 201 ? first.body : replay.body;
+    deviceToken = paired.deviceToken;
+    const saved = (await pool.query("SELECT token_hash, name FROM rewards_test_devices WHERE id=$1", [paired.deviceId])).rows[0];
+    expect(saved.token_hash).toBe(createHash("sha256").update(deviceToken).digest("hex"));
+    expect(saved.token_hash).not.toContain(deviceToken);
+    expect(saved.name).toBe("Synthetic tablet");
+    expect(paired).toMatchObject({ scope: "synthetic_rewards_test_only", environment: "sandbox", workspaceId: expect.any(String) });
+    expect(await platform.post(adminRoute + "/devices/" + paired.deviceId + "/revoke").set("Origin", sandboxOrigin).send({}).expect(200).then(r => r.body)).toEqual({ revoked: true });
+    await request(app).get(route + "/status").set("Authorization", "Bearer " + deviceToken).expect(401);
+    await request(app).get("/api/staff/me").set("Authorization", "Bearer " + deviceToken).expect(401);
+    expect((await pool.query("SELECT count(*) AS n FROM members")).rows[0].n).toEqual(before);
+  });
+
+  it("confirms Square balances, executes a sandbox purchase and reward redemption, and shares the order", async () => {
+    const paired = await createDevice();
+    const unchanged = {
+      tenants: (await pool.query("SELECT count(*) AS n FROM tenants")).rows[0].n,
+      members: (await pool.query("SELECT count(*) AS n FROM members")).rows[0].n,
+      memberships: (await pool.query("SELECT count(*) AS n FROM memberships")).rows[0].n,
+    };
+    const snapshot = await request(app).get(route + "/status").set("Authorization", "Bearer " + paired.deviceToken).expect(200);
+    expect(snapshot.headers["cache-control"]).toContain("no-store");
+    expect(snapshot.body).toMatchObject({ ready: true, points: { available: 0, lifetime: 0 }, tiers: [{ id: tierId, points: 10 }] });
+    const purchaseId = randomUUID();
+    const purchase = await request(app).post(route + "/operations").set("Authorization", "Bearer " + paired.deviceToken)
+      .send({ requestId: purchaseId, kind: "purchase", amountCents: 1000, confirmed: true }).expect(200);
+    expect(purchase.body.operation).toMatchObject({ requestId: purchaseId, kind: "purchase", state: "confirmed",
+      synthetic: true, amountCents: 1000, currency: "USD", rewardTierId: null, paymentId: expect.any(String), orderId: expect.any(String) });
+    const order = purchase.body.operation.orderId;
+    expect(orders.get(order).customer_id).toBe(customerId);
+    expect(fetchMock.mock.calls.filter(c => new URL(String(c[0])).pathname === "/v2/payments")
+      .every(c => JSON.parse(String(c[1]?.body)).source_id === "cnon:card-nonce-ok")).toBe(true);
+    const repeated = await request(app).post(route + "/operations").set("Authorization", "Bearer " + paired.deviceToken)
+      .send({ requestId: purchaseId, kind: "purchase", amountCents: 1000, confirmed: true }).expect(200);
+    expect(repeated.body.operation.id).toBe(purchase.body.operation.id);
+    await request(app).post(route + "/operations").set("Authorization", "Bearer " + paired.deviceToken)
+      .send({ requestId: purchaseId, kind: "purchase", amountCents: 1200, confirmed: true }).expect(409);
+
+    const redemptionId = randomUUID();
+    const redemption = await request(app).post(route + "/operations").set("Authorization", "Bearer " + paired.deviceToken)
+      .send({ requestId: redemptionId, kind: "redeem", amountCents: 1000, rewardTierId: tierId, confirmed: true }).expect(200);
+    expect(redemption.body.operation).toMatchObject({ requestId: redemptionId, kind: "redeem", state: "confirmed", orderId: expect.any(String), rewardId: expect.any(String) });
+    expect(orders.get(redemption.body.operation.orderId).total_money.amount).toBe(900);
+    const shared = await request(app).get(route + "/operations/" + purchase.body.operation.id)
+      .set("Authorization", "Bearer " + paired.deviceToken).expect(200);
+    expect(shared.body.operation.orderId).toBe(order);
+    const dashboard = await platform.get(adminRoute).expect(200);
+    expect(dashboard.body.operations.map((o: any) => o.id)).toContain(redemption.body.operation.id);
+    expect(dashboard.body.points).toEqual({ available: 9, lifetime: 19, customerLabel: "Synthetic rewards tester" });
+    expect(dashboard.body.activity.some((e: any) => e.type === "ACCUMULATE_POINTS")).toBe(true);
+    expect((await pool.query("SELECT count(*) AS n FROM tenants")).rows[0].n).toEqual(unchanged.tenants);
+    expect((await pool.query("SELECT count(*) AS n FROM members")).rows[0].n).toEqual(unchanged.members);
+    expect((await pool.query("SELECT count(*) AS n FROM memberships")).rows[0].n).toEqual(unchanged.memberships);
+  });
+
+  it("returns 202 when Square's payment response is lost and retries the same idempotent charge", async () => {
+    const paired = await createDevice();
+    const requestId = randomUUID();
+    loseNextPaymentResponse = true;
+    const intent = { requestId, kind: "purchase", amountCents: 2500, confirmed: true };
+    const pending = await request(app).post(route + "/operations").set("Authorization", "Bearer " + paired.deviceToken)
+      .send(intent).expect(202);
+    expect(pending.body.operation).toMatchObject({ requestId, state: "pending", synthetic: true });
+    expect(pending.body.operation.paymentId).toBeNull();
+    const retry = await request(app).post(route + "/operations/" + pending.body.operation.id + "/retry")
+      .set("Authorization", "Bearer " + paired.deviceToken).send({}).expect(200);
+    expect(retry.body.operation).toMatchObject({ id: pending.body.operation.id, requestId, state: "confirmed" });
+    expect(paymentCreateCount).toBe(2);
+    expect(paymentKeys.size).toBe(1); // Both provider attempts carry the same persisted idempotency key.
+    const paymentRequests = fetchMock.mock.calls.filter(c => new URL(String(c[0])).pathname === "/v2/payments");
+    expect(paymentRequests.map(c => JSON.parse(String(c[1]?.body)).idempotency_key)).toHaveLength(2);
+    expect(new Set(paymentRequests.map(c => JSON.parse(String(c[1]?.body)).idempotency_key)).size).toBe(1);
+  });
+
+  it("rejects real-customer fields, client-selected tenants, and source IDs", async () => {
+    const paired = await createDevice();
+    const auth = { Authorization: "Bearer " + paired.deviceToken };
+    await request(app).get(route + "/status?tenantId=" + fixture.tenant).set(auth).expect(400);
+    await request(app).post(route + "/operations").set(auth).send({
+      requestId: randomUUID(), kind: "purchase", amountCents: 1000, confirmed: true, customerPhone: "+14155550199",
+    }).expect(400);
+    await request(app).post(route + "/operations").set(auth).send({
+      requestId: randomUUID(), kind: "purchase", amountCents: 1000, confirmed: true, sourceId: "real-card",
+    }).expect(400);
+    const disconnected = await request(app).post(route + "/device/disconnect").set(auth).send({}).expect(200);
+    expect(disconnected.body).toEqual({ disconnected: true });
+    await request(app).get(route + "/status").set(auth).expect(401);
+  });
+});

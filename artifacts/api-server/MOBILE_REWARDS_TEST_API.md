@@ -1,0 +1,129 @@
+# Tenvo Square Sandbox synthetic rewards API — mobile contract v1
+
+Use this contract only from beta builds of the **existing** iOS and Android apps. It is a separate synthetic Square Sandbox test service. It is not a membership, production-rewards, restaurant POS, or public-app API.
+
+Every endpoint is mounted on the existing Tenvo API. The preview host is Replit's current application/API origin; published clients must use Tenvo's official API base configured for the build. Do not copy the preview host into a binary. Nothing in this document enables a production Square connection.
+
+## Pair a test device
+
+`POST /api/rewards-test/v1/pair`
+
+JSON request:
+
+```json
+{ "code": "THE_ONE_TIME_CODE", "deviceName": "iPhone 16 beta" }
+```
+
+The platform-admin dashboard displays the pairing code once. It expires after 10 minutes, may be redeemed only once, and creates an opaque device credential with a 15–1440-minute lifetime. Code/device names are labels only; do not send customer names, email addresses, or phone numbers.
+
+Successful pairing (`201 Created`):
+
+```json
+{
+  "deviceToken": "rtest_<one-time-secret>",
+  "deviceId": "dfeef03a-29bd-4a4f-a502-64945d46c0d6",
+  "expiresAt": "2026-11-12T12:00:00.000Z",
+  "scope": "synthetic_rewards_test_only",
+  "workspaceId": "e33bc096-4d85-4a53-b05f-b33fbd4e9c08",
+  "environment": "sandbox"
+}
+```
+
+The credential is returned only once, stored hashed at rest, and cannot be refreshed. Store it only in iOS Keychain or Android Keystore. Never embed it in either app bundle, `Info.plist`, Android resources, source control, analytics, crash reports, or logs. Delete it from secure storage when the tester disconnects. `Authorization: Bearer <deviceToken>` is required for every device endpoint. A device token is not a staff login, membership, Square token, or credential for any other route.
+
+## Read Square-confirmed test state
+
+`GET /api/rewards-test/v1/status`
+
+Example ready response (`200 OK`, all IDs below are synthetic sandbox IDs):
+
+```json
+{
+  "enabled": true,
+  "configured": true,
+  "storageReady": true,
+  "ready": true,
+  "setupNeeded": [],
+  "workspace": {
+    "id": "e33bc096-4d85-4a53-b05f-b33fbd4e9c08",
+    "label": "Synthetic rewards tester",
+    "environment": "sandbox",
+    "merchantId": "SYNTHETIC_SANDBOX_MERCHANT",
+    "locationId": "SYNTHETIC_SANDBOX_LOCATION",
+    "programId": "SYNTHETIC_SANDBOX_PROGRAM"
+  },
+  "points": { "available": 12, "lifetime": 24, "customerLabel": "Synthetic rewards tester" },
+  "tiers": [{ "id": "SYNTHETIC_SANDBOX_TIER", "name": "Example sandbox reward", "points": 10 }],
+  "activity": [{
+    "id": "SYNTHETIC_SANDBOX_EVENT", "type": "ACCUMULATE_POINTS",
+    "points": 12, "createdAt": "2026-11-12T11:00:00.000Z"
+  }],
+  "operations": []
+}
+```
+
+`GET /api/rewards-test/v1/operations` returns `{ "operations": [<operation>] }`; `GET /api/rewards-test/v1/operations/:operationId` returns `{ "operation": <operation> }`. Operation history is shared only by paired devices and the platform-admin dashboard for this single synthetic workspace.
+
+When not ready, the same status fields still appear: `ready` is `false`; `setupNeeded` lists a safe setup code; `workspace` and `points` are `null` when Square cannot confirm them; and `tiers`, `activity`, and `operations` are arrays. Never convert `null`, errors, pending requests, or missing activity into a zero balance or success.
+
+## Request a sandbox purchase or redemption
+
+`POST /api/rewards-test/v1/operations`
+
+All requests require a **new client-generated UUID `requestId`**, explicit `confirmed: true`, and either a purchase:
+
+```json
+{ "requestId": "8708fc45-0f5c-44ef-9030-2fb4b7c81ac1", "kind": "purchase", "amountCents": 1000, "confirmed": true }
+```
+
+or a redemption from one of the Square-returned tiers:
+
+```json
+{
+  "requestId": "8708fc45-0f5c-44ef-9030-2fb4b7c81ac1",
+  "kind": "redeem",
+  "amountCents": 1000,
+  "rewardTierId": "SYNTHETIC_SANDBOX_TIER",
+  "confirmed": true
+}
+```
+
+`amountCents` is an integer from `100` to `10000` ($1.00–$100.00). The device does not supply a card, customer, phone, Square merchant, location, tenant, source ID, host, or raw Square credential. The server uses its dedicated Sandbox-only payment source and its one reserved synthetic tester account. A redemption may reserve Square points until the sandbox order is confirmed.
+
+Every operation has this exact shape:
+
+```json
+{
+  "id": "9cfb497d-3471-47db-897b-4a1c3a38b314",
+  "requestId": "8708fc45-0f5c-44ef-9030-2fb4b7c81ac1",
+  "kind": "purchase",
+  "state": "pending",
+  "synthetic": true,
+  "amountCents": 1000,
+  "currency": "USD",
+  "rewardTierId": null,
+  "orderId": "SYNTHETIC_SANDBOX_ORDER",
+  "paymentId": null,
+  "rewardId": null,
+  "errorCode": "SQUARE_UNCERTAIN",
+  "createdAt": "2026-11-12T11:00:00.000Z",
+  "updatedAt": "2026-11-12T11:00:00.000Z"
+}
+```
+
+The response is `{ "operation": <operation> }`. Status codes:
+
+* `200 OK`: operation state is `confirmed`. Only this combination is success.
+* `202 Accepted`: operation is `pending`; Square has **not** confirmed completion. Show as pending.
+* `409 Conflict`: an operation state is `failed` or `needs_review`; the response includes its full `{ "operation": <operation> }`. A `TEST_OPERATION_UNRESOLVED` error means another operation must be resolved first; the request was not accepted. Do not turn an uncertain result into success or initiate a replacement charge.
+* Other `4xx`/`5xx`: `{ "error": "<safe-code>", "message": "<safe-message>" }`. If the outcome of an already-submitted operation is unknown, retrieve its status or retry using the **same** request ID and exact original request.
+
+`POST /api/rewards-test/v1/operations/:operationId/retry` accepts `{}` and resumes a `pending` operation using its server-stored parameters and the same Square idempotency keys. It returns `200` only on Square-confirmed completion, `202` while pending, or `409` plus the operation when failed/under review. `needs_review` is deliberately not retried: do not start any new operation for that workspace until a platform administrator reconciles it. Never generate a replacement request ID merely because a request timed out.
+
+## Disconnect and revoke
+
+* `POST /api/rewards-test/v1/device/disconnect` with `{}` revokes the calling device immediately and returns `{ "disconnected": true }`. The app must then delete its stored device token.
+* `POST /api/admin/rewards-test/devices/:deviceId/revoke` with `{}` lets a platform administrator revoke a device; response `{ "revoked": true }`. It takes effect on the device's next request.
+* Expired/revoked device tokens receive `401`; request a new, administrator-issued one-time code to pair again. A lost credential cannot be retrieved or renewed.
+
+All responses have `Cache-Control: no-store`. Never capture pairing codes or device tokens in logs, telemetry or crash reports. This test service cannot see or issue live memberships or read/modify other Tenvo tenants, seller connections, or members.
