@@ -15,7 +15,7 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
   const tierId = "synthetic-sandbox-tier";
   const accountId = "synthetic-loyalty-account";
   const customerId = "synthetic-customer";
-  const sandboxOrigin = "http://127.0.0.1";
+  const sandboxOrigin = () => `http://127.0.0.1:${(platform as any).app.address().port}`;
   let platform: ReturnType<typeof request.agent>;
   let owner: ReturnType<typeof request.agent>;
   let fixture: Awaited<ReturnType<typeof seedSynthetic>>;
@@ -142,13 +142,13 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
   afterAll(async () => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); await pool.end(); });
 
   async function provision() {
-    const r = await platform.post(adminRoute + "/provision").set("Origin", sandboxOrigin).send({}).expect(200);
+    const r = await platform.post(adminRoute + "/provision").set("Origin", sandboxOrigin()).send({}).expect(200);
     expect(r.body.ready).toBe(true);
     expect(r.body.points).toEqual({ available: 0, lifetime: 0, customerLabel: "Synthetic rewards tester" });
     return r.body;
   }
   async function pair() {
-    const pairing = await platform.post(adminRoute + "/pairings").set("Origin", sandboxOrigin)
+    const pairing = await platform.post(adminRoute + "/pairings").set("Origin", sandboxOrigin())
       .send({ name: "Synthetic test phone", lifetimeMinutes: 60 }).expect(201);
     const response = await request(app).post(route + "/pair").send({ code: pairing.body.code, deviceName: "Synthetic test phone" }).expect(201);
     deviceToken = response.body.deviceToken;
@@ -178,7 +178,7 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
   it("consumes a pairing code once, stores only a token hash, and can revoke a device", async () => {
     await provision();
     const before = (await pool.query("SELECT count(*) AS n FROM members")).rows[0].n;
-    const pairing = await platform.post(adminRoute + "/pairings").set("Origin", sandboxOrigin)
+    const pairing = await platform.post(adminRoute + "/pairings").set("Origin", sandboxOrigin())
       .send({ name: "Synthetic tablet", lifetimeMinutes: 60 }).expect(201);
     const [first, replay] = await Promise.all([
       request(app).post(route + "/pair").send({ code: pairing.body.code, deviceName: "Synthetic tablet" }),
@@ -192,7 +192,7 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
     expect(saved.token_hash).not.toContain(deviceToken);
     expect(saved.name).toBe("Synthetic tablet");
     expect(paired).toMatchObject({ scope: "synthetic_rewards_test_only", environment: "sandbox", workspaceId: expect.any(String) });
-    expect(await platform.post(adminRoute + "/devices/" + paired.deviceId + "/revoke").set("Origin", sandboxOrigin).send({}).expect(200).then(r => r.body)).toEqual({ revoked: true });
+    expect(await platform.post(adminRoute + "/devices/" + paired.deviceId + "/revoke").set("Origin", sandboxOrigin()).send({}).expect(200).then(r => r.body)).toEqual({ revoked: true });
     await request(app).get(route + "/status").set("Authorization", "Bearer " + deviceToken).expect(401);
     await request(app).get("/api/staff/me").set("Authorization", "Bearer " + deviceToken).expect(401);
     expect((await pool.query("SELECT count(*) AS n FROM members")).rows[0].n).toEqual(before);
@@ -250,7 +250,8 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
     expect(pending.body.operation).toMatchObject({ requestId, state: "pending", synthetic: true });
     expect(pending.body.operation.paymentId).toBeNull();
     const retry = await request(app).post(route + "/operations/" + pending.body.operation.id + "/retry")
-      .set("Authorization", "Bearer " + paired.deviceToken).send({}).expect(200);
+      .set("Authorization", "Bearer " + paired.deviceToken).send({});
+    expect(`${retry.body.operation.state}:${retry.body.operation.errorCode}`).toBe("confirmed:null");
     expect(retry.body.operation).toMatchObject({ id: pending.body.operation.id, requestId, state: "confirmed" });
     expect(paymentCreateCount).toBe(2);
     expect(paymentKeys.size).toBe(1); // Both provider attempts carry the same persisted idempotency key.
