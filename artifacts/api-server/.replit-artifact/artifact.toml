@@ -10,7 +10,7 @@ name = "API Server"
 paths = ["/", "/api", "/admin"]
 
 [services.development]
-run = "pnpm --filter @workspace/scripts exec node src/cbt-sandbox.mjs --serve"
+run = { args = ["pnpm", "--filter", "@workspace/api-server", "run", "dev"], env = { RUN_SEED_ON_BOOT = "false" } }
 
 [services.production]
 

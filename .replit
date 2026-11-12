@@ -40,11 +40,21 @@ TWILIO_SMS_READY = "true"
 [userenv.production]
 ALLOW_DEV_ORIGINS = "true"
 RUN_SEED_ON_BOOT = "false"
+TENVO_SQUARE_DASHBOARD_URL = "https://tenvo.app/admin/"
+TENVO_SQUARE_PRODUCTION_APPLICATION_ID = "sq0idp-_NGP-UOvWQqvLsi1h5hhQg"
+TENVO_SQUARE_PRODUCTION_REDIRECT_URI = "https://tenvo.app/api/admin/integrations/square/production/callback"
+TENVO_SQUARE_SANDBOX_APPLICATION_ID = "sandbox-sq0idb-Jb22T6EROvE2Uwb9SRfX_Q"
+TENVO_SQUARE_SANDBOX_REDIRECT_URI = "https://tenvo.app/api/admin/integrations/square/sandbox/callback"
 
 [userenv.development]
 TENVO_INSTAGRAM_APP_ID = "28789592924017071"
 TENVO_INSTAGRAM_DASHBOARD_URL = "https://4e93a57d-ab60-4e32-92c8-620eecb87383-00-17qkhh3l7qwzu.janeway.replit.dev/tenvo-dashboard/"
 TENVO_INSTAGRAM_REDIRECT_URI = "https://4e93a57d-ab60-4e32-92c8-620eecb87383-00-17qkhh3l7qwzu.janeway.replit.dev/api/admin/socials/instagram/callback"
+TENVO_SQUARE_DASHBOARD_URL = "https://tenvo.app/admin/"
+TENVO_SQUARE_PRODUCTION_APPLICATION_ID = "sq0idp-_NGP-UOvWQqvLsi1h5hhQg"
+TENVO_SQUARE_PRODUCTION_REDIRECT_URI = "https://tenvo.app/api/admin/integrations/square/production/callback"
+TENVO_SQUARE_SANDBOX_APPLICATION_ID = "sandbox-sq0idb-Jb22T6EROvE2Uwb9SRfX_Q"
+TENVO_SQUARE_SANDBOX_REDIRECT_URI = "https://tenvo.app/api/admin/integrations/square/sandbox/callback"
 
 [[ports]]
 localPort = 8080
