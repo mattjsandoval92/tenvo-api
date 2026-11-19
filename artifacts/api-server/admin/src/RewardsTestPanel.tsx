@@ -9,6 +9,7 @@ const BASE = "/api/admin/rewards-test";
 const INTENT_KEY = "tenvo-rewards-test-pending-intent";
 type OpResult = { operation: RewardsTestOperation };
 type Pairing = { id: string; code: string; expiresAt: string; deviceExpiresInMinutes: number };
+type LiveState = "idle" | "connecting" | "connected" | "refreshing" | "polling";
 
 const STATE: Record<RewardsTestOperation["state"], { label: string; tone: BadgeTone; note: string }> = {
   confirmed: { label: "Square confirmed", tone: "sage", note: "Square Sandbox confirmed this synthetic operation." },
@@ -50,16 +51,55 @@ export function RewardsTestPanel() {
   const [pairMinutes, setPairMinutes] = useState("60");
   const [pairing, setPairing] = useState<Pairing | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<RewardsTestDevice | null>(null);
+  const [liveState, setLiveState] = useState<LiveState>("idle");
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
 
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true);
-    try { const s = await api<RewardsTestSnapshot>(BASE); if (alive.current) { setSnap(s); setLoadError(""); } }
-    catch (e) { if (alive.current && !quiet) setLoadError(errMsg(e)); }
+    try {
+      const s = await api<RewardsTestSnapshot>(BASE);
+      if (alive.current) { setSnap(s); setLoadError(""); }
+      return true;
+    }
+    catch (e) {
+      if (alive.current && !quiet) setLoadError(errMsg(e));
+      return false;
+    }
     finally { if (alive.current && !quiet) setLoading(false); }
   }, []);
   useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    if (!snap?.ready || !snap.workspace?.id) { setLiveState("idle"); return; }
+    setLiveState("connecting");
+    const source = new EventSource(`${BASE}/events?after=${encodeURIComponent(snap.eventCursor || "0")}`);
+    source.onopen = () => setLiveState("connected");
+    source.onerror = () => setLiveState("polling");
+    const handleChange = () => {
+      setLiveState("refreshing");
+      void load(true).then(ok => setLiveState(ok ? "connected" : "polling"));
+    };
+    source.addEventListener("rewards-test.loyalty.changed", handleChange);
+    return () => {
+      source.removeEventListener("rewards-test.loyalty.changed", handleChange);
+      source.close();
+    };
+  }, [load, snap?.eventCursor, snap?.ready, snap?.workspace?.id]);
+
+  useEffect(() => {
+    if (!snap?.ready) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load(true);
+    }, 20_000);
+    return () => window.clearInterval(timer);
+  }, [load, snap?.ready]);
+
+  useEffect(() => {
+    const onVisible = () => { if (document.visibilityState === "visible") void load(true); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [load]);
 
   const hasPending = !!snap?.operations.some(o => o.state === "pending");
   const hasUnresolved = !!snap?.operations.some(o => o.state === "pending" || o.state === "needs_review");
@@ -177,6 +217,11 @@ export function RewardsTestPanel() {
         </CardContent>
       </Card>
 
+      {snap.ready && <p className="rt-live" role="status" data-testid="rewards-test-live-status">
+        {liveState === "connected" ? "Sandbox event stream connected. Balance and activity refresh from Square." :
+          liveState === "refreshing" ? "Sandbox update received. Refreshing confirmed Square state…" :
+            "Using automatic and foreground refresh while the event stream connects."}
+      </p>}
       {notice && <Alert tone={notice.tone} title={notice.title} data-testid="status-operation">{notice.body}</Alert>}
 
       {stored && (

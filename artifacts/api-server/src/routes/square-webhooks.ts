@@ -6,6 +6,7 @@ import {
   squareWebhookConfiguration,
   verifySquareWebhookSignature,
 } from "../server/square/webhooks";
+import { persistRewardsTestNotification } from "../server/rewards-test/webhooks";
 
 const router = Router();
 
@@ -46,6 +47,24 @@ export async function squareWebhookHandler(req: Request, res: Response): Promise
     return;
   }
   try {
+    if (environment.data === "sandbox") {
+      const rewardsResult = await persistRewardsTestNotification(notification);
+      if (rewardsResult === "accepted" || rewardsResult === "duplicate") {
+        res.status(200).json({ received: true, duplicate: rewardsResult === "duplicate", rewardsTest: true });
+        return;
+      }
+      if (rewardsResult === "collision") {
+        req.log.error({ operation: "square_webhook", environment: environment.data,
+          eventType: notification.type, outcome: rewardsResult },
+        "Sandbox event identifier collided across Rewards-test workspaces");
+        res.status(200).json({ received: true, matched: false });
+        return;
+      }
+      if (rewardsResult === "ignored") {
+        res.status(200).json({ received: true, matched: false });
+        return;
+      }
+    }
     const result = await persistSquareLoyaltyNotification(environment.data, notification);
     if (result === "unmatched") {
       req.log.warn({ operation: "square_webhook", environment: environment.data,

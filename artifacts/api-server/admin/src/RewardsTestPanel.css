@@ -1,5 +1,6 @@
 .rt { display: grid; gap: 1rem; font-family: "Instrument Sans", system-ui, sans-serif; }
 .rt .mono { font-family: "DM Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.rt-live { margin: 0; color: var(--muted); font-size: .875rem; }
 .rt-banner { display: flex; gap: .75rem; align-items: flex-start; padding: 1rem; border: 1px dashed var(--warning); border-radius: 12px; background: color-mix(in srgb, var(--warning) 10%, var(--card)); color: var(--foreground); }
 .rt-banner p { margin: .5rem 0 0; }
 .rt-tags { display: inline-flex; flex-wrap: wrap; gap: .25rem; }

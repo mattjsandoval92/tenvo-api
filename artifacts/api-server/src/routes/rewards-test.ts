@@ -5,6 +5,8 @@ import type { TenantRequest } from "../server/request-context";
 import { RewardsTestError } from "../server/rewards-test/provider";
 import { authenticateDevice, claimPairing, throttle, WORKSPACE_KEY } from "../server/rewards-test/store";
 import { createSyntheticWorkspace, readRewardsSnapshot, createRewardsPairing, revokeRewardsTestDevice, disconnectRewardsTestDevice, listRewardsTestOperations, submitRewardsTestOperation, retryRewardsTestOperation, readRewardsTestOperation } from "../server/rewards-test/service";
+import { parseRewardsTestCursor, streamRewardsTestUpdates } from "../server/rewards-test/webhooks";
+import { workspace } from "../server/rewards-test/store";
 
 const admin: IRouter = Router(), device: IRouter = Router();
 const prefix = "/admin/rewards-test";
@@ -73,6 +75,14 @@ admin.get(prefix + "/operations", (req: TenantRequest, res) => void adminCall(re
   if (Object.keys(req.query).length) throw new RewardsTestError("INVALID_TEST_REQUEST", "Test operations use only the bound synthetic workspace.", 400);
   res.json({ operations: await listRewardsTestOperations() });
 }));
+admin.get(prefix + "/events", (req: TenantRequest, res) => void adminCall(req, res, async () => {
+  if (Object.keys(req.query).some(key => key !== "after"))
+    throw new RewardsTestError("INVALID_TEST_REQUEST", "The event stream does not accept workspace or account overrides.", 400);
+  const ws = await workspace();
+  const after = parseRewardsTestCursor(req.get("Last-Event-ID"), req.query.after);
+  if (after === null) throw new RewardsTestError("INVALID_EVENT_CURSOR", "Reload the synthetic workspace to reconnect live updates.", 400);
+  streamRewardsTestUpdates(req, res, { workspaceId: ws.id, accountId: ws.account_id!, after });
+}));
 admin.post(prefix + "/operations", (req: TenantRequest, res) => void adminCall(req, res, async () => {
   const input = body(intent, req, res); if (!input) return;
   await throttle("admin-operation:" + req.session.staffUserId, 20);
@@ -112,6 +122,17 @@ device.get(mobile + "/operations", (req: TenantRequest, res) => void deviceCall(
   await throttle("device-read:" + req.get("Authorization")!.slice(0, 24), 30, 1);
   if (Object.keys(req.query).length) throw new RewardsTestError("INVALID_TEST_REQUEST", "This endpoint does not accept tenant or account overrides.", 400);
   res.json({ operations: await listRewardsTestOperations() });
+}));
+device.get(mobile + "/events", (req: TenantRequest, res) => void deviceCall(req, res, async actor => {
+  await throttle("device-read:" + actor.deviceId, 30, 1);
+  if (Object.keys(req.query).some(key => key !== "after"))
+    throw new RewardsTestError("INVALID_TEST_REQUEST", "The event stream does not accept workspace or account overrides.", 400);
+  const ws = await workspace();
+  const after = parseRewardsTestCursor(req.get("Last-Event-ID"), req.query.after);
+  if (after === null) throw new RewardsTestError("INVALID_EVENT_CURSOR", "Reload the synthetic workspace to reconnect live updates.", 400);
+  streamRewardsTestUpdates(req, res, {
+    workspaceId: ws.id, accountId: ws.account_id!, after, deviceId: actor.deviceId!,
+  });
 }));
 device.post(mobile + "/operations", (req: TenantRequest, res) => void deviceCall(req, res, async actor => {
   await throttle("device:" + actor.deviceId, 20);

@@ -9,6 +9,7 @@ export type RewardsTestDevice = { id: string; name: string; expiresAt: string; r
 export type RewardsTestSnapshot = {
   enabled: boolean; configured: boolean; storageReady: boolean; ready: boolean;
   setupNeeded: string[]; message?: string;
+  eventCursor: string;
   workspace: null | { id: string; label: string; environment: "sandbox"; merchantId: string; locationId: string; programId: string };
   points: null | { available: number; lifetime: number; customerLabel: string };
   tiers: Array<{ id: string; name: string; points: number }>;

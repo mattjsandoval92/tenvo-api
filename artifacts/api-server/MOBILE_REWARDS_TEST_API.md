@@ -64,6 +64,51 @@ Example ready response (`200 OK`, all IDs below are synthetic sandbox IDs):
 
 `GET /api/rewards-test/v1/operations` returns `{ "operations": [<operation>] }`; `GET /api/rewards-test/v1/operations/:operationId` returns `{ "operation": <operation> }`. Operation history is shared only by paired devices and the platform-admin dashboard for this single synthetic workspace.
 
+## Receive Square Sandbox loyalty updates
+
+The status response includes `eventCursor`, a decimal string. After the initial status
+snapshot, open this authenticated event stream:
+
+```http
+GET /api/rewards-test/v1/events?after=123
+Authorization: Bearer rtest_<deviceToken>
+Accept: text/event-stream
+```
+
+Do not send a tenant, workspace, member, customer, phone, Square account, or merchant
+identifier. The server derives the paired device, synthetic workspace and Square
+account from the stored device token. The token belongs only in the `Authorization`
+header, never in the URL.
+
+An update is an SSE message with this exact shape:
+
+```text
+id: 124
+event: rewards-test.loyalty.changed
+data: {"cursor":"124","eventType":"loyalty.event.created","createdAt":"2026-11-19T12:00:00.000Z","scope":"account"}
+```
+
+`scope` is `account` or `program`. The event contains no balance or point delta.
+Treat it only as an invalidation: call `GET /api/rewards-test/v1/status` again and
+replace the displayed Square-confirmed balance and activity with that response.
+The backend deduplicates Square event IDs before publishing them, but clients should
+also ignore a cursor that is not greater than their last processed cursor.
+
+For Expo, use an EventSource implementation that supports custom request headers
+(for example `react-native-sse`) and pass the bearer token as `Authorization`.
+Persist the latest cursor separately from the device credential. On a stream error
+or server close, reconnect with `?after=<lastCursor>` using exponential backoff;
+also accept `Last-Event-ID` if the client library sends it. The server sends a
+heartbeat every 15 seconds and closes each connection after about 55 seconds.
+Refresh status when the app returns to the foreground and poll status every
+30 seconds while the app is active as a recovery fallback. Events received during
+disconnect are replayed after the supplied cursor.
+
+The stream is available only to an active paired device in this one Sandbox
+workspace. Revoked or expired devices are closed on the next authorization check.
+The same-origin platform-admin dashboard has a separate staff-authenticated stream;
+device credentials cannot access that route.
+
 When not ready, the same status fields still appear: `ready` is `false`; `setupNeeded` lists a safe setup code; `workspace` and `points` are `null` when Square cannot confirm them; and `tiers`, `activity`, and `operations` are arrays. Never convert `null`, errors, pending requests, or missing activity into a zero balance or success.
 
 ## Request a sandbox purchase or redemption

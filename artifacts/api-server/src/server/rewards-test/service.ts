@@ -4,6 +4,7 @@ import { pool } from "@workspace/db";
 import type { RewardsTestIntent, RewardsTestSnapshot } from "../../shared/rewards-test";
 import { configuration, providerId, requireConfigured, RewardsTestError, square, SYNTHETIC_PHONE, TEST_SOURCE, verifyAccount, verifySandbox } from "./provider";
 import { Actor, createPairing, deviceDto, disconnectDevice, operationDto, readOperation, revokeDevice, statusBase, withWorkspaceLock, WORKSPACE_KEY, workspace } from "./store";
+import { latestRewardsTestCursor } from "./webhooks";
 
 const operationKey = (id: string, stage: string) => `rt_${id.replaceAll("-", "")}_${stage}`;
 const requestFingerprint = (intent: RewardsTestIntent) => createHash("sha256").update(JSON.stringify({
@@ -44,11 +45,12 @@ export async function readRewardsSnapshot(platformAdmin: boolean): Promise<Rewar
   try {
     const ws = await workspace(false);
     if (!ws) return { ...base, setupNeeded: ["synthetic_workspace_not_provisioned"] };
+    const eventCursor = await latestRewardsTestCursor(ws.id);
     const sandbox = await verifySandbox();
     if (ws.program_id !== sandbox.program.id) throw new RewardsTestError("SANDBOX_PROGRAM_MISMATCH", "The sandbox Loyalty program changed. Recheck the isolated workspace.", 409);
     if (!ws.account_id || !ws.customer_id) return {
       ...base, workspace: { id: ws.id, label: "Synthetic rewards tester", environment: "sandbox",
-        merchantId: ws.merchant_id, locationId: ws.location_id, programId: ws.program_id },
+        merchantId: ws.merchant_id, locationId: ws.location_id, programId: ws.program_id }, eventCursor,
       setupNeeded: ["synthetic_account_not_provisioned"],
     };
     const [{ points, activity }, operations, devices] = await Promise.all([
@@ -62,7 +64,7 @@ export async function readRewardsSnapshot(platformAdmin: boolean): Promise<Rewar
     return {
       ...base, ready: true, setupNeeded: [],
       workspace: { id: ws.id, label: "Synthetic rewards tester", environment: "sandbox", merchantId: ws.merchant_id, locationId: ws.location_id, programId: ws.program_id },
-      points, tiers, activity, operations,
+      points, tiers, activity, operations, eventCursor,
       ...(platformAdmin ? { devices: devices.rows.map(deviceDto) } : {}),
     } as RewardsTestSnapshot;
   } catch (error) {

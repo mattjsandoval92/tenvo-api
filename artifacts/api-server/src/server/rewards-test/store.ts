@@ -135,5 +135,5 @@ export async function disconnectDevice(id: string) {
 export function statusBase() {
   const c = configuration();
   return { enabled: c.enabled, configured: !c.missing.length, storageReady: true, ready: false,
-    setupNeeded: c.missing, workspace: null, points: null, tiers: [], activity: [], operations: [] };
+    setupNeeded: c.missing, workspace: null, points: null, tiers: [], activity: [], operations: [], eventCursor: "0" };
 }
