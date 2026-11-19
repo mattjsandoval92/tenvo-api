@@ -46,3 +46,17 @@ existing issued codes and installed device clients must remain compatible.
 **How to apply:** Normalize only the new code's optional display space before
 HMAC verification; never parse it as a number or reuse the pairing hash for
 device access tokens.
+
+The hosted Rewards test service has its own Square Sandbox access token,
+separate from seller OAuth connection rows. The paired devices are Tenvo's
+existing iOS and Android Rewards test clients using six-digit pairing codes,
+not Square Terminal devices.
+
+**Why:** The user confirmed the hosted dashboard has already completed synthetic
+purchases and redemptions, and clarified what “paired devices” means.
+
+**How to apply:** Determine Rewards test credential readiness from that service's
+private configuration and synthetic workspace, not from `tenant_square_connections`.
+Route its webhook refreshes through its own workspace and paired-device auth;
+never deliver those events to real member channels or treat these devices as
+Square Terminal hardware.
