@@ -60,3 +60,16 @@ private configuration and synthetic workspace, not from `tenant_square_connectio
 Route its webhook refreshes through its own workspace and paired-device auth;
 never deliver those events to real member channels or treat these devices as
 Square Terminal hardware.
+
+Square Sandbox token ownership can be checked read-only with
+`POST https://connect.squareupsandbox.com/oauth2/token/status`; a verified call
+returned `client_id` on 2026-11-19. Do not assume this is production-only or infer
+the Rewards token's application from seller OAuth configuration.
+
+**Why:** The dedicated Rewards token resolved to a different Sandbox application
+than the configured Tenvo Loyalty seller OAuth app. Enabled subscriptions in one
+app do not establish correct signature/subscription alignment for another.
+
+**How to apply:** Inspect only allowlisted nonsecret identity fields from the
+response, never log the token or full response, and verify the owning app's
+subscription and private signature-key alignment before claiming real delivery.

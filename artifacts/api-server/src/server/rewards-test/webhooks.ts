@@ -6,6 +6,7 @@ import {
   type SquareNotification,
 } from "../square/webhooks";
 import { WORKSPACE_KEY } from "./store";
+import { configuration } from "./provider";
 
 export const REWARDS_TEST_EVENT_NAME = "rewards-test.loyalty.changed";
 
@@ -22,14 +23,14 @@ export function parseRewardsTestNotification(rawBody: Buffer): SquareNotificatio
 
 async function findRewardsWorkspace() {
   const result = await pool.query(
-    `SELECT id,environment,synthetic,merchant_id,program_id,account_id
+    `SELECT id,environment,synthetic,merchant_id,location_id,program_id,account_id
        FROM rewards_test_workspaces
       WHERE key=$1 AND environment='sandbox' AND synthetic=true`,
     [WORKSPACE_KEY],
   );
   return result.rows[0] as {
     id: string; environment: string; synthetic: boolean;
-    merchant_id: string; program_id: string; account_id: string | null;
+    merchant_id: string; location_id: string; program_id: string; account_id: string | null;
   } | undefined;
 }
 
@@ -44,7 +45,8 @@ function notificationScope(
   }
   if (notification.type.startsWith("loyalty.promotion.")) {
     const object = notification.data?.object;
-    const programId = object?.loyalty_program_id ?? object?.program_id;
+    const promotion = object?.loyalty_promotion ?? object;
+    const programId = promotion?.loyalty_program_id ?? promotion?.program_id;
     // Promotion payloads do not consistently include the program reference.
     // The merchant is already pinned to this one synthetic Sandbox workspace.
     return typeof programId === "string" && programId !== workspace.program_id
@@ -62,6 +64,9 @@ export async function persistRewardsTestNotification(
 ): Promise<RewardsWebhookResult> {
   const current = await findRewardsWorkspace();
   if (!current || current.merchant_id !== notification.merchant_id) return "not_rewards";
+  const config = configuration();
+  if (!config.enabled || config.missing.length || current.merchant_id !== config.merchantId
+    || current.location_id !== config.locationId) return "ignored";
   const target = notificationScope(notification, current);
   if (!target) return "ignored";
 
@@ -69,16 +74,17 @@ export async function persistRewardsTestNotification(
   try {
     await client.query("BEGIN");
     const locked = await client.query(
-      `SELECT id,environment,synthetic,merchant_id,program_id,account_id
+      `SELECT id,environment,synthetic,merchant_id,location_id,program_id,account_id
          FROM rewards_test_workspaces
         WHERE id=$1 AND key=$2 AND environment='sandbox' AND synthetic=true
-        FOR SHARE`,
+        FOR UPDATE`,
       [current.id, WORKSPACE_KEY],
     );
     const workspace = locked.rows[0];
-    if (!workspace || workspace.merchant_id !== notification.merchant_id) {
+    if (!workspace || workspace.merchant_id !== notification.merchant_id
+      || workspace.location_id !== config.locationId) {
       await client.query("COMMIT");
-      return "not_rewards";
+      return "ignored";
     }
     const verifiedTarget = notificationScope(notification, workspace);
     if (!verifiedTarget || verifiedTarget.scope !== target.scope
@@ -128,6 +134,7 @@ export async function latestRewardsTestCursor(workspaceId: string): Promise<stri
 }
 
 export function parseRewardsTestCursor(header: string | undefined, query: unknown): string | null {
+  if (query !== undefined && typeof query !== "string") return null;
   const value = header ?? (typeof query === "string" ? query : "0");
   if (!/^\d{1,19}$/.test(value) || BigInt(value) > 9223372036854775807n) return null;
   return value;
@@ -183,6 +190,8 @@ export function streamRewardsTestUpdates(
       return;
     }
     try {
+      const config = configuration();
+      if (!config.enabled || config.missing.length) { res.end(); return; }
       if (input.deviceId) {
         const active = await pool.query(
           `SELECT id FROM rewards_test_devices

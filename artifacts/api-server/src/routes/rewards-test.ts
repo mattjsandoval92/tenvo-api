@@ -3,10 +3,9 @@ import { z } from "zod";
 import { requireStaff } from "../middlewares/auth";
 import type { TenantRequest } from "../server/request-context";
 import { RewardsTestError } from "../server/rewards-test/provider";
-import { authenticateDevice, claimPairing, throttle, WORKSPACE_KEY } from "../server/rewards-test/store";
+import { authenticateDevice, claimPairing, throttle, WORKSPACE_KEY, workspace } from "../server/rewards-test/store";
 import { createSyntheticWorkspace, readRewardsSnapshot, createRewardsPairing, revokeRewardsTestDevice, disconnectRewardsTestDevice, listRewardsTestOperations, submitRewardsTestOperation, retryRewardsTestOperation, readRewardsTestOperation } from "../server/rewards-test/service";
 import { parseRewardsTestCursor, streamRewardsTestUpdates } from "../server/rewards-test/webhooks";
-import { workspace } from "../server/rewards-test/store";
 
 const admin: IRouter = Router(), device: IRouter = Router();
 const prefix = "/admin/rewards-test";

@@ -172,6 +172,7 @@ app.use(
       "If-None-Match",
       "X-Tenant-Id",
       "X-Tenvo-Member-Browser",
+      "Last-Event-ID",
     ],
     exposedHeaders: ["ETag"],
   }),

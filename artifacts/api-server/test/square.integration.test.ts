@@ -549,7 +549,8 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
   it("recovers a retried notification after a storage interruption",async()=>{
     await connect();
     const body=loyaltyEvent("retry-after-outage","2026-11-19T10:00:00Z");
-    const failedConnect=vi.spyOn(pool,"connect").mockRejectedValueOnce(new Error("synthetic database outage"));
+    // Fail the first lookup directly: pool.query uses callback-style connect internally.
+    const failedConnect=vi.spyOn(pool,"query").mockRejectedValueOnce(new Error("synthetic database outage"));
     await signedNotification(body).expect(503);
     failedConnect.mockRestore();
     await signedNotification(body).expect(200).expect(({body:result})=>expect(result).toMatchObject({received:true,duplicate:false}));

@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
+import { get as httpGet } from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import { pool } from "@workspace/db";
@@ -15,6 +16,8 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
   const programId = "synthetic-sandbox-program";
   const tierId = "synthetic-sandbox-tier";
   const accountId = "synthetic-loyalty-account";
+  const webhookUrl = "https://rewards-webhook.example/api/webhooks/square/sandbox";
+  const webhookKey = "synthetic-webhook-test-key";
   const customerId = "synthetic-customer";
   const sandboxOrigin = () => `http://127.0.0.1:${(platform as any).app.address().port}`;
   let platform: ReturnType<typeof request.agent>;
@@ -154,6 +157,9 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
     vi.stubEnv("TENVO_REWARDS_TEST_SQUARE_SANDBOX_ACCESS_TOKEN", "unit-only-synthetic-sandbox-token");
     vi.stubEnv("TENVO_REWARDS_TEST_SQUARE_SANDBOX_MERCHANT_ID", merchantId);
     vi.stubEnv("TENVO_REWARDS_TEST_SQUARE_SANDBOX_LOCATION_ID", locationId);
+    vi.stubEnv("TENVO_SQUARE_DASHBOARD_URL", "https://rewards-webhook.example/admin/");
+    vi.stubEnv("TENVO_SQUARE_SANDBOX_WEBHOOK_NOTIFICATION_URL", webhookUrl);
+    vi.stubEnv("TENVO_SQUARE_SANDBOX_WEBHOOK_SIGNATURE_KEY", webhookKey);
     vi.stubGlobal("fetch", fetchMock);
     fixture = await seedSynthetic();
     routeRegressionTenantId = (await pool.query(
@@ -199,6 +205,97 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
     await provision();
     return pair();
   }
+
+  function signedEvent(id: string, account = accountId, signature?: string) {
+    const raw = JSON.stringify({
+      merchant_id: merchantId, event_id: id, type: "loyalty.event.created",
+      created_at: "2026-11-19T12:00:00Z",
+      data: { object: { loyalty_event: { loyalty_account_id: account, accumulate_points: { points: 999999 } } } },
+    });
+    return request(app).post("/api/webhooks/square/sandbox")
+      .set("Content-Type", "application/json")
+      .set("square-environment", "Sandbox")
+      .set("x-square-hmacsha256-signature", signature ??
+        createHmac("sha256", webhookKey).update(webhookUrl).update(raw).digest("base64"))
+      .send(raw);
+  }
+
+  async function firstStreamEvent(token: string, after: string): Promise<string> {
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise<void>(resolve => server.once("listening", resolve));
+    const address = server.address() as { port: number };
+    try {
+      return await new Promise<string>((resolve, reject) => {
+        const call = httpGet({
+          hostname: "127.0.0.1", port: address.port,
+          path: `${route}/events?after=${after}`.replace(/^\/rewards-test/, "/api/rewards-test"),
+          headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
+        }, response => {
+          if (response.statusCode !== 200) { response.resume(); reject(new Error(`Stream status ${response.statusCode}`)); return; }
+          let received = "";
+          response.setEncoding("utf8");
+          response.on("data", chunk => {
+            received += chunk;
+            if (received.includes("event: rewards-test.loyalty.changed") && received.endsWith("\n\n")) {
+              resolve(received); call.destroy();
+            }
+          });
+        });
+        call.setTimeout(4000, () => { call.destroy(); reject(new Error("No replayed event")); });
+        call.on("error", reject);
+      });
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  }
+
+  it("authenticates event channels and rejects tenant, workspace, and account overrides", async () => {
+    await createDevice();
+    await request(app).get(route + "/events?after=0").expect(401);
+    await owner.get(adminRoute + "/events?after=0").expect(403);
+    await request(app).get(adminRoute + "/events?after=0").set("Authorization", `Bearer ${deviceToken}`).expect(403);
+    for (const suffix of ["&workspaceId=other", "&accountId=other", "&tenantId=other", "&after=1"]) {
+      await request(app).get(route + "/events?after=0" + suffix).set("Authorization", `Bearer ${deviceToken}`).expect(400);
+    }
+    await request(app).get(route + "/events?after=0").set("Authorization", `Bearer ${deviceToken}`)
+      .set("X-Tenant-Id", "hammer-burger").expect(400);
+    await request(app).get(route + "/events?after=-1").set("Authorization", `Bearer ${deviceToken}`).expect(400);
+    await request(app).post(route + "/device/disconnect").set("Authorization", `Bearer ${deviceToken}`).send({}).expect(200);
+    await request(app).get(route + "/events?after=0").set("Authorization", `Bearer ${deviceToken}`).expect(401);
+  });
+
+  it("persists signed synthetic updates once and replays to two paired devices without tenant events", async () => {
+    await createDevice();
+    const firstToken = deviceToken;
+    await pair();
+    await signedEvent("forged", accountId, "forged").expect(401);
+    await signedEvent("wrong-environment").set("square-environment", "Production").expect(401);
+    await signedEvent("other-account", "another-customer-account").expect(200);
+    expect((await pool.query("SELECT count(*)::int AS n FROM rewards_test_webhook_events")).rows[0].n).toBe(0);
+    const tenantCount = (await pool.query("SELECT count(*)::int AS n FROM square_webhook_events")).rows[0].n;
+
+    currentBalance = 38; lifetimePoints = 107;
+    await signedEvent("earn").expect(200).expect(({ body }) => expect(body).toMatchObject({ rewardsTest: true, duplicate: false }));
+    await signedEvent("earn").expect(200).expect(({ body }) => expect(body.duplicate).toBe(true));
+    const snapshot = await request(app).get(route + "/status").set("Authorization", `Bearer ${firstToken}`).expect(200);
+    expect(snapshot.body.points).toMatchObject({ available: 38, lifetime: 107 });
+    expect(snapshot.body.eventCursor).not.toBe("0");
+    const firstReplay = await firstStreamEvent(firstToken, "0");
+    const secondReplay = await firstStreamEvent(deviceToken, "0");
+    expect(firstReplay).toContain(`id: ${snapshot.body.eventCursor}`);
+    expect(secondReplay).toContain(`id: ${snapshot.body.eventCursor}`);
+    expect(firstReplay).not.toMatch(/999999|balance|phone|sandbox-token/);
+
+    currentBalance = 37;
+    await signedEvent("redeem").expect(200);
+    const resumed = await firstStreamEvent(firstToken, snapshot.body.eventCursor);
+    expect(resumed).not.toContain(`id: ${snapshot.body.eventCursor}\n`);
+    const updated = await platform.get(adminRoute).expect(200);
+    expect(updated.body.points).toMatchObject({ available: 37, lifetime: 107 });
+    expect((await pool.query("SELECT count(*)::int AS n FROM rewards_test_webhook_events")).rows[0].n).toBe(2);
+    expect((await pool.query("SELECT count(*)::int AS n FROM square_webhook_events")).rows[0].n).toBe(tenantCount);
+  });
 
   it("keeps the rewards-test tenant guard scoped across the combined application routes", async () => {
     const tenantHeader = { "X-Tenant-Id": "hammer-burger" };

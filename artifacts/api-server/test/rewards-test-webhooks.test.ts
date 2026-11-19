@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   query: vi.fn(),
@@ -21,13 +21,14 @@ const workspace = {
   environment: "sandbox",
   synthetic: true,
   merchant_id: "sandbox-merchant",
+  location_id: "sandbox-location",
   program_id: "sandbox-program",
   account_id: "sandbox-account",
 };
 const notification = (eventId: string, accountId = "sandbox-account") => ({
   merchant_id: "sandbox-merchant",
   event_id: eventId,
-  type: "loyalty.event.created",
+  type: "loyalty.event.created" as const,
   created_at: "2026-11-19T12:00:00.000Z",
   data: { object: { loyalty_event: { loyalty_account_id: accountId, points: 999999 } } },
 });
@@ -38,6 +39,10 @@ describe("Rewards-test Square webhook isolation and replay", () => {
   let transactionQuery: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    vi.stubEnv("TENVO_REWARDS_TEST_ENABLED", "true");
+    vi.stubEnv("TENVO_REWARDS_TEST_SQUARE_SANDBOX_ACCESS_TOKEN", "synthetic-unit-token");
+    vi.stubEnv("TENVO_REWARDS_TEST_SQUARE_SANDBOX_MERCHANT_ID", "sandbox-merchant");
+    vi.stubEnv("TENVO_REWARDS_TEST_SQUARE_SANDBOX_LOCATION_ID", "sandbox-location");
     vi.clearAllMocks();
     storedEvent = null;
     insertParams = [];
@@ -51,7 +56,7 @@ describe("Rewards-test Square webhook isolation and replay", () => {
     });
     transactionQuery = vi.fn(async (sql: string, params: unknown[] = []) => {
       if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) return { rows: [], rowCount: 0 };
-      if (sql.includes("FROM rewards_test_workspaces") && sql.includes("FOR SHARE"))
+      if (sql.includes("FROM rewards_test_workspaces") && sql.includes("FOR UPDATE"))
         return { rows: [workspace], rowCount: 1 };
       if (sql.includes("INSERT INTO rewards_test_webhook_events")) {
         insertParams = params;
@@ -65,6 +70,18 @@ describe("Rewards-test Square webhook isolation and replay", () => {
     });
     mocks.connect.mockResolvedValue({ query: transactionQuery, release: vi.fn() });
   });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("does not accept a duplicate identifier belonging to another workspace", async () => {
+    storedEvent = { workspace_id: "other-workspace", merchant_id: "other-merchant" };
+    expect(await persistRewardsTestNotification(notification("collision"))).toBe("collision");
+  });
+
+  it("fails closed when the configured synthetic binding changes", async () => {
+    vi.stubEnv("TENVO_REWARDS_TEST_SQUARE_SANDBOX_MERCHANT_ID", "different-merchant");
+    expect(await persistRewardsTestNotification(notification("binding-changed"))).toBe("ignored");
+    expect(mocks.connect).not.toHaveBeenCalled();
+  });
 
   it("accepts only the supported, well-formed Square loyalty notifications", () => {
     const body = Buffer.from(JSON.stringify(notification("event-1")));
@@ -72,7 +89,7 @@ describe("Rewards-test Square webhook isolation and replay", () => {
     expect(parseRewardsTestNotification(Buffer.from("{"))).toBeNull();
     expect(parseRewardsTestNotification(Buffer.from(JSON.stringify({
       ...notification("event-2"), type: "payment.created",
-    }))).toBeNull();
+    })))).toBeNull();
   });
 
   it("deduplicates a signed event and stores metadata only", async () => {

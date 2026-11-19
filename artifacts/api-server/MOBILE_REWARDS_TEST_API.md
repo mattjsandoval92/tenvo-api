@@ -43,6 +43,7 @@ Example ready response (`200 OK`, all IDs below are synthetic sandbox IDs):
   "configured": true,
   "storageReady": true,
   "ready": true,
+  "eventCursor": "0",
   "setupNeeded": [],
   "workspace": {
     "id": "e33bc096-4d85-4a53-b05f-b33fbd4e9c08",
@@ -80,6 +81,15 @@ identifier. The server derives the paired device, synthetic workspace and Square
 account from the stored device token. The token belongs only in the `Authorization`
 header, never in the URL.
 
+Responses before streaming starts: `401` for missing, expired or revoked device
+authentication; `400` for invalid cursors, duplicate `after` parameters, or
+client-selected tenant/workspace/account fields; `429` when reconnects exceed the
+read limit; `503` for unavailable service/storage. Stop reconnecting on `401`,
+delete an expired/revoked credential, and pair again. On `429` back off rather than
+looping. Decimal cursors must be strings between `0` and `9223372036854775807`;
+compare them with `BigInt`, never JavaScript `Number`. A valid `Last-Event-ID`
+header takes precedence over `after`.
+
 An update is an SSE message with this exact shape:
 
 ```text
@@ -91,6 +101,9 @@ data: {"cursor":"124","eventType":"loyalty.event.created","createdAt":"2026-11-1
 `scope` is `account` or `program`. The event contains no balance or point delta.
 Treat it only as an invalidation: call `GET /api/rewards-test/v1/status` again and
 replace the displayed Square-confirmed balance and activity with that response.
+Coalesce a burst of notifications into one snapshot request. Commit a processed
+cursor only after a successful snapshot refresh; retain the older cursor on
+failure so reconnect can replay the invalidation.
 The backend deduplicates Square event IDs before publishing them, but clients should
 also ignore a cursor that is not greater than their last processed cursor.
 

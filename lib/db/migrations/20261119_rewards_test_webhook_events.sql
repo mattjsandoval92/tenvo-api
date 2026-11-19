@@ -3,10 +3,10 @@
 CREATE TABLE IF NOT EXISTS rewards_test_webhook_events (
   id bigserial PRIMARY KEY,
   workspace_id uuid NOT NULL REFERENCES rewards_test_workspaces(id) ON DELETE CASCADE,
-  environment text NOT NULL DEFAULT 'sandbox' CHECK (environment = 'sandbox'),
+  environment text NOT NULL DEFAULT 'sandbox' CONSTRAINT rewards_test_webhook_events_sandbox_only CHECK (environment = 'sandbox'),
   merchant_id text NOT NULL,
   event_id text NOT NULL,
-  event_type text NOT NULL CHECK (event_type IN (
+  event_type text NOT NULL CONSTRAINT rewards_test_webhook_events_type_check CHECK (event_type IN (
     'loyalty.event.created',
     'loyalty.account.created',
     'loyalty.account.updated',
@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS rewards_test_webhook_events (
   )),
   event_created_at timestamptz NOT NULL,
   loyalty_account_id text,
-  scope text NOT NULL CHECK (scope IN ('account','program')),
+  scope text NOT NULL CONSTRAINT rewards_test_webhook_events_scope_check CHECK (scope IN ('account','program')),
   received_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS rewards_test_webhook_events_environment_event_id

@@ -53,35 +53,45 @@ export function RewardsTestPanel() {
   const [revokeTarget, setRevokeTarget] = useState<RewardsTestDevice | null>(null);
   const [liveState, setLiveState] = useState<LiveState>("idle");
   const alive = useRef(true);
-  useEffect(() => () => { alive.current = false; }, []);
+  const loadGeneration = useRef(0);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
   const load = useCallback(async (quiet = false) => {
+    const generation = ++loadGeneration.current;
     if (!quiet) setLoading(true);
     try {
       const s = await api<RewardsTestSnapshot>(BASE);
-      if (alive.current) { setSnap(s); setLoadError(""); }
+      if (alive.current && generation === loadGeneration.current) { setSnap(s); setLoadError(""); }
       return true;
     }
     catch (e) {
-      if (alive.current && !quiet) setLoadError(errMsg(e));
+      if (alive.current && generation === loadGeneration.current && !quiet) setLoadError(errMsg(e));
       return false;
     }
-    finally { if (alive.current && !quiet) setLoading(false); }
+    finally { if (alive.current && generation === loadGeneration.current) setLoading(false); }
   }, []);
   useEffect(() => { void load(); }, [load]);
 
   useEffect(() => {
     if (!snap?.ready || !snap.workspace?.id) { setLiveState("idle"); return; }
+    if (typeof EventSource === "undefined") { setLiveState("polling"); return; }
+    let cancelled = false;
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     setLiveState("connecting");
     const source = new EventSource(`${BASE}/events?after=${encodeURIComponent(snap.eventCursor || "0")}`);
     source.onopen = () => setLiveState("connected");
     source.onerror = () => setLiveState("polling");
     const handleChange = () => {
       setLiveState("refreshing");
-      void load(true).then(ok => setLiveState(ok ? "connected" : "polling"));
+      if (refreshTimer) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => {
+        void load(true).then(ok => { if (!cancelled && alive.current) setLiveState(ok ? "connected" : "polling"); });
+      }, 250);
     };
     source.addEventListener("rewards-test.loyalty.changed", handleChange);
     return () => {
+      cancelled = true;
+      if (refreshTimer) clearTimeout(refreshTimer);
       source.removeEventListener("rewards-test.loyalty.changed", handleChange);
       source.close();
     };
