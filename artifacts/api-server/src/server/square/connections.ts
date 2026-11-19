@@ -25,14 +25,23 @@ export async function squareState(tenant:string,environment:SquareEnvironment){
   if(status==="connected"&&(!row?.expires_at||new Date(row.expires_at).getTime()<=Date.now()))status="expired";
   if(config.missing.length||!storageReady)status="setup_needed";
   if(row?.application_id&&row.application_id!==config.appId&&config.missing.length===0)status="needs_reconnect";
-  const selected:string[]=row?.selected_location_ids??[],loyalty=row?.loyalty??{status:"not_checked",programId:null,locationIds:[]};
+  const selected:string[]=row?.selected_location_ids??[],savedLoyalty=row?.loyalty??{status:"not_checked",programId:null,locationIds:[]};
+  const loyalty={
+    status:savedLoyalty.status??"not_checked",
+    programId:savedLoyalty.programId??null,
+    locationIds:Array.isArray(savedLoyalty.locationIds)?savedLoyalty.locationIds:[],
+    accrualRules:Array.isArray(savedLoyalty.accrualRules)?savedLoyalty.accrualRules:[],
+    rewardTiers:Array.isArray(savedLoyalty.rewardTiers)?savedLoyalty.rewardTiers:[],
+    terminology:savedLoyalty.terminology??null,
+    expirationPolicy:savedLoyalty.expirationPolicy??null,
+  };
   const missingPermissions=SQUARE_SCOPES.filter(s=>!permissions.includes(s));
   return {environment,configured:config.missing.length===0,setupNeeded:config.missing,storageReady,status,
     merchant:row?.merchant_id?{id:row.merchant_id,name:row.merchant_name??row.merchant_id}:null,
     locations:row?.locations??[],selectedLocationIds:selected,permissions,missingPermissions,
     expiresAt:row?.expires_at?.toISOString()??null,lastCheckedAt:row?.last_checked_at?.toISOString()??null,
     error:row?.last_error??null,loyalty:{...loyalty,status:status!=="connected"?"not_checked":missingPermissions.length?"permission_missing":
-      !selected.length?"select_locations":loyalty.status==="available"&&selected.some(id=>!loyalty.locationIds.includes(id))?"location_not_in_program":loyalty.status},
+     !selected.length?"select_locations":loyalty.status==="available"&&selected.some(id=>!loyalty.locationIds.includes(id))?"location_not_in_program":loyalty.status},
     rewardsActive:false as const,generation:row?.generation??0};
 }
 export async function beginSquare(tenant:string,owner:string,session:string,environment:SquareEnvironment){

@@ -5,7 +5,7 @@ export const environmentSchema=z.enum(["sandbox","production"]);
 export type SquareEnvironment=z.infer<typeof environmentSchema>;
 export const SQUARE_SCOPES=["CUSTOMERS_READ","CUSTOMERS_WRITE","LOYALTY_READ","LOYALTY_WRITE","MERCHANT_PROFILE_READ","ORDERS_READ","ITEMS_READ"] as const;
 export class SquareError extends Error {
-  constructor(public reason:"setup_needed"|"invalid_state"|"conflict"|"authorization"|"permissions"|"provider"|"not_found"|"invalid_selection"|"storage"){super(reason);}
+  constructor(public reason:"setup_needed"|"invalid_state"|"conflict"|"authorization"|"permissions"|"provider"|"not_found"|"invalid_selection"|"storage"|"ambiguous_customer"|"program_unavailable"){super(reason);}
 }
 export function configuration(environment:SquareEnvironment){
   const prefix=`TENVO_SQUARE_${environment.toUpperCase()}`;
@@ -77,15 +77,61 @@ export async function snapshot(c:SquareConfig,token:string,merchantId:string){
   const locationResult=await squareJson(c,"/v2/locations",token);
   const locations=z.array(z.object({id:z.string(),name:z.string().optional(),status:z.string(),merchant_id:z.string().optional()})).safeParse(locationResult.locations??[]);
   if(!locations.success||locations.data.some(l=>l.merchant_id&&l.merchant_id!==merchantId))throw new SquareError("provider");
-  let loyalty:{status:string;programId:string|null;locationIds:string[]}={status:"permission_missing",programId:null,locationIds:[]};
+  let loyalty:{status:string;programId:string|null;locationIds:string[];accrualRules:unknown[];rewardTiers:unknown[];terminology:unknown;expirationPolicy:unknown}={
+    status:"permission_missing",programId:null,locationIds:[],accrualRules:[],rewardTiers:[],terminology:null,expirationPolicy:null,
+  };
   if(status.scopes.includes("LOYALTY_READ")){
     try{
       const {program}=await squareJson(c,"/v2/loyalty/programs/main",token);
       if(!program?.id)throw new SquareError("provider");
-      loyalty={status:program.status==="ACTIVE"?"available":"inactive",programId:program.id,locationIds:Array.isArray(program.location_ids)?program.location_ids:[]};
+      loyalty={
+        status:program.status==="ACTIVE"?"available":"inactive",
+        programId:program.id,
+        locationIds:Array.isArray(program.location_ids)?program.location_ids.filter((id:any)=>typeof id==="string"):[],
+        accrualRules:Array.isArray(program.accrual_rules)?program.accrual_rules.map((rule:any)=>({
+          accrualType:rule.accrual_type??null,points:rule.points??null,
+          visitData:rule.visit_data?{
+            minimumAmountMoney:rule.visit_data.minimum_amount_money??null,
+            taxMode:rule.visit_data.tax_mode??null,
+          }:null,
+          spendData:rule.spend_data?{
+            amountMoney:rule.spend_data.amount_money??null,
+            taxMode:rule.spend_data.tax_mode??null,
+            excludedCategoryIds:Array.isArray(rule.spend_data.excluded_category_ids)?rule.spend_data.excluded_category_ids:[],
+            excludedItemVariationIds:Array.isArray(rule.spend_data.excluded_item_variation_ids)?rule.spend_data.excluded_item_variation_ids:[],
+          }:null,
+          itemVariationData:rule.item_variation_data?{
+            itemVariationId:rule.item_variation_data.item_variation_id??null,
+          }:null,
+          categoryData:rule.category_data?{
+            categoryId:rule.category_data.category_id??null,
+          }:null,
+        })):[],
+        rewardTiers:Array.isArray(program.reward_tiers)?program.reward_tiers.map((tier:any)=>({
+          id:tier.id??null,name:tier.name??null,points:tier.points??null,
+          pricingRuleReference:tier.pricing_rule_reference?{
+            objectId:tier.pricing_rule_reference.object_id??null,
+            catalogVersion:tier.pricing_rule_reference.catalog_version??null,
+          }:null,
+          legacyDefinition:tier.definition?{
+            discountType:tier.definition.discount_type??null,
+            percentageDiscount:tier.definition.percentage_discount??null,
+            fixedDiscountMoney:tier.definition.fixed_discount_money??null,
+          }:null,
+        })):[],
+        terminology:program.terminology?{
+          one:program.terminology.one??null,
+          other:program.terminology.other??null,
+        }:null,
+        expirationPolicy:typeof program.expiration_policy==="string"?program.expiration_policy:null,
+      };
     }catch(e){
-      if(e instanceof SquareError&&e.reason==="not_found")loyalty={status:"no_program",programId:null,locationIds:[]};
-      else if(e instanceof SquareError&&e.reason==="permissions")loyalty={status:"permission_missing",programId:null,locationIds:[]};
+      if(e instanceof SquareError&&e.reason==="not_found")loyalty={
+        status:"no_program",programId:null,locationIds:[],accrualRules:[],rewardTiers:[],terminology:null,expirationPolicy:null,
+      };
+      else if(e instanceof SquareError&&e.reason==="permissions")loyalty={
+        status:"permission_missing",programId:null,locationIds:[],accrualRules:[],rewardTiers:[],terminology:null,expirationPolicy:null,
+      };
       else throw e;
     }
   }

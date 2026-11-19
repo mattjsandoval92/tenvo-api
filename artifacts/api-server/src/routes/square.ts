@@ -4,6 +4,8 @@ import {requireStaff} from "../middlewares/auth";
 import type {TenantRequest} from "../server/request-context";
 import {beginSquare,completeSquare,consumeSquareState,disconnectSquare,refreshSquare,selectSquareLocations,squareState} from "../server/square/connections";
 import {configuration,environmentSchema,SquareError,type SquareEnvironment} from "../server/square/provider";
+import {readSquareLoyaltyDashboard} from "../server/square/loyalty";
+import {normalizeMemberPhone} from "../server/member-auth";
 
 const router:IRouter=Router();
 const base="/admin/integrations/square/:environment";
@@ -20,10 +22,19 @@ const env=(req:TenantRequest)=>environmentSchema.parse(req.params.environment);
 function failure(req:TenantRequest,res:Response,e:unknown){
   const reason=e instanceof SquareError?e.reason:"storage";
   req.log.warn({operation:"square_connection",tenantId:req.tenantId,environment:req.params.environment,reason},"Square connection operation did not complete");
-  const status=reason==="setup_needed"||reason==="storage"?503:reason==="provider"?502:reason==="authorization"||reason==="conflict"?409:400;
-  res.status(status).json({error:"SQUARE_UNAVAILABLE",reason,message:reason==="setup_needed"?"Square application setup is incomplete. Ask the Tenvo administrator to complete configuration.":
-    reason==="conflict"?"The connection changed. Refresh this page before trying again.":reason==="authorization"?"Square authorization is no longer valid. Reconnect the seller account.":
-    reason==="invalid_selection"?"Choose locations from the current authorized merchant.":"Square could not complete this request. Refresh status or try again."});
+  const status=reason==="setup_needed"||reason==="storage"?503:reason==="provider"?502:reason==="permissions"?403:
+    reason==="not_found"?404:reason==="authorization"||reason==="conflict"||
+    reason==="ambiguous_customer"||reason==="program_unavailable"?409:400;
+  const message=reason==="setup_needed"?"Square application setup is incomplete. Ask the Tenvo administrator to complete configuration.":
+    reason==="conflict"?"The connection changed. Refresh this page before trying again.":
+    reason==="authorization"?"Square access needs a status refresh or seller reconnection.":
+    reason==="permissions"?"Square is missing a required read permission. Refresh the connection status or reconnect Square.":
+    reason==="invalid_selection"?"The selected location is not active in this Square Loyalty program. Review the Square location selection.":
+    reason==="not_found"?"No Square Loyalty account matched that phone number.":
+    reason==="ambiguous_customer"?"More than one Square Loyalty account matched that phone. Confirm the customer's number in Square.":
+    reason==="program_unavailable"?"The connected seller has no readable Square Loyalty program.":
+    "Square could not complete this read. Refresh and try again.";
+  res.status(status).json({error:`SQUARE_${reason.toUpperCase()}`,reason,message});
 }
 router.get(base,async(req:TenantRequest,res)=>{try{res.json(await squareState(req.tenantId!,env(req)));}catch(e){failure(req,res,e);}});
 router.post(base+"/connect",async(req:TenantRequest,res)=>{
@@ -56,6 +67,14 @@ router.get(base+"/callback",async(req:TenantRequest,res)=>{
   }
 });
 router.post(base+"/refresh",async(req:TenantRequest,res)=>{try{res.json(await refreshSquare(req.tenantId!,env(req)));}catch(e){failure(req,res,e);}});
+router.post(base+"/loyalty/lookup",async(req:TenantRequest,res)=>{
+  const body=z.object({phone:z.string().trim().min(7).max(32).regex(/^[+\d\s().-]+$/)}).strict().safeParse(req.body);
+  if(!body.success){res.status(400).json({error:"INVALID_PHONE",message:"Enter the phone number the customer uses in the Tenvo app."});return;}
+  const phone=normalizeMemberPhone(body.data.phone);
+  if(!phone){res.status(400).json({error:"INVALID_PHONE",message:"Enter a valid North American phone number used in the Tenvo app."});return;}
+  try{res.json(await readSquareLoyaltyDashboard(req.tenantId!,env(req),phone));}
+  catch(e){failure(req,res,e);}
+});
 const selection=z.object({merchantId:z.string().min(1).max(191),locationIds:z.array(z.string().min(1).max(191)).max(200),generation:z.number().int().nonnegative()}).strict();
 router.put(base+"/selection",async(req:TenantRequest,res)=>{
   const body=selection.safeParse(req.body);if(!body.success){res.status(400).json({error:"INVALID_SELECTION"});return;}

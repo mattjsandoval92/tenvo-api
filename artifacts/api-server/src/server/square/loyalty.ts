@@ -1,0 +1,419 @@
+import { pool } from "@workspace/db";
+import { normalizeMemberPhone } from "../member-auth";
+import { configured, decrypt, snapshot, squareJson, SquareError, type SquareConfig, type SquareEnvironment } from "./provider";
+
+type ProviderRow = Record<string, any>;
+
+const safeText = (value: unknown, max = 120) =>
+  typeof value === "string" ? value.slice(0, max) : null;
+
+function money(value: any) {
+  const amount = Number(value?.amount);
+  return Number.isSafeInteger(amount)
+    ? { amount: amount, currency: safeText(value?.currency, 3) ?? "USD" }
+    : null;
+}
+
+function pointsFor(event: ProviderRow): number | null {
+  const values = [
+    event.accumulate_points?.points,
+    event.accumulate_promotion_points?.points,
+    event.redeem_reward?.points,
+    event.adjust_points?.points,
+    event.expire_points?.points,
+  ];
+  const value = values.find((candidate) => Number.isSafeInteger(candidate));
+  return value === undefined ? null : Number(value);
+}
+
+function orderIdFor(event: ProviderRow): string | null {
+  const value = event.accumulate_points?.order_id
+    ?? event.accumulate_promotion_points?.order_id
+    ?? event.redeem_reward?.order_id;
+  return typeof value === "string" && value.length <= 192 ? value : null;
+}
+
+async function pagedSearch(
+  config: SquareConfig,
+  token: string,
+  path: string,
+  query: Record<string, unknown>,
+  collection: string,
+  maxPages: number,
+) {
+  const rows: ProviderRow[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < maxPages; page++) {
+    const result = await squareJson(config, path, token, { query, limit: 30, ...(cursor ? { cursor } : {}) });
+    if (!Array.isArray(result[collection])) throw new SquareError("provider");
+    rows.push(...result[collection].filter((row: unknown): row is ProviderRow =>
+      !!row && typeof row === "object"));
+    cursor = typeof result.cursor === "string" && result.cursor ? result.cursor : undefined;
+    if (!cursor) return { rows, hasMore: false };
+  }
+  return { rows, hasMore: Boolean(cursor) };
+}
+
+async function readPromotions(config: SquareConfig, token: string, programId: string) {
+  const results = await Promise.all(["ACTIVE", "SCHEDULED"].map((status) =>
+    squareJson(config, `/v2/loyalty/programs/${encodeURIComponent(programId)}/promotions?status=${status}&limit=30`, token)));
+  const promotions = results.flatMap((result) => Array.isArray(result.loyalty_promotions) ? result.loyalty_promotions : []);
+  const byId = new Map<string, ProviderRow>();
+  for (const promotion of promotions) {
+    if (typeof promotion?.id !== "string" || !["ACTIVE", "SCHEDULED"].includes(promotion.status)) continue;
+    byId.set(promotion.id, {
+      id: promotion.id,
+      name: safeText(promotion.name) ?? "Square promotion",
+      status: promotion.status,
+      incentive: promotion.incentive ? {
+        type: safeText(promotion.incentive.type, 40),
+        points: Number.isSafeInteger(promotion.incentive.points) ? promotion.incentive.points : null,
+        multiplier: safeText(promotion.incentive.multiplier, 24),
+      } : null,
+      availableTime: promotion.available_time ? {
+        startAt: safeText(promotion.available_time.start_at, 40),
+        startDate: safeText(promotion.available_time.start_date, 40),
+        endAt: safeText(promotion.available_time.end_at, 40),
+        endDate: safeText(promotion.available_time.end_date, 40),
+        timePeriods: Array.isArray(promotion.available_time.time_periods)
+          ? promotion.available_time.time_periods.filter((id: unknown) => typeof id === "string")
+          : [],
+      } : null,
+      triggerLimit: Number.isSafeInteger(promotion.trigger_limit) ? promotion.trigger_limit : null,
+      minimumSpendAmountMoney: money(promotion.minimum_spend_amount_money),
+      qualifyingItemVariationIds: Array.isArray(promotion.qualifying_item_variation_ids)
+        ? promotion.qualifying_item_variation_ids.filter((id: unknown) => typeof id === "string")
+        : [],
+      qualifyingCategoryIds: Array.isArray(promotion.qualifying_category_ids)
+        ? promotion.qualifying_category_ids.filter((id: unknown) => typeof id === "string")
+        : [],
+    });
+  }
+  return [...byId.values()];
+}
+
+async function readRewardDefinition(
+  config: SquareConfig,
+  token: string,
+  tier: ProviderRow,
+) {
+  const reference = tier.pricingRuleReference ?? tier.pricing_rule_reference;
+  const objectId = reference?.objectId ?? reference?.object_id;
+  const catalogVersion = reference?.catalogVersion ?? reference?.catalog_version;
+  if (!objectId) return { status: "unavailable", detail: null };
+  try {
+    const query = new URLSearchParams({ include_related_objects: "true" });
+    if (catalogVersion) query.set("catalog_version", String(catalogVersion));
+    const result = await squareJson(
+      config,
+      `/v2/catalog/object/${encodeURIComponent(objectId)}?${query.toString()}`,
+      token,
+    );
+    const objects = [result.object, ...(Array.isArray(result.related_objects) ? result.related_objects : [])]
+      .filter((object: any) => object && typeof object.id === "string");
+    const objectById = new Map(objects.map((object: any) => [object.id, object]));
+    const pricingRule = objectById.get(objectId) as ProviderRow | undefined;
+    const pricing = pricingRule?.pricing_rule_data;
+    const discount = pricing?.discount_id ? objectById.get(pricing.discount_id) as ProviderRow | undefined : undefined;
+    const productSet = pricing?.match_products_id ? objectById.get(pricing.match_products_id) as ProviderRow | undefined : undefined;
+    const discountData = discount?.discount_data;
+    const setData = productSet?.product_set_data;
+    return {
+      status: discountData ? "available" : "partial",
+      detail: discountData ? {
+        discountType: safeText(discountData.discount_type, 40),
+        percentage: safeText(discountData.percentage, 24),
+        amountMoney: money(discountData.amount_money),
+        maximumAmountMoney: money(discountData.maximum_amount_money),
+        appliesToAllItems: setData?.all_products === true,
+        applicableCatalogIds: Array.isArray(setData?.product_ids_any)
+          ? setData.product_ids_any.filter((id: unknown) => typeof id === "string")
+          : [],
+      } : null,
+    };
+  } catch (error) {
+    if (error instanceof SquareError && error.reason === "permissions")
+      return { status: "permission_missing", detail: null };
+    return { status: "unavailable", detail: null };
+  }
+}
+
+async function readAccrualTargetName(config: SquareConfig, token: string, id: string) {
+  try {
+    const result = await squareJson(
+      config,
+      `/v2/catalog/object/${encodeURIComponent(id)}?include_related_objects=true`,
+      token,
+    );
+    const objects = [result.object, ...(Array.isArray(result.related_objects) ? result.related_objects : [])];
+    const target = result.object;
+    const parent = objects.find((object: any) => object?.type === "ITEM" || object?.item_data);
+    return safeText(
+      target?.item_variation_data?.name
+        ?? target?.item_data?.name
+        ?? target?.category_data?.name
+        ?? parent?.item_data?.name,
+    );
+  } catch {
+    return null;
+  }
+}
+
+function activityDto(event: ProviderRow) {
+  const orderId = orderIdFor(event);
+  return {
+    id: safeText(event.id, 192) ?? "",
+    type: safeText(event.type, 60) ?? "LOYALTY_EVENT",
+    createdAt: safeText(event.created_at, 40),
+    points: pointsFor(event),
+    locationId: safeText(event.location_id, 192),
+    orderId,
+  };
+}
+
+export async function readSquareLoyaltyDashboard(
+  tenantId: string,
+  environment: SquareEnvironment,
+  rawPhone: string,
+) {
+  const phone = normalizeMemberPhone(rawPhone);
+  if (!phone) throw new SquareError("invalid_selection");
+
+  const connection = (await pool.query(`SELECT status,merchant_id,application_id,access_ciphertext,expires_at,
+      permissions,locations,selected_location_ids
+    FROM tenant_square_connections WHERE tenant_id=$1 AND environment=$2`,
+    [tenantId, environment])).rows[0];
+  if (!connection?.merchant_id || connection.status !== "connected" || !connection.access_ciphertext)
+    throw new SquareError("authorization");
+  if (!connection.expires_at || new Date(connection.expires_at).getTime() <= Date.now())
+    throw new SquareError("authorization");
+
+  const config = configured(environment);
+  if (connection.application_id !== config.appId) throw new SquareError("authorization");
+  const permissions: string[] = Array.isArray(connection.permissions) ? connection.permissions : [];
+  if (!permissions.includes("LOYALTY_READ")) throw new SquareError("permissions");
+  const selectedLocationIds: string[] = Array.isArray(connection.selected_location_ids)
+    ? connection.selected_location_ids.filter((id: unknown) => typeof id === "string")
+    : [];
+  if (!selectedLocationIds.length) throw new SquareError("invalid_selection");
+
+  const token = decrypt(connection.access_ciphertext, config, tenantId, connection.merchant_id, "access");
+  const verified = await snapshot(config, token, connection.merchant_id);
+  if (verified.loyalty.status === "permission_missing") throw new SquareError("permissions");
+  if (!verified.loyalty.programId || !["available", "inactive"].includes(verified.loyalty.status))
+    throw new SquareError("program_unavailable");
+  if (selectedLocationIds.some((id) => !verified.locations.some((location) =>
+    location.id === id && location.status === "ACTIVE") || !verified.loyalty.locationIds.includes(id)))
+    throw new SquareError("invalid_selection");
+
+  const programId = verified.loyalty.programId;
+  const tierRows = verified.loyalty.rewardTiers as ProviderRow[];
+  const accrualRules = verified.loyalty.accrualRules as ProviderRow[];
+  const accrualTargetIds = [...new Set(accrualRules.flatMap((rule) => {
+    const id = rule.accrualType === "ITEM_VARIATION" ? rule.itemVariationData?.itemVariationId
+      : rule.accrualType === "CATEGORY" ? rule.categoryData?.categoryId : null;
+    return typeof id === "string" ? [id] : [];
+  }))];
+  const accrualTargetNames = permissions.includes("ITEMS_READ")
+    ? new Map(await Promise.all(accrualTargetIds.map(async (id) => [id, await readAccrualTargetName(config, token, id)] as const)))
+    : new Map<string, string | null>();
+  const rulesWithTargetNames = accrualRules.map((rule) => {
+    const id = rule.accrualType === "ITEM_VARIATION" ? rule.itemVariationData?.itemVariationId
+      : rule.accrualType === "CATEGORY" ? rule.categoryData?.categoryId : null;
+    return { ...rule, targetName: typeof id === "string" ? accrualTargetNames.get(id) ?? null : null };
+  });
+  const [promotionRead, searchedAccounts] = await Promise.all([
+    readPromotions(config, token, programId)
+      .then((rows) => ({ rows, status: "available" }))
+      .catch((error) => ({
+        rows: [] as ProviderRow[],
+        status: error instanceof SquareError && error.reason === "permissions"
+          ? "permission_missing" : "temporarily_unavailable",
+      })),
+    (async () => {
+      const rows: ProviderRow[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < 5; page++) {
+        const result = await squareJson(config, "/v2/loyalty/accounts/search", token, {
+          query: { mappings: [{ phone_number: phone }] },
+          limit: 200,
+          ...(cursor ? { cursor } : {}),
+        });
+        if (!Array.isArray(result.loyalty_accounts)) throw new SquareError("provider");
+        rows.push(...result.loyalty_accounts);
+        cursor = typeof result.cursor === "string" && result.cursor ? result.cursor : undefined;
+        if (!cursor) return { rows, incomplete: false };
+      }
+      return { rows, incomplete: Boolean(cursor) };
+    })(),
+  ]);
+  if (searchedAccounts.incomplete) throw new SquareError("provider");
+  const matchingAccounts = searchedAccounts.rows.filter((account) =>
+    account.program_id === programId && account.mapping?.phone_number === phone);
+  if (!matchingAccounts.length) throw new SquareError("not_found");
+  if (matchingAccounts.length > 1) throw new SquareError("ambiguous_customer");
+
+  const match = matchingAccounts[0];
+  if (typeof match.id !== "string") throw new SquareError("provider");
+  const accountResult = await squareJson(config, `/v2/loyalty/accounts/${encodeURIComponent(match.id)}`, token);
+  const account = accountResult.loyalty_account;
+  if (!account || account.id !== match.id || account.program_id !== programId
+    || account.mapping?.phone_number !== phone) throw new SquareError("provider");
+
+  const [eventSearch, rewardSearch] = await Promise.all([
+    pagedSearch(config, token, "/v2/loyalty/events/search", {
+      filter: { loyalty_account_filter: { loyalty_account_id: account.id } },
+    }, "events", 4),
+    pagedSearch(config, token, "/v2/loyalty/rewards/search", {
+      loyalty_account_id: account.id,
+    }, "rewards", 3),
+  ]);
+
+  const seenEventIds = new Set<string>();
+  const filteredActivity = eventSearch.rows
+    .filter((event) => event.loyalty_account_id === account.id && typeof event.id === "string")
+    .filter((event) => !seenEventIds.has(event.id) && !!seenEventIds.add(event.id))
+    .map(activityDto)
+    .filter((event) => !event.locationId || selectedLocationIds.includes(event.locationId))
+    .sort((a, b) => Date.parse(b.createdAt ?? "") - Date.parse(a.createdAt ?? ""));
+  const activityHasMore = eventSearch.hasMore || filteredActivity.length > 30;
+  const activity = filteredActivity.slice(0, 30);
+
+  const rewardsById = new Map<string, ProviderRow>();
+  for (const reward of rewardSearch.rows) {
+    if (typeof reward?.id === "string" && reward.loyalty_account_id === account.id)
+      rewardsById.set(reward.id, reward);
+  }
+  const rewards = [...rewardsById.values()].map((reward) => ({
+    id: reward.id,
+    tierId: safeText(reward.reward_tier_id, 192),
+    points: Number.isSafeInteger(reward.points) ? reward.points : null,
+    status: safeText(reward.status, 30) ?? "UNKNOWN",
+    createdAt: safeText(reward.created_at, 40),
+    redeemedAt: safeText(reward.redeemed_at, 40),
+    orderId: safeText(reward.order_id, 192),
+  }));
+
+  const customerId = typeof account.customer_id === "string" ? account.customer_id : null;
+  let customer: { name: string | null; profileStatus: string } = { name: null, profileStatus: "unavailable" };
+  if (!permissions.includes("CUSTOMERS_READ")) {
+    customer.profileStatus = "permission_missing";
+  } else if (customerId) {
+    try {
+      const result = await squareJson(config, `/v2/customers/${encodeURIComponent(customerId)}`, token);
+      if (result.customer?.id === customerId) {
+        const name = [result.customer.first_name, result.customer.last_name]
+          .filter((part) => typeof part === "string" && part.trim())
+          .join(" ")
+          .slice(0, 120);
+        customer = { name: name || null, profileStatus: "available" };
+      }
+    } catch (error) {
+      customer.profileStatus = error instanceof SquareError && error.reason === "permissions"
+        ? "permission_missing"
+        : error instanceof SquareError && error.reason === "not_found" ? "not_found" : "temporarily_unavailable";
+    }
+  }
+
+  const rewardDefinitions = permissions.includes("ITEMS_READ")
+    ? await Promise.all(tierRows.map((tier) => readRewardDefinition(config, token, tier)))
+    : tierRows.map(() => ({ status: "permission_missing", detail: null }));
+  const availableRewardTiers = tierRows.map((tier, index) => ({
+    id: safeText(tier.id, 192) ?? "",
+    name: safeText(tier.name) ?? "Square reward",
+    points: Number.isSafeInteger(tier.points) ? tier.points : null,
+    definitionStatus: rewardDefinitions[index]?.status ?? "unavailable",
+    definition: rewardDefinitions[index]?.detail ?? null,
+    legacyDefinition: tier.legacyDefinition ?? null,
+  }));
+
+  const locationName = new Map<string, string>(
+    verified.locations.map((location) => [location.id, safeText(location.name) ?? location.id]),
+  );
+  const linkedOrderIds = [...new Set([
+    ...activity.map((event) => event.orderId),
+    ...rewards.filter((reward) => reward.status === "ISSUED").map((reward) => reward.orderId),
+  ].filter((id): id is string => !!id))].slice(0, 8);
+
+  let purchasesStatus = permissions.includes("ORDERS_READ") ? "available" : "permission_missing";
+  const purchaseResults: ProviderRow[] = [];
+  if (permissions.includes("ORDERS_READ")) {
+    const results = await Promise.allSettled(linkedOrderIds.map((id) =>
+      squareJson(config, `/v2/orders/${encodeURIComponent(id)}`, token)));
+    if (results.some((result) => result.status === "rejected"
+      && (!(result.reason instanceof SquareError) || !["not_found", "permissions"].includes(result.reason.reason))))
+      purchasesStatus = "partial";
+    if (results.some((result) => result.status === "rejected"
+      && result.reason instanceof SquareError && result.reason.reason === "permissions"))
+      purchasesStatus = "permission_missing";
+    for (const result of results) {
+      if (result.status !== "fulfilled") continue;
+      const order = result.value.order;
+      if (!order || typeof order.id !== "string" || !linkedOrderIds.includes(order.id)
+        || !selectedLocationIds.includes(order.location_id)
+        || (order.customer_id && customerId && order.customer_id !== customerId)) continue;
+      purchaseResults.push({
+        id: order.id,
+        createdAt: safeText(order.created_at, 40),
+        state: safeText(order.state, 30) ?? "UNKNOWN",
+        locationId: order.location_id,
+        locationName: locationName.get(order.location_id) ?? null,
+        totalMoney: money(order.total_money),
+        items: Array.isArray(order.line_items) ? order.line_items.slice(0, 10).map((item: any) => ({
+          name: safeText(item.name) ?? "Square item",
+          quantity: safeText(item.quantity, 24),
+          totalMoney: money(item.total_money),
+        })) : [],
+      });
+    }
+  }
+
+  const accountBalance = Number.isSafeInteger(account.balance) ? account.balance : null;
+  const lifetimePoints = Number.isSafeInteger(account.lifetime_points) ? account.lifetime_points : null;
+  if (accountBalance === null) throw new SquareError("provider");
+  return {
+    source: "square",
+    syncedAt: new Date().toISOString(),
+    customer: {
+      name: customer.name,
+      profileStatus: customer.profileStatus,
+      phoneLastFour: phone.slice(-4),
+    },
+    account: {
+      balance: accountBalance,
+      lifetimePoints,
+      expiringPointDeadlines: Array.isArray(account.expiring_point_deadlines)
+        ? account.expiring_point_deadlines.map((deadline: any) => ({
+          expiresAt: safeText(deadline.expires_at, 40),
+          points: Number.isSafeInteger(deadline.points) ? deadline.points : null,
+        }))
+        : [],
+    },
+    program: {
+      id: programId,
+      status: verified.loyalty.status,
+      locationIds: verified.loyalty.locationIds,
+      selectedLocations: selectedLocationIds.map((id) => ({ id, name: locationName.get(id) ?? id })),
+      accrualRules: rulesWithTargetNames,
+      rewardTiers: availableRewardTiers,
+      promotions: promotionRead.rows,
+      promotionsStatus: promotionRead.status,
+      terminology: verified.loyalty.terminology,
+      expirationPolicy: verified.loyalty.expirationPolicy,
+    },
+    availableRewards: rewards.filter((reward) => reward.status === "ISSUED"),
+    rewardHistory: rewards,
+    activity,
+    activityHasMore,
+    purchases: {
+      status: purchasesStatus,
+      orders: purchaseResults.sort((a, b) =>
+        Date.parse(String(b.createdAt ?? "")) - Date.parse(String(a.createdAt ?? ""))),
+    },
+    notes: [
+      "Balance is Square's program-wide balance; displayed activity and purchases are limited to the selected Tenvo location.",
+      "Tenvo does not earn, adjust, issue, or redeem Square points. Use Square Restaurants Actions > Rewards at the register.",
+      "Payment/refund state is not read because PAYMENTS_READ is not granted; Square loyalty adjustments appear when Square records them.",
+    ],
+  };
+}

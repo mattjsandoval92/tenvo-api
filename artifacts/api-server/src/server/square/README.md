@@ -45,7 +45,8 @@ production application to a workspace URL.
 Requested permissions are fixed server-side:
 `CUSTOMERS_READ CUSTOMERS_WRITE LOYALTY_READ LOYALTY_WRITE MERCHANT_PROFILE_READ ORDERS_READ ITEMS_READ`.
 No payment, subscription, order-write, catalog-write or merchant-profile-write scope
-is requested. This connection task exposes no customer/points mutation routes.
+is requested. The owner panel exposes read-only customer, loyalty, catalog and linked
+order views; it does not write customers, points, rewards, orders or program settings.
 
 ## Storage and release safety
 
@@ -96,6 +97,14 @@ Mutations require the exact configured dashboard Origin. Responses are no-store.
   Invalid/replayed/wrong-session state returns 400 without redirecting; missing staff
   authentication returns 401/403 without exchanging a code.
 - `POST /refresh` `{}`: recheck identity, permissions, locations and Loyalty; renew if due.
+- `POST /loyalty/lookup` `{phone}`: normalize the app's North American phone format,
+  search the connected seller's Square Loyalty program, verify the exact phone mapping,
+  then return the current account balance, Square program earning rules and reward tiers,
+  active/scheduled promotions, issued rewards, recent selected-location events and linked
+  orders when `ORDERS_READ` permits. Multiple matches are rejected rather than guessed.
+  This endpoint performs live reads on every lookup; it does not create a local points
+  ledger or rely on a webhook subscription. Repeated events are deduplicated by Square
+  event ID, and orders must match the selected location and, when supplied, customer ID.
 - `PUT /selection` `{merchantId,locationIds,generation}`: save active authorized locations.
   Only the verified seller can be chosen. Reconnect is required to switch seller.
 - `POST /disconnect` `{confirmed:true,generation}`: revoke and clear this connection.
@@ -106,14 +115,35 @@ rewardsActive:false,generation`. No credential fields. `setupNeeded` contains va
 names only; provider errors are reduced to safe reason codes.
 
 Validation: 400 invalid input/state/selection; 401 unauthenticated; 403 insufficient
-role/origin/context; 409 stale generation/invalid authorization; 502 provider failure;
-503 incomplete application configuration or storage unavailable.
+role/origin/context; 404 no matching Loyalty account; 409 stale generation, ambiguous
+phone mapping, unavailable program or invalid location selection; 502 provider failure;
+503 incomplete application configuration or storage unavailable. Provider details,
+tokens and searched phone numbers are not written to application logs.
+
+## Hammer Burger pilot notes
+
+The dashboard reads Square's program and current account data; Square remains authoritative
+for earning, balance changes and register redemption. A balance is program-wide, while
+the displayed activity and linked orders are limited to the saved Tenvo location selection.
+The dashboard refreshes the searched account live when looked up, on manual refresh, and
+periodically while that customer view remains open. Search results are not persisted by
+Tenvo. The owner checklist in the panel covers POS earn verification, register redemption,
+balance comparison and refund follow-up.
+
+Linked orders do not include payment/refund status because this seller connection does not
+request `PAYMENTS_READ`. Square Loyalty adjustments are displayed only after Square records
+them; Tenvo does not infer a refund adjustment or change points. If Square does not return a
+linked order, loyalty balance/history remain visible and the purchase section explains the
+permission or availability limit.
 
 ## Verification
 
 `node scripts/src/cbt-sandbox.mjs --square-only` creates and drops a fresh local
 synthetic database, applies the additive migration and runs Square integration/provider
-tests plus the existing Instagram provider tests. Square HTTP responses are mocked;
+tests plus the existing Instagram provider tests. The Square integration tests cover
+owner/tenant access, phone normalization and ambiguity, selected-location filtering,
+event deduplication, reward/program reads, linked orders, safe provider errors and the
+absence of Square write calls. Square HTTP responses are mocked;
 there is no seller authorization, live API call, paid subscription or points transaction.
 Existing membership/Stripe regression suites use the same runner without the flag.
 The runner strips all external credentials from child processes.

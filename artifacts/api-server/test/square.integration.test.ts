@@ -12,7 +12,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
   let f:Awaited<ReturnType<typeof seedSynthetic>>,otherTenant:string;
   let owner:ReturnType<typeof request.agent>,worker:ReturnType<typeof request.agent>,manager:ReturnType<typeof request.agent>,otherOwner:ReturnType<typeof request.agent>,platform:ReturnType<typeof request.agent>;
   const origin=new URL(baseUrls.admin).origin,route="/api/admin/integrations/square/sandbox";
-  let merchant="merchant-synthetic",scopes:string[],failPath="",failStatus=500,renewCalls=0,revokeCalls=0,appId="synthetic-sandbox-app";
+  let merchant="merchant-synthetic",scopes:string[],failPath="",failStatus=500,renewCalls=0,revokeCalls=0,appId="synthetic-sandbox-app",ambiguousPhone=false;
   const expiry=()=>new Date(Date.now()+30*86400000).toISOString();
   const mockFetch=vi.fn(async(input:any,init:any)=>{
     const url=new URL(String(input));
@@ -24,7 +24,57 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
     }else if(url.pathname==="/oauth2/token/status")data={merchant_id:merchant,client_id:appId,scopes,expires_at:expiry()};
     else if(url.pathname.startsWith("/v2/merchants/"))data={merchant:{id:merchant,business_name:"Synthetic seller"}};
     else if(url.pathname==="/v2/locations")data={locations:[{id:"active-a",name:"Synthetic North",status:"ACTIVE",merchant_id:merchant},{id:"active-b",name:"Synthetic South",status:"ACTIVE",merchant_id:merchant},{id:"inactive",name:"Closed",status:"INACTIVE",merchant_id:merchant}]};
-    else if(url.pathname==="/v2/loyalty/programs/main")data={program:{id:"synthetic-program",status:"ACTIVE",location_ids:["active-a"]}};
+    else if(url.pathname==="/v2/loyalty/programs/main")data={program:{
+      id:"synthetic-program",status:"ACTIVE",location_ids:["active-a"],
+      accrual_rules:[{accrual_type:"SPEND",points:1,spend_data:{amount_money:{amount:1000,currency:"USD"}}}],
+      reward_tiers:[{id:"tier-100",name:"$5 Off",points:100,pricing_rule_reference:{object_id:"pricing-1",catalog_version:2}}],
+      expiration_policy:"NEVER",
+    }};
+    else if(url.pathname==="/v2/loyalty/programs/synthetic-program/promotions")data={loyalty_promotions:[{
+      id:`promotion-${url.searchParams.get("status")}`,name:"Synthetic Double Points",
+      status:url.searchParams.get("status"),incentive:{points:2},available_time:{start_at:"2026-11-01T00:00:00Z"},
+    }]};
+    else if(url.pathname==="/v2/loyalty/accounts/search"){
+      const phone=JSON.parse(init.body).query.mappings[0].phone_number;
+      const matches=phone==="+15555550123"?[
+        {id:"account-one",program_id:"synthetic-program",mapping:{phone_number:phone}},
+        ...(ambiguousPhone?[{id:"account-two",program_id:"synthetic-program",mapping:{phone_number:phone}}]:[]),
+      ]:[];
+      data={loyalty_accounts:matches};
+    }
+    else if(url.pathname==="/v2/loyalty/accounts/account-one")data={loyalty_account:{
+      id:"account-one",program_id:"synthetic-program",customer_id:"customer-one",
+      mapping:{phone_number:"+15555550123"},balance:420,lifetime_points:800,
+      expiring_point_deadlines:[{expires_at:"2027-01-01T00:00:00Z",points:25}],
+    }};
+    else if(url.pathname==="/v2/customers/customer-one")data={customer:{id:"customer-one",first_name:"Sample",last_name:"Customer"}};
+    else if(url.pathname==="/v2/loyalty/events/search"){
+      const accountFilter=JSON.parse(init.body).query.filter.loyalty_account_filter.loyalty_account_id;
+      data={events:accountFilter==="account-one"?[
+        {id:"event-earn",type:"ACCUMULATE_POINTS",loyalty_account_id:"account-one",location_id:"active-a",created_at:"2026-11-18T12:00:00Z",accumulate_points:{points:25,order_id:"order-one"}},
+        {id:"event-earn",type:"ACCUMULATE_POINTS",loyalty_account_id:"account-one",location_id:"active-a",created_at:"2026-11-18T12:00:00Z",accumulate_points:{points:25,order_id:"order-one"}},
+        {id:"event-other-location",type:"REDEEM_REWARD",loyalty_account_id:"account-one",location_id:"active-b",created_at:"2026-11-18T11:00:00Z",redeem_reward:{points:100}},
+        {id:"event-other-account",type:"ACCUMULATE_POINTS",loyalty_account_id:"account-two",location_id:"active-a",created_at:"2026-11-18T10:00:00Z",accumulate_points:{points:500}},
+      ]:[]};
+    }
+    else if(url.pathname==="/v2/loyalty/rewards/search"){
+      const accountId=JSON.parse(init.body).query.loyalty_account_id;
+      data={rewards:accountId==="account-one"?[
+        {id:"reward-one",loyalty_account_id:"account-one",reward_tier_id:"tier-100",points:100,status:"ISSUED",created_at:"2026-11-18T12:00:00Z"},
+        {id:"reward-other-account",loyalty_account_id:"account-two",reward_tier_id:"tier-100",points:100,status:"ISSUED"},
+      ]:[]};
+    }
+    else if(url.pathname==="/v2/orders/order-one")data={order:{
+      id:"order-one",customer_id:"customer-one",location_id:"active-a",created_at:"2026-11-18T12:00:00Z",
+      state:"COMPLETED",total_money:{amount:2500,currency:"USD"},
+      line_items:[{name:"Burger",quantity:"1",total_money:{amount:2500,currency:"USD"}}],
+    }};
+    else if(url.pathname==="/v2/catalog/object/pricing-1")data={object:{
+      id:"pricing-1",pricing_rule_data:{discount_id:"discount-1",match_products_id:"product-set"},
+    },related_objects:[
+      {id:"discount-1",discount_data:{discount_type:"FIXED_PERCENTAGE",percentage:"10"}},
+      {id:"product-set",product_set_data:{all_products:true}},
+    ]};
     else if(url.pathname==="/oauth2/revoke"){revokeCalls++;data={success:true};}
     else throw Error("Unexpected mocked endpoint");
     return new Response(JSON.stringify(data));
@@ -54,7 +104,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
   });
   beforeEach(async()=>{
     await pool.query("TRUNCATE square_oauth_states,tenant_square_connections");
-    scopes=[...SQUARE_SCOPES];merchant="merchant-synthetic";failPath="";failStatus=500;renewCalls=0;revokeCalls=0;appId="synthetic-sandbox-app";
+    scopes=[...SQUARE_SCOPES];merchant="merchant-synthetic";failPath="";failStatus=500;renewCalls=0;revokeCalls=0;appId="synthetic-sandbox-app";ambiguousPhone=false;
     vi.stubEnv("TENVO_SQUARE_DASHBOARD_URL",origin+"/admin/");
     for(const env of ["SANDBOX","PRODUCTION"]){
       vi.stubEnv(`TENVO_SQUARE_${env}_APPLICATION_ID`,`synthetic-${env.toLowerCase()}-app`);
@@ -70,7 +120,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
     await request(app).get(route).expect(401);
     for(const agent of [worker,manager]){
       await agent.get(route).expect(403);
-      for(const suffix of ["/connect","/refresh","/disconnect"])await agent.post(route+suffix).set("Origin",origin).send({}).expect(403);
+      for(const suffix of ["/connect","/refresh","/disconnect","/loyalty/lookup"])await agent.post(route+suffix).set("Origin",origin).send({phone:"5555550123"}).expect(403);
       await agent.put(route+"/selection").set("Origin",origin).send({}).expect(403);
       await agent.get(route+"/callback").query({state:"bad"}).expect(403);
     }
@@ -244,6 +294,90 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
     const saved=await selectSquareLocations(f.tenant,"sandbox",merchant,["active-a"],state.generation);
     expect(saved.loyalty.status).toBe("no_program");expect(saved.rewardsActive).toBe(false);
     expect(mockFetch.mock.calls.filter(([url,init])=>String(url).includes("/v2/")&&init.method!=="GET")).toHaveLength(0);
+  });
+  it("looks up the exact Square account and returns deduplicated selected-location data only",async()=>{
+    const status=await connect();
+    await owner.put(route+"/selection").set("Origin",origin).send({merchantId:merchant,locationIds:["active-a"],generation:status.generation}).expect(200);
+    mockFetch.mockClear();
+    const result=await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"(555) 555-0123"}).expect(200);
+    expect(result.body).toMatchObject({
+      source:"square",
+      customer:{name:"Sample Customer",phoneLastFour:"0123"},
+      account:{balance:420,lifetimePoints:800},
+      program:{status:"available",selectedLocations:[{id:"active-a",name:"Synthetic North"}]},
+      availableRewards:[{id:"reward-one",tierId:"tier-100",status:"ISSUED"}],
+      purchases:{status:"available",orders:[{id:"order-one",locationId:"active-a",totalMoney:{amount:2500,currency:"USD"}}]},
+    });
+    expect(result.body.activity).toHaveLength(1);
+    expect(result.body.activity[0]).toMatchObject({id:"event-earn",points:25,orderId:"order-one"});
+    expect(result.body.program.accrualRules[0]).toMatchObject({accrualType:"SPEND",points:1});
+    expect(result.body.program.rewardTiers[0]).toMatchObject({name:"$5 Off",points:100,definition:{discountType:"FIXED_PERCENTAGE"}});
+    expect(result.body.program.promotions.map((promotion:any)=>promotion.status).sort()).toEqual(["ACTIVE","SCHEDULED"]);
+    expect(result.body.notes.join(" ")).toContain("Tenvo does not earn");
+    const retried=await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"5555550123"}).expect(200);
+    expect(retried.body.activity.map((event:any)=>event.id)).toEqual(result.body.activity.map((event:any)=>event.id));
+    expect(retried.body.account.balance).toBe(result.body.account.balance);
+    const readOnlyPostPaths=new Set([
+      "/oauth2/token/status",
+      "/v2/loyalty/accounts/search",
+      "/v2/loyalty/events/search",
+      "/v2/loyalty/rewards/search",
+    ]);
+    const writes=mockFetch.mock.calls.filter(([url,init])=>{
+      const path=new URL(String(url)).pathname;
+      return init.method!=="GET"&&!(init.method==="POST"&&readOnlyPostPaths.has(path));
+    });
+    expect(writes).toHaveLength(0);
+    expect(JSON.stringify(result.body)).not.toMatch(/synthetic-access|synthetic-refresh|ciphertext|synthetic-secret/);
+  });
+  it("rejects invalid and unmatched phone numbers without reusing earlier customer data",async()=>{
+    const status=await connect();
+    await owner.put(route+"/selection").set("Origin",origin).send({merchantId:merchant,locationIds:["active-a"],generation:status.generation}).expect(200);
+    mockFetch.mockClear();
+    await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"not a phone"}).expect(400);
+    expect(mockFetch).not.toHaveBeenCalled();
+    await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"5555550123"}).expect(200);
+    const notFound=await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"555-555-0199"}).expect(404);
+    expect(notFound.body).toMatchObject({reason:"not_found"});
+    expect(JSON.stringify(notFound.body)).not.toContain("Sample Customer");
+    expect(mockFetch.mock.calls.some(([url])=>new URL(String(url)).pathname==="/v2/loyalty/accounts/search")).toBe(true);
+  });
+  it("refuses ambiguous phone mappings without exposing a Square account",async()=>{
+    const status=await connect();
+    await owner.put(route+"/selection").set("Origin",origin).send({merchantId:merchant,locationIds:["active-a"],generation:status.generation}).expect(200);
+    ambiguousPhone=true;
+    const result=await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"5555550123"}).expect(409);
+    expect(result.body).toMatchObject({reason:"ambiguous_customer"});
+    expect(result.body.message).not.toContain("account-one");
+    expect(mockFetch.mock.calls.some(([url])=>new URL(String(url)).pathname==="/v2/loyalty/accounts/account-one")).toBe(false);
+  });
+  it("does not let another tenant read the connected restaurant's Square data",async()=>{
+    const status=await connect();
+    await owner.put(route+"/selection").set("Origin",origin).send({merchantId:merchant,locationIds:["active-a"],generation:status.generation}).expect(200);
+    mockFetch.mockClear();
+    await otherOwner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"5555550123"}).expect(409);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+  it("returns a safe temporary error when Square read calls fail",async()=>{
+    const status=await connect();
+    await owner.put(route+"/selection").set("Origin",origin).send({merchantId:merchant,locationIds:["active-a"],generation:status.generation}).expect(200);
+    failPath="/v2/loyalty/accounts/search";
+    const result=await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"5555550123"}).expect(502);
+    expect(result.body.message).toContain("Square could not complete this read");
+    expect(JSON.stringify(result.body)).not.toContain("DO_NOT_EXPOSE_PROVIDER_DETAIL");
+  });
+  it("keeps the current balance available when promotion or linked-order reads are partial",async()=>{
+    const status=await connect();
+    await owner.put(route+"/selection").set("Origin",origin).send({merchantId:merchant,locationIds:["active-a"],generation:status.generation}).expect(200);
+    failPath="/v2/loyalty/programs/synthetic-program/promotions";
+    let result=await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"5555550123"}).expect(200);
+    expect(result.body.account.balance).toBe(420);
+    expect(result.body.program.promotionsStatus).toBe("temporarily_unavailable");
+    failPath="/v2/orders/order-one";
+    result=await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"5555550123"}).expect(200);
+    expect(result.body.account.balance).toBe(420);
+    expect(result.body.purchases.status).toBe("partial");
+    expect(result.body.purchases.orders).toEqual([]);
   });
   it("requires explicit disconnect confirmation and current generation",async()=>{
     const status=await connect();

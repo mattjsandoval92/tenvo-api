@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { SquareLoyaltyView } from "./SquareLoyaltyView";
 import "./SquarePanel.css";
 
 type Env = "sandbox" | "production";
@@ -17,7 +18,15 @@ export type SquareState = {
   expiresAt: string | null;
   lastCheckedAt: string | null;
   error: string | null;
-  loyalty: { status: string; programId: string | null; locationIds: string[] };
+  loyalty: {
+    status: string;
+    programId: string | null;
+    locationIds: string[];
+    accrualRules: Array<Record<string, unknown>>;
+    rewardTiers: Array<Record<string, unknown>>;
+    terminology: unknown;
+    expirationPolicy: unknown;
+  };
   rewardsActive: false;
   generation: number;
 };
@@ -279,6 +288,11 @@ export function SquarePanel() {
               {state.permissions.length === 0 ? <p className="muted">None</p> : <div className="sq-chips">{state.permissions.map((p) => <code key={p}>{p}</code>)}</div>}
             </div>
           </div>
+
+          {connected && state.merchant && state.selectedLocationIds.length > 0
+            && ["available", "inactive"].includes(state.loyalty.status) && (
+              <SquareLoyaltyView key={`${env}-${state.merchant.id}`} env={env} state={state} />
+            )}
         </>
       ) : null}
 
