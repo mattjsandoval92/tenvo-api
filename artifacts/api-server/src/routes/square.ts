@@ -1,5 +1,6 @@
 import {Router,type IRouter,type Response} from "express";
 import {z} from "zod";
+import {pool} from "@workspace/db";
 import {requireStaff} from "../middlewares/auth";
 import type {TenantRequest} from "../server/request-context";
 import {beginSquare,completeSquare,consumeSquareState,disconnectSquare,refreshSquare,selectSquareLocations,squareState} from "../server/square/connections";
@@ -73,6 +74,87 @@ router.get(base+"/callback",async(req:TenantRequest,res)=>{
   }
 });
 router.post(base+"/refresh",async(req:TenantRequest,res)=>{try{res.json(await refreshSquare(req.tenantId!,env(req)));}catch(e){failure(req,res,e);}});
+router.post(base+"/loyalty/member-search",async(req:TenantRequest,res)=>{
+  const body=z.object({query:z.string().trim().min(2).max(120)}).strict().safeParse(req.body);
+  if(!body.success){
+    res.status(400).json({error:"INVALID_MEMBER_SEARCH",message:"Enter a phone number, full email address, or at least two characters of a member name."});
+    return;
+  }
+  const query=body.data.query;
+  let rows;
+  if(query.includes("@")){
+    rows=(await pool.query(
+      `SELECT m.id,m.name,m.email,m.phone,(m.phone_verified_at IS NOT NULL) AS "phoneVerified",
+              m.status,m.member_since AS "memberSince",
+              membership.plan_name AS tier,membership.membership_status AS "membershipStatus",
+              membership.current_period_end AS "membershipPeriodEnd"
+         FROM members m
+         LEFT JOIN LATERAL (
+           SELECT p.name AS plan_name,ms.status AS membership_status,ms.current_period_end
+             FROM memberships ms JOIN plans p ON p.id=ms.plan_id AND p.tenant_id=ms.tenant_id
+            WHERE ms.tenant_id=m.tenant_id AND ms.member_id=m.id
+            ORDER BY (ms.status='active') DESC,ms.current_period_end DESC
+            LIMIT 1
+         ) membership ON true
+        WHERE m.tenant_id=$1 AND lower(COALESCE(m.email,''))=lower($2)
+        ORDER BY m.name,m.id LIMIT 21`,
+      [req.tenantId!,query],
+    )).rows;
+  }else if(/^[+\d\s().-]+$/.test(query)){
+    const phone=normalizeMemberPhone(query);
+    if(!phone){
+      res.status(400).json({error:"INVALID_MEMBER_SEARCH",message:"Enter a complete North American phone number, full email address, or member name."});
+      return;
+    }
+    rows=(await pool.query(
+      `SELECT m.id,m.name,m.email,m.phone,(m.phone_verified_at IS NOT NULL) AS "phoneVerified",
+              m.status,m.member_since AS "memberSince",
+              membership.plan_name AS tier,membership.membership_status AS "membershipStatus",
+              membership.current_period_end AS "membershipPeriodEnd"
+         FROM members m
+         LEFT JOIN LATERAL (
+           SELECT p.name AS plan_name,ms.status AS membership_status,ms.current_period_end
+             FROM memberships ms JOIN plans p ON p.id=ms.plan_id AND p.tenant_id=ms.tenant_id
+            WHERE ms.tenant_id=m.tenant_id AND ms.member_id=m.id
+            ORDER BY (ms.status='active') DESC,ms.current_period_end DESC
+            LIMIT 1
+         ) membership ON true
+        WHERE m.tenant_id=$1
+          AND regexp_replace(COALESCE(m.phone,''),'[^0-9]','','g')=regexp_replace($2,'[^0-9]','','g')
+        ORDER BY m.name,m.id LIMIT 21`,
+      [req.tenantId!,phone],
+    )).rows;
+  }else{
+    rows=(await pool.query(
+      `SELECT m.id,m.name,m.email,m.phone,(m.phone_verified_at IS NOT NULL) AS "phoneVerified",
+              m.status,m.member_since AS "memberSince",
+              membership.plan_name AS tier,membership.membership_status AS "membershipStatus",
+              membership.current_period_end AS "membershipPeriodEnd"
+         FROM members m
+         LEFT JOIN LATERAL (
+           SELECT p.name AS plan_name,ms.status AS membership_status,ms.current_period_end
+             FROM memberships ms JOIN plans p ON p.id=ms.plan_id AND p.tenant_id=ms.tenant_id
+            WHERE ms.tenant_id=m.tenant_id AND ms.member_id=m.id
+            ORDER BY (ms.status='active') DESC,ms.current_period_end DESC
+            LIMIT 1
+         ) membership ON true
+        WHERE m.tenant_id=$1 AND strpos(lower(m.name),lower($2))>0
+        ORDER BY m.name,m.id LIMIT 21`,
+      [req.tenantId!,query],
+    )).rows;
+  }
+  const truncated=rows.length>20;
+  res.json({
+    results:rows.slice(0,20).map((row)=>({
+      id:row.id,name:row.name,email:row.email,phone:row.phone,phoneVerified:row.phoneVerified,
+      status:row.status,memberSince:row.memberSince,
+      membership:row.tier?{
+        tier:row.tier,status:row.membershipStatus,currentPeriodEnd:row.membershipPeriodEnd,
+      }:null,
+    })),
+    truncated,
+  });
+});
 router.post(base+"/loyalty/lookup",async(req:TenantRequest,res)=>{
   const body=z.object({phone:z.string().trim().min(7).max(32).regex(/^[+\d\s().-]+$/)}).strict().safeParse(req.body);
   if(!body.success){res.status(400).json({error:"INVALID_PHONE",message:"Enter the phone number the customer uses in the Tenvo app."});return;}

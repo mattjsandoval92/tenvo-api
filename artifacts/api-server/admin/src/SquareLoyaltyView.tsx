@@ -1,7 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowDownUp, Clock3, RefreshCw, Search, ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { FormEvent } from "react";
+import { ArrowDownUp, Check, Clock3, RefreshCw, Search, ShieldCheck, UserRound } from "lucide-react";
 import { api } from "./api";
 import type { SquareState } from "./SquarePanel";
+
+type LoyaltyMember = {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  phoneVerified: boolean;
+  status: string;
+  memberSince: string | null;
+  membership: { tier: string; status: string; currentPeriodEnd: string | null } | null;
+};
+type MemberSearchResponse = { results: LoyaltyMember[]; truncated: boolean };
 
 type SquareLoyaltySnapshot = {
   syncedAt: string;
@@ -92,19 +105,28 @@ function promotionSchedule(promotion: SquareLoyaltySnapshot["program"]["promotio
 }
 
 export function SquareLoyaltyView({ env, state }: Props) {
-  const [phone, setPhone] = useState("");
+  const [query, setQuery] = useState("");
+  const [candidates, setCandidates] = useState<LoyaltyMember[]>([]);
+  const [truncated, setTruncated] = useState(false);
+  const [searchDone, setSearchDone] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [selectedMember, setSelectedMember] = useState<LoyaltyMember | null>(null);
   const [searchedPhone, setSearchedPhone] = useState("");
   const [snapshot, setSnapshot] = useState<SquareLoyaltySnapshot | null>(null);
   const [error, setError] = useState("");
+  const [searchError, setSearchError] = useState("");
   const [busy, setBusy] = useState(false);
   const [liveStatus, setLiveStatus] = useState<LiveStatus>("idle");
   const [syncNotice, setSyncNotice] = useState("");
-  const [lastRelevantEventAt, setLastRelevantEventAt] = useState(state.webhook.lastReceivedAt);
+  const [lastSessionEventAt, setLastSessionEventAt] = useState<string | null>(null);
+  const [lastSuccessfulRefreshAt, setLastSuccessfulRefreshAt] = useState<string | null>(null);
   const [clockNow, setClockNow] = useState(Date.now());
   const requestId = useRef(0);
+  const searchId = useRef(0);
   const lastSync = useRef(0);
   const lastEventId = useRef("0");
   const base = `/api/admin/integrations/square/${env}/loyalty/lookup`;
+  const searchBase = `/api/admin/integrations/square/${env}/loyalty/member-search`;
   const eventsBase = `/api/admin/integrations/square/${env}/loyalty/events`;
 
   const load = useCallback(async (number: string, quiet = false) => {
@@ -120,13 +142,14 @@ export function SquareLoyaltyView({ env, state }: Props) {
       setSnapshot(result);
       setSearchedPhone(number);
       lastSync.current = Date.now();
+      setLastSuccessfulRefreshAt(result.syncedAt);
       setSyncNotice("");
       if (result.eventCursor && BigInt(result.eventCursor) > BigInt(lastEventId.current))
         lastEventId.current = result.eventCursor;
     } catch (cause) {
       if (id !== requestId.current) return;
       setError(cause instanceof Error ? cause.message : "Square loyalty data could not be refreshed.");
-      setSyncNotice("Showing the last successful Square read. Refresh again when Square is available.");
+      setSyncNotice(snapshot ? "Showing the last successful Square read. Refresh again when Square is available." : "");
     } finally {
       if (id === requestId.current) setBusy(false);
     }
@@ -134,13 +157,21 @@ export function SquareLoyaltyView({ env, state }: Props) {
 
   useEffect(() => {
     requestId.current += 1;
-    setPhone("");
+    searchId.current += 1;
+    setQuery("");
+    setCandidates([]);
+    setTruncated(false);
+    setSearchDone(false);
+    setSearching(false);
+    setSelectedMember(null);
     setSearchedPhone("");
     setSnapshot(null);
     setError("");
+    setSearchError("");
     setSyncNotice("");
     setLiveStatus("idle");
-    setLastRelevantEventAt(state.webhook.lastReceivedAt);
+    setLastSessionEventAt(null);
+    setLastSuccessfulRefreshAt(null);
     setClockNow(Date.now());
     lastEventId.current = "0";
   }, [env, state.merchant?.id, state.webhook.lastReceivedAt]);
@@ -165,8 +196,8 @@ export function SquareLoyaltyView({ env, state }: Props) {
 
   const liveAvailable = state.webhook.configured
     && liveStatus === "connected"
-    && !!lastRelevantEventAt
-    && clockNow - Date.parse(lastRelevantEventAt) < 5 * 60 * 1000;
+    && !!lastSessionEventAt
+    && clockNow - Date.parse(lastSessionEventAt) < 5 * 60 * 1000;
 
   useEffect(() => {
     if (!searchedPhone || !snapshot?.channelToken) return;
@@ -187,7 +218,7 @@ export function SquareLoyaltyView({ env, state }: Props) {
         const cursor = data.cursor ?? message.lastEventId;
         if (cursor && /^\d+$/.test(cursor) && BigInt(cursor) <= BigInt(lastEventId.current)) return;
         if (cursor && /^\d+$/.test(cursor)) lastEventId.current = cursor;
-        setLastRelevantEventAt(new Date().toISOString());
+        setLastSessionEventAt(new Date().toISOString());
         setSyncNotice("Square confirmed a loyalty update. Reading the latest balance from Square…");
         void load(searchedPhone, true);
       } catch {
@@ -212,25 +243,79 @@ export function SquareLoyaltyView({ env, state }: Props) {
     return () => window.clearInterval(timer);
   }, [liveAvailable, load, searchedPhone]);
 
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const value = phone.trim();
+    const value = query.trim();
     if (!value) {
-      setError("Enter the phone number the customer uses in the Tenvo app.");
+      setSearchError("Enter a name, email, or phone number to find the local member.");
       return;
     }
+    const id = ++searchId.current;
     requestId.current += 1;
+    setSearching(true);
+    setSearchDone(false);
+    setSearchError("");
+    setError("");
+    setCandidates([]);
+    setTruncated(false);
+    setSelectedMember(null);
     setSnapshot(null);
     setSearchedPhone("");
     setSyncNotice("");
+    setLastSuccessfulRefreshAt(null);
+    setLiveStatus("idle");
+    try {
+      const result = await api<MemberSearchResponse>(searchBase, {
+        method: "POST",
+        body: JSON.stringify({ query: value }),
+      });
+      if (id !== searchId.current) return;
+      setCandidates(result.results);
+      setTruncated(result.truncated);
+      setSearchDone(true);
+    } catch (cause) {
+      if (id !== searchId.current) return;
+      setSearchError(cause instanceof Error ? cause.message : "Member search is unavailable.");
+    } finally {
+      if (id === searchId.current) setSearching(false);
+    }
+  }
+
+  function chooseMember(member: LoyaltyMember) {
+    requestId.current += 1;
+    setSelectedMember(member);
+    setSnapshot(null);
+    setSearchedPhone("");
+    setError("");
+    setSyncNotice("");
+    setLastSuccessfulRefreshAt(null);
+    setLiveStatus("idle");
+  }
+
+  function loadSelectedMember() {
+    if (!selectedMember?.phone) return;
+    setError("");
     setLiveStatus("connecting");
-    await load(value);
+    void load(selectedMember.phone);
   }
 
   const selectedLocationText = snapshot?.program.selectedLocations.map((location) => location.name).join(", ");
   const issuedTierName = (tierId: string | null) =>
     snapshot?.program.rewardTiers.find((tier) => tier.id === tierId)?.name ?? "Square reward";
   const orders = new Map(snapshot?.purchases.orders.map((order) => [order.id, order]) ?? []);
+  const nextReward = useMemo(() => {
+    if (!snapshot || !Number.isFinite(snapshot.account.balance)) return null;
+    return [...snapshot.program.rewardTiers]
+      .filter((tier) => typeof tier.points === "number" && Number.isFinite(tier.points) && tier.points > snapshot.account.balance)
+      .sort((a, b) => (a.points ?? 0) - (b.points ?? 0))[0] ?? null;
+  }, [snapshot]);
+  const rewardProgress = snapshot && nextReward && typeof nextReward.points === "number"
+    ? Math.max(0, Math.min(100, (snapshot.account.balance / nextReward.points) * 100))
+    : null;
+  const hasReachableReward = !!snapshot && snapshot.program.rewardTiers.some(
+    (tier) => typeof tier.points === "number" && Number.isFinite(tier.points),
+  );
+  const pollingActive = !!searchedPhone && !liveAvailable;
 
   return (
     <section className="sq-loyalty card" data-testid="panel-square-loyalty">
@@ -238,7 +323,7 @@ export function SquareLoyaltyView({ env, state }: Props) {
         <div>
           <p className="eyebrow">SQUARE · LIVE LOYALTY</p>
           <h2>Customer loyalty lookup</h2>
-          <p className="muted">Find the Square Loyalty account using the same phone number the customer uses in the Tenvo app.</p>
+          <p className="muted">Find the exact Tenvo member first. Square is queried by phone only after you select that member.</p>
         </div>
         {snapshot && (
           <button type="button" onClick={() => void load(searchedPhone)} disabled={busy} data-testid="button-square-loyalty-refresh">
@@ -254,22 +339,107 @@ export function SquareLoyaltyView({ env, state }: Props) {
         <ShieldCheck size={18} aria-hidden="true" />
         <span>Square controls earning rules, balances, and redemption. This panel never awards points or redeems rewards; use Square at the register.</span>
       </div>
+      {state.missingPermissions.length > 0 && (
+        <div className="sq-callout sq-warn" role="status" data-testid="text-square-loyalty-permissions">
+          <span>Square connection permissions are incomplete: {state.missingPermissions.join(", ")}. Some account details may be unavailable.</span>
+        </div>
+      )}
 
       <form className="sq-lookup-form" onSubmit={submit}>
-        <label htmlFor="sq-customer-phone">Customer phone number</label>
+        <label htmlFor="sq-member-query">Search Tenvo members</label>
         <div>
-          <input id="sq-customer-phone" type="tel" inputMode="tel" autoComplete="tel" value={phone}
-            onChange={(event) => { requestId.current += 1; setBusy(false); setError(""); setPhone(event.target.value); setSnapshot(null); setSearchedPhone(""); }}
-            placeholder="(555) 555-0123" maxLength={32} data-testid="input-square-customer-phone" />
-          <button type="submit" className="primary" disabled={busy || !phone.trim()} data-testid="button-square-customer-lookup">
-            <Search size={15} aria-hidden="true" />{busy ? "Looking up…" : "Look up"}
+          <input id="sq-member-query" type="search" autoComplete="off" value={query}
+            onChange={(event) => {
+              searchId.current += 1;
+              requestId.current += 1;
+              setSearching(false);
+              setSearchError("");
+              setSearchDone(false);
+              setCandidates([]);
+              setSelectedMember(null);
+              setSnapshot(null);
+              setSearchedPhone("");
+              setError("");
+              setQuery(event.target.value);
+            }}
+            placeholder="Name, email, or phone" maxLength={160} aria-describedby="sq-member-search-hint" data-testid="input-square-customer-phone" />
+          <button type="submit" className="primary" disabled={searching || !query.trim()} data-testid="button-square-customer-lookup">
+            <Search size={15} aria-hidden="true" />{searching ? "Searching members…" : "Find members"}
           </button>
         </div>
+        <small id="sq-member-search-hint">Search is limited to Tenvo member records. No Square name or email lookup is performed.</small>
       </form>
+
+      {searchError && (
+        <div className="sq-callout sq-bad" role="alert" data-testid="text-square-member-search-error">
+          <span>{searchError}</span>
+        </div>
+      )}
+
+      {searching && <div className="sq-live-skeleton sq-member-skeleton" aria-busy="true" aria-label="Searching Tenvo members"><i /><i /></div>}
+
+      {searchDone && (
+        <div className="sq-member-results" aria-live="polite" data-testid="section-square-member-results">
+          <div className="sq-member-results-heading">
+            <div><h3>Matching Tenvo members</h3><p className="muted">Select the person whose account you intend to review.</p></div>
+            <span>{candidates.length} {candidates.length === 1 ? "match" : "matches"}</span>
+          </div>
+          {candidates.length ? (
+            <ul className="sq-member-candidates">
+              {candidates.map((member) => {
+                const isSelected = selectedMember?.id === member.id;
+                return (
+                  <li key={member.id}>
+                    <button type="button" className={`sq-member-candidate ${isSelected ? "selected" : ""}`}
+                      onClick={() => chooseMember(member)} aria-pressed={isSelected}
+                      data-testid={`button-square-member-select-${member.id}`}>
+                      <span className="sq-member-avatar" aria-hidden="true"><UserRound size={17} /></span>
+                      <span className="sq-member-identity">
+                        <strong>{member.name}</strong>
+                        <small>{member.email ?? "No email on file"}</small>
+                        <small>{member.phone ?? "No phone on file"} · {member.phoneVerified ? "Phone verified" : "Phone not verified"}</small>
+                      </span>
+                      <span className="sq-member-pick">{isSelected ? <><Check size={15} aria-hidden="true" /> Selected</> : "Select member"}</span>
+                    </button>
+                    <span className="sq-member-status">{member.status.replaceAll("_", " ")}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : <p className="sq-member-empty">No Tenvo members matched this search. Try a different name, email, or phone.</p>}
+          {truncated && <p className="sq-member-truncated">More matches exist than are shown. Refine the search before choosing.</p>}
+        </div>
+      )}
+
+      {selectedMember && (
+        <div className="sq-selected-member" data-testid="section-square-selected-member">
+          <div className="sq-selected-member-heading">
+            <div><span className="sq-member-kicker">Selected Tenvo member</span><h3>{selectedMember.name}</h3></div>
+            {selectedMember.membership && <span className="sq-membership-tier">{selectedMember.membership.tier}</span>}
+          </div>
+          <div className="sq-member-facts">
+            <div><span>Member status</span><strong>{selectedMember.status.replaceAll("_", " ")}</strong></div>
+            <div><span>Member since</span><strong>{dateLabel(selectedMember.memberSince)}</strong></div>
+            <div><span>Phone on file</span><strong>{selectedMember.phone ?? "Missing phone"}</strong><small>{selectedMember.phone ? selectedMember.phoneVerified ? "Verified phone" : "Phone is not verified" : "Square lookup requires a phone number."}</small></div>
+            <div><span>Membership</span><strong>{selectedMember.membership ? selectedMember.membership.status.replaceAll("_", " ") : "No paid membership"}</strong><small>{selectedMember.membership ? `Tier: ${selectedMember.membership.tier}${selectedMember.membership.currentPeriodEnd ? ` · through ${dateLabel(selectedMember.membership.currentPeriodEnd)}` : ""}` : "This member's loyalty profile remains available without a membership."}</small></div>
+          </div>
+          <div className="sq-selected-member-action">
+            <p className={`sq-phone-verification ${selectedMember.phone && !selectedMember.phoneVerified ? "is-caution" : ""}`}>
+              {selectedMember.phone
+                ? selectedMember.phoneVerified ? "Verified phone will be used for the Square lookup." : "Phone is not verified. Verify the member's phone before looking up Square."
+                : "No phone is on file, so a Square lookup cannot be made for this member."}
+            </p>
+            <button type="button" className="primary" onClick={loadSelectedMember}
+              disabled={!selectedMember.phone || !selectedMember.phoneVerified || busy} data-testid="button-square-selected-member-lookup">
+              <Search size={15} aria-hidden="true" />{busy ? "Looking up Square…" : "Look up this member in Square"}
+            </button>
+          </div>
+        </div>
+      )}
 
       {error && (
         <div className="sq-callout sq-bad" role="alert" data-testid="text-square-loyalty-error">
-          <span>{error}{snapshot ? ` Showing the last successful sync from ${dateLabel(snapshot.syncedAt)}.` : ""}</span>
+          <span>{error}{snapshot ? ` Showing the last successful Square refresh from ${dateLabel(snapshot.syncedAt)}.` : " The selected Tenvo member and membership remain available above."}</span>
         </div>
       )}
 
@@ -278,17 +448,39 @@ export function SquareLoyaltyView({ env, state }: Props) {
       {snapshot && (
         <>
           <div className="sq-live-sync" data-testid="text-square-loyalty-sync">
-            <span><Clock3 size={15} aria-hidden="true" /> Last successful sync: <strong>{dateLabel(snapshot.syncedAt)}</strong></span>
+            <span><Clock3 size={15} aria-hidden="true" /> Last successful Square refresh: <strong>{dateLabel(lastSuccessfulRefreshAt ?? snapshot.syncedAt)}</strong></span>
             <span>Selected location: <strong>{selectedLocationText || "Not available"}</strong></span>
           </div>
-          <div className="sq-callout sq-info sq-live-connection" role="status" data-testid="text-square-loyalty-live-status">
-            <span>
-              {!state.webhook.configured ? "Square webhook verification is not configured; manual refresh and a two-minute foreground fallback are available."
-                : liveAvailable ? "Live Square updates connected."
-                  : liveStatus === "connected" ? "Listening for Square updates; fallback refresh is active until a recent verified delivery arrives."
-                    : liveStatus === "reconnecting" ? "Live updates are reconnecting; a two-minute foreground refresh is active."
-                      : "Connecting to Square updates; a two-minute foreground refresh is available if live delivery is unavailable."}
-            </span>
+          <div className="sq-live-connection" role="status" data-testid="text-square-loyalty-live-status">
+            <div className="sq-live-connection-row">
+              <span className="sq-connection-label">Webhook verification</span>
+              <strong className={state.webhook.configured && state.webhook.status !== "storage_unavailable" ? "is-ready" : "is-unavailable"}>
+                {state.webhook.status === "storage_unavailable" ? "Event storage unavailable"
+                  : state.webhook.configured ? "Server verification configured" : "Configuration incomplete"}
+              </strong>
+              <small>Configuration does not confirm a subscription in Square Developer Console.</small>
+            </div>
+            <div className="sq-live-connection-row">
+              <span className="sq-connection-label">Persisted signed event receipt</span>
+              <strong>{dateLabel(state.webhook.lastReceivedAt)}</strong>
+              <small>{state.webhook.lastEventType ? `Last recorded event: ${state.webhook.lastEventType}` : "A receipt timestamp alone does not confirm the Developer Console subscription is enabled."}</small>
+            </div>
+            <div className="sq-live-connection-row">
+              <span className="sq-connection-label">Event stream</span>
+              <strong>{liveStatus === "connecting" ? "SSE connecting"
+                : liveStatus === "connected" ? "SSE connected"
+                  : liveStatus === "reconnecting" ? "SSE reconnecting"
+                    : "SSE not connected"}</strong>
+              <small>{liveAvailable
+                ? `Recent signed event received in this session · ${dateLabel(lastSessionEventAt)}`
+                : liveStatus === "connected" ? "Stream is open; waiting for a recent signed event to trigger a fresh Square read."
+                  : "The event stream is not currently delivering a recent update."}</small>
+            </div>
+            <div className="sq-live-connection-row">
+              <span className="sq-connection-label">Refresh mode</span>
+              <strong>{pollingActive ? "Foreground polling fallback active" : "Recent session event active"}</strong>
+              <small>{pollingActive ? "Refreshes every two minutes while this page is visible; manual refresh remains available." : "Polling fallback is paused while a recent signed event has been received in this session."}</small>
+            </div>
             {syncNotice && <span data-testid="text-square-loyalty-sync-notice">{syncNotice}</span>}
           </div>
 
@@ -300,7 +492,7 @@ export function SquareLoyaltyView({ env, state }: Props) {
             </div>
             <div className="sq-live-stat">
               <span>Square points balance</span>
-              <strong data-testid="text-square-loyalty-balance">{snapshot.account.balance.toLocaleString()}</strong>
+              <strong className="sq-metric" data-testid="text-square-loyalty-balance">{snapshot.account.balance.toLocaleString()}</strong>
               {snapshot.account.lifetimePoints !== null && <small>Lifetime earned: {snapshot.account.lifetimePoints.toLocaleString()}</small>}
               {snapshot.account.expiringPointDeadlines.length > 0 && snapshot.account.expiringPointDeadlines[0].points !== null && (
                 <small>Next expiry: {snapshot.account.expiringPointDeadlines[0].points} points · {dateLabel(snapshot.account.expiringPointDeadlines[0].expiresAt)}</small>
@@ -311,6 +503,35 @@ export function SquareLoyaltyView({ env, state }: Props) {
               <strong data-testid="text-square-loyalty-program-status">{snapshot.program.status.replaceAll("_", " ")}</strong>
               <small>Square program · {snapshot.program.locationIds.length} participating location(s)</small>
             </div>
+          </div>
+
+          <div className="sq-reward-progress" data-testid="section-square-next-reward-progress">
+            <div className="sq-reward-progress-copy">
+              <span className="sq-member-kicker">Next reward</span>
+              {rewardProgress !== null && nextReward ? (
+                <>
+                  <h3>{nextReward.name}</h3>
+                  <p><strong className="sq-metric">{snapshot.account.balance.toLocaleString()}</strong> of <strong className="sq-metric">{nextReward.points!.toLocaleString()}</strong> points · {Math.max(0, nextReward.points! - snapshot.account.balance).toLocaleString()} to go</p>
+                </>
+              ) : snapshot && hasReachableReward ? (
+                <>
+                  <h3>All reward tiers reached</h3>
+                  <p>The current Square balance meets or exceeds every reward tier returned for this program.</p>
+                </>
+              ) : (
+                <>
+                  <h3>Progress unavailable</h3>
+                  <p>A current Square balance and a higher reward tier are both needed to calculate progress.</p>
+                </>
+              )}
+            </div>
+            {rewardProgress !== null && (
+              <div className="sq-progress-track" role="progressbar" aria-label={`Progress to ${nextReward?.name ?? "next reward"}`}
+                aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(rewardProgress)}>
+                <span style={{ transform: `scaleX(${rewardProgress / 100})` }} />
+              </div>
+            )}
+            {rewardProgress !== null && nextReward && <small className="sq-progress-foot">{Math.round(rewardProgress)}% of next tier · Square balance only</small>}
           </div>
 
           <div className="sq-live-grid">
@@ -344,7 +565,7 @@ export function SquareLoyaltyView({ env, state }: Props) {
                     <b>{tier.points ?? "—"} pts</b>
                   </li>
                 ))}</ul>
-              ) : <p className="muted">No reward tiers were returned.</p>}
+              ) : <p className="muted">No Square reward tiers were returned for this program.</p>}
               <h4>Ready to redeem in Square</h4>
               {snapshot.availableRewards.length ? (
                 <ul className="sq-live-list">{snapshot.availableRewards.map((reward) => (
@@ -380,11 +601,14 @@ export function SquareLoyaltyView({ env, state }: Props) {
 
           <div className="sq-live-section" data-testid="section-square-linked-purchases">
             <h3>Linked purchases</h3>
-            {snapshot.purchases.status === "permission_missing" ? (
-              <p className="sq-callout sq-warn">Square order read permission is missing. Loyalty activity remains available.</p>
-            ) : snapshot.purchases.status === "partial" ? (
-              <p className="sq-callout sq-warn">Some linked orders could not be read. Refresh or check the Square connection permissions.</p>
-            ) : snapshot.purchases.orders.length ? (
+            {snapshot.purchases.status !== "available" && (
+              <p className="sq-callout sq-warn">{snapshot.purchases.status === "permission_missing"
+                ? "Square order read permission is missing. Loyalty activity remains available."
+                : snapshot.purchases.status === "partial"
+                  ? "Linked purchase data is partial. Some orders may be missing."
+                  : `Linked purchase data is unavailable (${snapshot.purchases.status.replaceAll("_", " ")}).`}</p>
+            )}
+            {snapshot.purchases.orders.length ? (
               <ul className="sq-live-purchases">{snapshot.purchases.orders.map((order) => (
                 <li key={order.id} data-testid={`row-square-purchase-${order.id}`}>
                   <div><strong>{moneyLabel(order.totalMoney)} · {order.state.toLowerCase()}</strong><small>{dateLabel(order.createdAt)} · {order.locationName ?? "Selected Square location"}</small>
@@ -393,7 +617,9 @@ export function SquareLoyaltyView({ env, state }: Props) {
                   <span>Square order</span>
                 </li>
               ))}</ul>
-            ) : <p className="muted">No linked orders were returned in the recent loyalty activity.</p>}
+            ) : snapshot.purchases.status === "available"
+              ? <p className="muted">No linked orders were returned in the recent loyalty activity.</p>
+              : <p className="muted">No purchase records can be shown while this data source is unavailable.</p>}
             <p className="muted">Payment and refund status are not shown: this Square connection does not include PAYMENTS_READ.</p>
           </div>
 

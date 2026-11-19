@@ -155,7 +155,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
     await request(app).get(route).expect(401);
     for(const agent of [worker,manager]){
       await agent.get(route).expect(403);
-      for(const suffix of ["/connect","/refresh","/disconnect","/loyalty/lookup"])await agent.post(route+suffix).set("Origin",origin).send({phone:"5555550123"}).expect(403);
+      for(const suffix of ["/connect","/refresh","/disconnect","/loyalty/lookup","/loyalty/member-search"])await agent.post(route+suffix).set("Origin",origin).send({phone:"5555550123"}).expect(403);
       await agent.put(route+"/selection").set("Origin",origin).send({}).expect(403);
       await agent.get(route+"/callback").query({state:"bad"}).expect(403);
     }
@@ -173,6 +173,37 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
   it("rejects missing/foreign Origin on mutations",async()=>{
     await owner.post(route+"/connect").send({}).expect(403);
     await owner.post(route+"/connect").set("Origin","https://attacker.example").send({}).expect(403);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+  it("searches members by exact phone/email and partial name without crossing tenants",async()=>{
+    const first=f.members[0].id;
+    await pool.query("UPDATE members SET name='Kevin Pilot',email='kevin.pilot@example.test',phone=$1,phone_verified_at=now() WHERE id=$2",["+15555550123",first]);
+    await pool.query("INSERT INTO members(tenant_id,name,email,phone) VALUES($1,'Kevin Pilot','kevin.second@example.test','+15555550124')",[f.tenant]);
+    await pool.query("INSERT INTO members(tenant_id,name,email,phone) VALUES($1,'Kevin Pilot','other.kevin@example.test','+15555550125')",[otherTenant]);
+
+    const byName=await owner.post(route+"/loyalty/member-search").set("Origin",origin).send({query:"kevin pilot"}).expect(200);
+    expect(byName.body.results).toHaveLength(2);
+    expect(byName.body.results.map((row:any)=>row.name)).toEqual(["Kevin Pilot","Kevin Pilot"]);
+    expect(byName.body.truncated).toBe(false);
+    const byEmail=await owner.post(route+"/loyalty/member-search").set("Origin",origin).send({query:"KEVIN.PILOT@example.test"}).expect(200);
+    expect(byEmail.body.results).toHaveLength(1);
+    expect(byEmail.body.results[0]).toMatchObject({
+      id:first,name:"Kevin Pilot",phone:"+15555550123",phoneVerified:true,
+      membership:{tier:"Synthetic eligibility fixture",status:"active"},
+    });
+    const byPhone=await owner.post(route+"/loyalty/member-search").set("Origin",origin).send({query:"(555) 555-0123"}).expect(200);
+    expect(byPhone.body.results.map((row:any)=>row.id)).toEqual([first]);
+
+    const otherTenantResults=await otherOwner.post(route+"/loyalty/member-search").set("Origin",origin).send({query:"kevin pilot"}).expect(200);
+    expect(otherTenantResults.body.results).toHaveLength(1);
+    expect(otherTenantResults.body.results[0].email).toBe("other.kevin@example.test");
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+  it("rejects incomplete member searches and invalid phone numbers",async()=>{
+    await owner.post(route+"/loyalty/member-search").set("Origin",origin).send({query:" "})
+      .expect(400).expect(({body})=>expect(body.error).toBe("INVALID_MEMBER_SEARCH"));
+    await owner.post(route+"/loyalty/member-search").set("Origin",origin).send({query:"555-12"})
+      .expect(400).expect(({body})=>expect(body.error).toBe("INVALID_MEMBER_SEARCH"));
     expect(mockFetch).not.toHaveBeenCalled();
   });
   it("reports missing application setup without fake connection or provider calls",async()=>{

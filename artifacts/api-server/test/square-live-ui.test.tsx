@@ -111,8 +111,24 @@ describe("Square owner loyalty live update UI", () => {
     squareBalance = 420;
     fetchCount = 0;
     vi.stubGlobal("EventSource", SyntheticEventSource);
-    vi.stubGlobal("fetch", vi.fn(async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       fetchCount += 1;
+      const url = new URL(String(input), "https://test.example");
+      if (url.pathname.endsWith("/loyalty/member-search")) {
+        return new Response(JSON.stringify({
+          results: [{
+            id: "member-synthetic",
+            name: "Synthetic member",
+            email: "member@example.test",
+            phone: "+15555550123",
+            phoneVerified: true,
+            status: "active",
+            memberSince: "2026-01-15T00:00:00.000Z",
+            membership: { tier: "Pilot tier", status: "active", currentPeriodEnd: "2027-01-15T00:00:00.000Z" },
+          }],
+          truncated: false,
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
       const response = snapshot(squareBalance, String(fetchCount - 1), `synthetic-channel-${fetchCount}`);
       return new Response(JSON.stringify(response), {
         status: 200,
@@ -139,10 +155,10 @@ describe("Square owner loyalty live update UI", () => {
       root?.render(<SquareLoyaltyView env="sandbox" state={squareState} />);
     });
 
-    const input = container.querySelector("#sq-customer-phone") as HTMLInputElement;
+    const input = container.querySelector("#sq-member-query") as HTMLInputElement;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
     await act(async () => {
-      setter?.call(input, "5555550123");
+      setter?.call(input, "Synthetic");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => {
@@ -150,8 +166,15 @@ describe("Square owner loyalty live update UI", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     await act(async () => { await Promise.resolve(); });
+    const select = container.querySelector('[data-testid="button-square-member-select-member-synthetic"]') as HTMLButtonElement;
+    expect(select).toBeTruthy();
+    await act(async () => { select.click(); });
+    const lookup = container.querySelector('[data-testid="button-square-selected-member-lookup"]') as HTMLButtonElement;
+    await act(async () => { lookup.click(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await act(async () => { await Promise.resolve(); });
 
     expect(container.querySelector('[data-testid="text-square-loyalty-balance"]')?.textContent).toBe("420");
+    expect(container.querySelector('[data-testid="section-square-selected-member"]')?.textContent).toContain("Pilot tier");
     expect(SyntheticEventSource.instances.length).toBeGreaterThan(0);
     const firstStream = SyntheticEventSource.instances.at(-1)!;
 
@@ -172,6 +195,6 @@ describe("Square owner loyalty live update UI", () => {
     });
     await act(async () => { await Promise.resolve(); });
     expect(container.querySelector('[data-testid="text-square-loyalty-balance"]')?.textContent).toBe("345");
-    expect(fetchCount).toBe(3);
+    expect(fetchCount).toBe(4);
   });
 });

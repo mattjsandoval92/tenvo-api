@@ -232,7 +232,12 @@ export function SquarePanel() {
             <div><span>Status</span><strong data-testid="text-status">{state.status.replaceAll("_", " ")}</strong></div>
             <div><span>Seller</span><strong data-testid="text-merchant">{state.merchant?.name ?? "Not connected"}</strong></div>
             <div><span>Access expires</span><strong>{fmt(state.expiresAt)}</strong></div>
-            <div><span>Last checked</span><strong>{fmt(state.lastCheckedAt)}</strong></div>
+            <div><span>Last successful status refresh</span><strong>{fmt(state.lastCheckedAt)}</strong></div>
+          </div>
+          <div className="sq-readiness-grid" data-testid="section-square-readiness">
+            <div><span>Square application credentials</span><strong>{state.configured ? "Configured" : "Missing configuration"}</strong><small>Application credentials are separate from seller authorization.</small></div>
+            <div><span>Seller authorization</span><strong>{connected ? state.status.replaceAll("_", " ") : "Disconnected"}</strong><small>{connected ? `Authorized seller: ${state.merchant?.name ?? "Square seller"}` : "Connect the restaurant's own Square seller account to read loyalty data."}</small></div>
+            <div><span>Webhook environment configuration</span><strong>{state.webhook.configured ? "URL and signing key present" : "Needs configuration"}</strong><small>A configured URL and key do not confirm a Square subscription is enabled.</small></div>
           </div>
 
           {state.error && <p className="error" role="alert">{state.error}</p>}
@@ -300,8 +305,8 @@ export function SquarePanel() {
           <div className="sq-box sq-webhook-status" data-testid="section-square-webhook-status">
             <h3>Square webhook updates <small>(read-only invalidations)</small></h3>
             <p><b data-testid="text-square-webhook-status">
-              {state.webhook.status === "receiving" ? "Verified Square events received"
-                : state.webhook.status === "awaiting_first_delivery" ? "Configured; waiting for first verified delivery"
+              {state.webhook.status === "receiving" ? "Signed notification received and stored"
+                : state.webhook.status === "awaiting_first_delivery" ? "Configuration present; awaiting first signed notification"
                   : state.webhook.status === "storage_unavailable" ? "Event storage unavailable"
                     : "Webhook setup needed"}
             </b></p>
@@ -313,7 +318,7 @@ export function SquarePanel() {
             {state.webhook.missing.length > 0 && (
               <p className="muted">Add the missing webhook configuration through the secure environment settings: {state.webhook.missing.map((name) => <code key={name}>{name} </code>)}</p>
             )}
-            <p className="muted">The Square subscription must also be created in Square Developer Console. Webhook events only trigger a fresh Square read; Tenvo never applies points from a notification.</p>
+            <p className="muted">Last successful seller status refresh: {fmt(state.lastCheckedAt)}. A stored signed notification confirms the receiver accepted an event; it does not confirm the Square Developer Console subscription is currently enabled. Register the URL and event types there. Notifications only trigger a fresh Square read; Tenvo never applies points from an event.</p>
           </div>
 
           {connected && state.merchant && state.selectedLocationIds.length > 0
