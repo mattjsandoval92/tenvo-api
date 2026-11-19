@@ -156,10 +156,16 @@ router.post(base+"/loyalty/member-search",async(req:TenantRequest,res)=>{
   });
 });
 router.post(base+"/loyalty/lookup",async(req:TenantRequest,res)=>{
-  const body=z.object({phone:z.string().trim().min(7).max(32).regex(/^[+\d\s().-]+$/)}).strict().safeParse(req.body);
-  if(!body.success){res.status(400).json({error:"INVALID_PHONE",message:"Enter the phone number the customer uses in the Tenvo app."});return;}
-  const phone=normalizeMemberPhone(body.data.phone);
-  if(!phone){res.status(400).json({error:"INVALID_PHONE",message:"Enter a valid North American phone number used in the Tenvo app."});return;}
+  const body=z.object({memberId:z.string().uuid()}).strict().safeParse(req.body);
+  if(!body.success){res.status(400).json({error:"INVALID_MEMBER",message:"Select a Tenvo member before reading Square loyalty."});return;}
+  const member=(await pool.query<{phone:string|null;phoneVerified:boolean}>(
+    `SELECT phone,(phone_verified_at IS NOT NULL) AS "phoneVerified"
+       FROM members WHERE id=$1 AND tenant_id=$2 LIMIT 1`,
+    [body.data.memberId,req.tenantId!],
+  )).rows[0];
+  if(!member){res.status(404).json({error:"MEMBER_NOT_FOUND",message:"This member is not available in the current restaurant workspace."});return;}
+  const phone=member.phoneVerified?normalizeMemberPhone(member.phone??""):null;
+  if(!phone){res.status(409).json({error:"VERIFIED_PHONE_REQUIRED",message:"Verify this member's North American phone number before reading Square loyalty."});return;}
   try{
     const environment=env(req),tenantId=req.tenantId!,ownerId=req.session.staffUserId!;
     const eventCursor=await latestSquareWebhookCursor(tenantId,environment);

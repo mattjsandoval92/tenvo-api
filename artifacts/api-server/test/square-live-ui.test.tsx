@@ -69,6 +69,7 @@ class SyntheticEventSource {
 
 const squareState = {
   merchant: { id: "synthetic-merchant", name: "Synthetic Square seller" },
+  missingPermissions: [],
   webhook: { configured: true, missing: [], notificationUrl: "https://test.example/api/webhooks/square/sandbox",
     status: "receiving", lastReceivedAt: null, lastEventType: null },
 } as unknown as SquareState;
@@ -105,14 +106,17 @@ describe("Square owner loyalty live update UI", () => {
   let container: HTMLDivElement;
   let squareBalance = 420;
   let fetchCount = 0;
+  let requests: Array<{ url: string; body?: string }> = [];
 
   beforeEach(() => {
     SyntheticEventSource.instances = [];
     squareBalance = 420;
     fetchCount = 0;
+    requests = [];
     vi.stubGlobal("EventSource", SyntheticEventSource);
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       fetchCount += 1;
+      requests.push({ url: String(input), body: typeof init?.body === "string" ? init.body : undefined });
       const url = new URL(String(input), "https://test.example");
       if (url.pathname.endsWith("/loyalty/member-search")) {
         return new Response(JSON.stringify({
@@ -174,6 +178,8 @@ describe("Square owner loyalty live update UI", () => {
     await act(async () => { await Promise.resolve(); });
 
     expect(container.querySelector('[data-testid="text-square-loyalty-balance"]')?.textContent).toBe("420");
+    const lookupRequest = requests.find(({ url }) => new URL(url, "https://test.example").pathname.endsWith("/loyalty/lookup"));
+    expect(JSON.parse(lookupRequest?.body ?? "{}")).toEqual({ memberId: "member-synthetic" });
     expect(container.querySelector('[data-testid="section-square-selected-member"]')?.textContent).toContain("Pilot tier");
     expect(SyntheticEventSource.instances.length).toBeGreaterThan(0);
     const firstStream = SyntheticEventSource.instances.at(-1)!;
@@ -181,7 +187,7 @@ describe("Square owner loyalty live update UI", () => {
     // Square's mock balance changes first; the webhook only tells the UI to fetch that source of truth.
     squareBalance = 445;
     await act(async () => {
-      firstStream.sendUpdate("1", "loyalty.event.created");
+      firstStream.sendUpdate("2", "loyalty.event.created");
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     await act(async () => { await Promise.resolve(); });
@@ -190,7 +196,7 @@ describe("Square owner loyalty live update UI", () => {
     const redemptionStream = SyntheticEventSource.instances.at(-1)!;
     squareBalance = 345;
     await act(async () => {
-      redemptionStream.sendUpdate("2", "loyalty.event.created");
+      redemptionStream.sendUpdate("3", "loyalty.event.created");
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     await act(async () => { await Promise.resolve(); });

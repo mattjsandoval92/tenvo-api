@@ -111,7 +111,7 @@ export function SquareLoyaltyView({ env, state }: Props) {
   const [searchDone, setSearchDone] = useState(false);
   const [searching, setSearching] = useState(false);
   const [selectedMember, setSelectedMember] = useState<LoyaltyMember | null>(null);
-  const [searchedPhone, setSearchedPhone] = useState("");
+  const [searchedMemberId, setSearchedMemberId] = useState("");
   const [snapshot, setSnapshot] = useState<SquareLoyaltySnapshot | null>(null);
   const [error, setError] = useState("");
   const [searchError, setSearchError] = useState("");
@@ -129,18 +129,18 @@ export function SquareLoyaltyView({ env, state }: Props) {
   const searchBase = `/api/admin/integrations/square/${env}/loyalty/member-search`;
   const eventsBase = `/api/admin/integrations/square/${env}/loyalty/events`;
 
-  const load = useCallback(async (number: string, quiet = false) => {
+  const load = useCallback(async (memberId: string, quiet = false) => {
     const id = ++requestId.current;
     if (!quiet || !snapshot) setBusy(true);
     setError("");
     try {
       const result = await api<SquareLoyaltySnapshot>(base, {
         method: "POST",
-        body: JSON.stringify({ phone: number }),
+        body: JSON.stringify({ memberId }),
       });
       if (id !== requestId.current) return;
       setSnapshot(result);
-      setSearchedPhone(number);
+      setSearchedMemberId(memberId);
       lastSync.current = Date.now();
       setLastSuccessfulRefreshAt(result.syncedAt);
       setSyncNotice("");
@@ -164,7 +164,7 @@ export function SquareLoyaltyView({ env, state }: Props) {
     setSearchDone(false);
     setSearching(false);
     setSelectedMember(null);
-    setSearchedPhone("");
+    setSearchedMemberId("");
     setSnapshot(null);
     setError("");
     setSearchError("");
@@ -177,22 +177,22 @@ export function SquareLoyaltyView({ env, state }: Props) {
   }, [env, state.merchant?.id, state.webhook.lastReceivedAt]);
 
   useEffect(() => {
-    if (!searchedPhone) return;
+    if (!searchedMemberId) return;
     const refreshOnReturn = () => {
       if (document.visibilityState === "visible" && Date.now() - lastSync.current > 30_000)
-        void load(searchedPhone, true);
+        void load(searchedMemberId, true);
     };
     document.addEventListener("visibilitychange", refreshOnReturn);
     return () => {
       document.removeEventListener("visibilitychange", refreshOnReturn);
     };
-  }, [load, searchedPhone]);
+  }, [load, searchedMemberId]);
 
   useEffect(() => {
-    if (!searchedPhone) return;
+    if (!searchedMemberId) return;
     const timer = window.setInterval(() => setClockNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
-  }, [searchedPhone]);
+  }, [searchedMemberId]);
 
   const liveAvailable = state.webhook.configured
     && liveStatus === "connected"
@@ -200,7 +200,7 @@ export function SquareLoyaltyView({ env, state }: Props) {
     && clockNow - Date.parse(lastSessionEventAt) < 5 * 60 * 1000;
 
   useEffect(() => {
-    if (!searchedPhone || !snapshot?.channelToken) return;
+    if (!searchedMemberId || !snapshot?.channelToken) return;
     if (!state.webhook.configured || state.webhook.status === "storage_unavailable") {
       setLiveStatus("reconnecting");
       return;
@@ -220,7 +220,7 @@ export function SquareLoyaltyView({ env, state }: Props) {
         if (cursor && /^\d+$/.test(cursor)) lastEventId.current = cursor;
         setLastSessionEventAt(new Date().toISOString());
         setSyncNotice("Square confirmed a loyalty update. Reading the latest balance from Square…");
-        void load(searchedPhone, true);
+        void load(searchedMemberId, true);
       } catch {
         setLiveStatus("reconnecting");
       }
@@ -233,15 +233,15 @@ export function SquareLoyaltyView({ env, state }: Props) {
       source.close();
       setLiveStatus("idle");
     };
-  }, [eventsBase, load, searchedPhone, snapshot?.channelToken, snapshot?.eventCursor, state.webhook.configured, state.webhook.status]);
+  }, [eventsBase, load, searchedMemberId, snapshot?.channelToken, snapshot?.eventCursor, state.webhook.configured, state.webhook.status]);
 
   useEffect(() => {
-    if (!searchedPhone || liveAvailable) return;
+    if (!searchedMemberId || liveAvailable) return;
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void load(searchedPhone, true);
+      if (document.visibilityState === "visible") void load(searchedMemberId, true);
     }, 120_000);
     return () => window.clearInterval(timer);
-  }, [liveAvailable, load, searchedPhone]);
+  }, [liveAvailable, load, searchedMemberId]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -260,7 +260,7 @@ export function SquareLoyaltyView({ env, state }: Props) {
     setTruncated(false);
     setSelectedMember(null);
     setSnapshot(null);
-    setSearchedPhone("");
+    setSearchedMemberId("");
     setSyncNotice("");
     setLastSuccessfulRefreshAt(null);
     setLiveStatus("idle");
@@ -285,7 +285,7 @@ export function SquareLoyaltyView({ env, state }: Props) {
     requestId.current += 1;
     setSelectedMember(member);
     setSnapshot(null);
-    setSearchedPhone("");
+    setSearchedMemberId("");
     setError("");
     setSyncNotice("");
     setLastSuccessfulRefreshAt(null);
@@ -293,10 +293,10 @@ export function SquareLoyaltyView({ env, state }: Props) {
   }
 
   function loadSelectedMember() {
-    if (!selectedMember?.phone) return;
+    if (!selectedMember?.phone || !selectedMember.phoneVerified) return;
     setError("");
     setLiveStatus("connecting");
-    void load(selectedMember.phone);
+    void load(selectedMember.id);
   }
 
   const selectedLocationText = snapshot?.program.selectedLocations.map((location) => location.name).join(", ");
@@ -315,7 +315,7 @@ export function SquareLoyaltyView({ env, state }: Props) {
   const hasReachableReward = !!snapshot && snapshot.program.rewardTiers.some(
     (tier) => typeof tier.points === "number" && Number.isFinite(tier.points),
   );
-  const pollingActive = !!searchedPhone && !liveAvailable;
+  const pollingActive = !!searchedMemberId && !liveAvailable;
 
   return (
     <section className="sq-loyalty card" data-testid="panel-square-loyalty">
@@ -326,7 +326,7 @@ export function SquareLoyaltyView({ env, state }: Props) {
           <p className="muted">Find the exact Tenvo member first. Square is queried by phone only after you select that member.</p>
         </div>
         {snapshot && (
-          <button type="button" onClick={() => void load(searchedPhone)} disabled={busy} data-testid="button-square-loyalty-refresh">
+          <button type="button" onClick={() => void load(searchedMemberId)} disabled={busy} data-testid="button-square-loyalty-refresh">
             <RefreshCw size={15} aria-hidden="true" />{busy ? "Refreshing…" : "Refresh from Square"}
           </button>
         )}
@@ -358,7 +358,7 @@ export function SquareLoyaltyView({ env, state }: Props) {
               setCandidates([]);
               setSelectedMember(null);
               setSnapshot(null);
-              setSearchedPhone("");
+              setSearchedMemberId("");
               setError("");
               setQuery(event.target.value);
             }}

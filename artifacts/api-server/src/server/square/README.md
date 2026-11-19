@@ -103,8 +103,9 @@ Mutations require the exact configured dashboard Origin. Responses are no-store.
   Invalid/replayed/wrong-session state returns 400 without redirecting; missing staff
   authentication returns 401/403 without exchanging a code.
 - `POST /refresh` `{}`: recheck identity, permissions, locations and Loyalty; renew if due.
-- `POST /loyalty/lookup` `{phone}`: normalize the app's North American phone format,
-  search the connected seller's Square Loyalty program, verify the exact phone mapping,
+- `POST /loyalty/lookup` `{memberId}`: resolve the selected member inside the current
+  tenant and require their verified North American phone, then search the connected
+  seller's Square Loyalty program and verify the exact Square phone mapping,
    then return the current account balance, Square program earning rules and reward tiers,
   active/scheduled promotions, issued rewards, recent selected-location events and linked
   orders when `ORDERS_READ` permits. Multiple matches are rejected rather than guessed.

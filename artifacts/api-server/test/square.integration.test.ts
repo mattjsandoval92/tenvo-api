@@ -105,6 +105,9 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
     await owner.get(productionRoute+"/callback").query({state,code:"synthetic-production-code"}).expect(303);
     return squareState(f.tenant,"production");
   }
+  function lookup(agent=owner,memberId=f.members[0].id){
+    return agent.post(route+"/loyalty/lookup").set("Origin",origin).send({memberId});
+  }
   function loyaltyEvent(eventId:string,createdAt:string,kind:"ACCUMULATE_POINTS"|"REDEEM_REWARD"|"ADJUST_POINTS"="ACCUMULATE_POINTS",accountId="account-one"){
     const payload=kind==="ACCUMULATE_POINTS"?{accumulate_points:{points:25,order_id:"synthetic-order"}}
       :kind==="REDEEM_REWARD"?{redeem_reward:{points:100,order_id:"synthetic-order"}}
@@ -137,6 +140,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
   });
   beforeEach(async()=>{
     await pool.query("TRUNCATE square_webhook_events,square_oauth_states,tenant_square_connections");
+    await pool.query("UPDATE members SET phone=$1,phone_verified_at=now() WHERE id=$2",["+15555550123",f.members[0].id]);
     scopes=[...SQUARE_SCOPES];merchant="merchant-synthetic";failPath="";failStatus=500;renewCalls=0;revokeCalls=0;appId="synthetic-sandbox-app";ambiguousPhone=false;squareBalance=420;
     vi.stubEnv("TENVO_SQUARE_DASHBOARD_URL",origin+"/admin/");
     for(const env of ["SANDBOX","PRODUCTION"]){
@@ -365,7 +369,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
     const status=await connect();
     await owner.put(route+"/selection").set("Origin",origin).send({merchantId:merchant,locationIds:["active-a"],generation:status.generation}).expect(200);
     mockFetch.mockClear();
-    const result=await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"(555) 555-0123"}).expect(200);
+    const result=await lookup().expect(200);
     expect(result.body).toMatchObject({
       source:"square",
       customer:{name:"Sample Customer",phoneLastFour:"0123"},
@@ -380,7 +384,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
     expect(result.body.program.rewardTiers[0]).toMatchObject({name:"$5 Off",points:100,definition:{discountType:"FIXED_PERCENTAGE"}});
     expect(result.body.program.promotions.map((promotion:any)=>promotion.status).sort()).toEqual(["ACTIVE","SCHEDULED"]);
     expect(result.body.notes.join(" ")).toContain("Tenvo does not earn");
-    const retried=await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"5555550123"}).expect(200);
+    const retried=await lookup().expect(200);
     expect(retried.body.activity.map((event:any)=>event.id)).toEqual(result.body.activity.map((event:any)=>event.id));
     expect(retried.body.account.balance).toBe(result.body.account.balance);
     const readOnlyPostPaths=new Set([
@@ -396,14 +400,17 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
     expect(writes).toHaveLength(0);
     expect(JSON.stringify(result.body)).not.toMatch(/synthetic-access|synthetic-refresh|ciphertext|synthetic-secret/);
   });
-  it("rejects invalid and unmatched phone numbers without reusing earlier customer data",async()=>{
+  it("requires a tenant member and verified phone before reading Square",async()=>{
     const status=await connect();
     await owner.put(route+"/selection").set("Origin",origin).send({merchantId:merchant,locationIds:["active-a"],generation:status.generation}).expect(200);
     mockFetch.mockClear();
-    await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"not a phone"}).expect(400);
+    await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({memberId:"not-a-uuid"}).expect(400);
+    await lookup(owner,randomUUID()).expect(404);
+    await pool.query("UPDATE members SET phone_verified_at=NULL WHERE id=$1",[f.members[0].id]);
+    await lookup().expect(409);
     expect(mockFetch).not.toHaveBeenCalled();
-    await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"5555550123"}).expect(200);
-    const notFound=await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"555-555-0199"}).expect(404);
+    await pool.query("UPDATE members SET phone=$1,phone_verified_at=now() WHERE id=$2",["+15555550199",f.members[0].id]);
+    const notFound=await lookup().expect(404);
     expect(notFound.body).toMatchObject({reason:"not_found"});
     expect(JSON.stringify(notFound.body)).not.toContain("Sample Customer");
     expect(mockFetch.mock.calls.some(([url])=>new URL(String(url)).pathname==="/v2/loyalty/accounts/search")).toBe(true);
@@ -412,7 +419,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
     const status=await connect();
     await owner.put(route+"/selection").set("Origin",origin).send({merchantId:merchant,locationIds:["active-a"],generation:status.generation}).expect(200);
     ambiguousPhone=true;
-    const result=await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"5555550123"}).expect(409);
+    const result=await lookup().expect(409);
     expect(result.body).toMatchObject({reason:"ambiguous_customer"});
     expect(result.body.message).not.toContain("account-one");
     expect(mockFetch.mock.calls.some(([url])=>new URL(String(url)).pathname==="/v2/loyalty/accounts/account-one")).toBe(false);
@@ -421,14 +428,14 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
     const status=await connect();
     await owner.put(route+"/selection").set("Origin",origin).send({merchantId:merchant,locationIds:["active-a"],generation:status.generation}).expect(200);
     mockFetch.mockClear();
-    await otherOwner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"5555550123"}).expect(409);
+    await lookup(otherOwner).expect(404);
     expect(mockFetch).not.toHaveBeenCalled();
   });
   it("returns a safe temporary error when Square read calls fail",async()=>{
     const status=await connect();
     await owner.put(route+"/selection").set("Origin",origin).send({merchantId:merchant,locationIds:["active-a"],generation:status.generation}).expect(200);
     failPath="/v2/loyalty/accounts/search";
-    const result=await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"5555550123"}).expect(502);
+    const result=await lookup().expect(502);
     expect(result.body.message).toContain("Square could not complete this read");
     expect(JSON.stringify(result.body)).not.toContain("DO_NOT_EXPOSE_PROVIDER_DETAIL");
   });
@@ -436,11 +443,11 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
     const status=await connect();
     await owner.put(route+"/selection").set("Origin",origin).send({merchantId:merchant,locationIds:["active-a"],generation:status.generation}).expect(200);
     failPath="/v2/loyalty/programs/synthetic-program/promotions";
-    let result=await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"5555550123"}).expect(200);
+    let result=await lookup().expect(200);
     expect(result.body.account.balance).toBe(420);
     expect(result.body.program.promotionsStatus).toBe("temporarily_unavailable");
     failPath="/v2/orders/order-one";
-    result=await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"5555550123"}).expect(200);
+    result=await lookup().expect(200);
     expect(result.body.account.balance).toBe(420);
     expect(result.body.purchases.status).toBe("partial");
     expect(result.body.purchases.orders).toEqual([]);
@@ -463,14 +470,14 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
     await signedNotification(earn).expect(200).expect(({body})=>expect(body).toMatchObject({received:true,duplicate:false}));
     await signedNotification(earn).expect(200).expect(({body})=>expect(body).toMatchObject({received:true,duplicate:true}));
     expect((await pool.query("SELECT count(*)::int AS n FROM square_webhook_events")).rows[0].n).toBe(1);
-    const earned=await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"5555550123"}).expect(200);
+    const earned=await lookup().expect(200);
     expect(earned.body.account.balance).toBe(445);
     expect(earned.body.channelToken).toBeTruthy();
     expect(earned.body.loyaltyAccountId).toBeUndefined();
 
     squareBalance=345;
     await signedNotification(loyaltyEvent("redeem-once","2026-11-19T10:01:00Z","REDEEM_REWARD")).expect(200);
-    const redeemed=await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"5555550123"}).expect(200);
+    const redeemed=await lookup().expect(200);
     expect(redeemed.body.account.balance).toBe(345);
     expect((await pool.query("SELECT count(*)::int AS n FROM square_webhook_events")).rows[0].n).toBe(2);
     const stored=await pool.query("SELECT event_id,event_type,loyalty_account_id,scope FROM square_webhook_events ORDER BY id");
@@ -555,7 +562,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
     const query=vi.spyOn(pool,"query").mockRejectedValueOnce(missingTable);
     expect(await latestSquareWebhookCursor(f.tenant,"sandbox")).toBe("0");
     query.mockRestore();
-    const result=await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"5555550123"}).expect(200);
+    const result=await lookup().expect(200);
     expect(result.body.account.balance).toBe(420);
     expect(result.body.eventCursor).toBe("0");
   });
