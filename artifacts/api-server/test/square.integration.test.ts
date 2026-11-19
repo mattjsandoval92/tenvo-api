@@ -1,4 +1,6 @@
 import {randomUUID} from "node:crypto";
+import {createHmac,randomBytes} from "node:crypto";
+import {EventEmitter} from "node:events";
 import {afterAll,afterEach,beforeAll,beforeEach,describe,expect,it,vi} from "vitest";
 import request from "supertest";
 import {pool} from "@workspace/db";
@@ -7,12 +9,18 @@ import {seedSynthetic} from "../src/cbt/synthetic";
 import {baseUrls} from "../src/config/base-urls";
 import {beginSquare,completeSquare,consumeSquareState,disconnectSquare,refreshSquare,renewSquareConnections,selectSquareLocations,squareState} from "../src/server/square/connections";
 import {SQUARE_SCOPES} from "../src/server/square/provider";
+import {tokenHash} from "../src/server/member-auth";
+import {
+  latestSquareWebhookCursor,
+  readSquareLoyaltyUpdates,
+  verifySquareLoyaltyChannelToken,
+} from "../src/server/square/webhooks";
 
 describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated seller authorization",()=>{
   let f:Awaited<ReturnType<typeof seedSynthetic>>,otherTenant:string;
   let owner:ReturnType<typeof request.agent>,worker:ReturnType<typeof request.agent>,manager:ReturnType<typeof request.agent>,otherOwner:ReturnType<typeof request.agent>,platform:ReturnType<typeof request.agent>;
   const origin=new URL(baseUrls.admin).origin,route="/api/admin/integrations/square/sandbox";
-  let merchant="merchant-synthetic",scopes:string[],failPath="",failStatus=500,renewCalls=0,revokeCalls=0,appId="synthetic-sandbox-app",ambiguousPhone=false;
+  let merchant="merchant-synthetic",scopes:string[],failPath="",failStatus=500,renewCalls=0,revokeCalls=0,appId="synthetic-sandbox-app",ambiguousPhone=false,squareBalance=420;
   const expiry=()=>new Date(Date.now()+30*86400000).toISOString();
   const mockFetch=vi.fn(async(input:any,init:any)=>{
     const url=new URL(String(input));
@@ -44,7 +52,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
     }
     else if(url.pathname==="/v2/loyalty/accounts/account-one")data={loyalty_account:{
       id:"account-one",program_id:"synthetic-program",customer_id:"customer-one",
-      mapping:{phone_number:"+15555550123"},balance:420,lifetime_points:800,
+      mapping:{phone_number:"+15555550123"},balance:squareBalance,lifetime_points:800,
       expiring_point_deadlines:[{expires_at:"2027-01-01T00:00:00Z",points:25}],
     }};
     else if(url.pathname==="/v2/customers/customer-one")data={customer:{id:"customer-one",first_name:"Sample",last_name:"Customer"}};
@@ -89,6 +97,31 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
     expect(result.headers.location).toContain("square=connected");
     return squareState(f.tenant,"sandbox");
   }
+  async function connectProduction(){
+    appId="synthetic-production-app";
+    const productionRoute="/api/admin/integrations/square/production";
+    const started=await owner.post(productionRoute+"/connect").set("Origin",origin).send({}).expect(200);
+    const state=new URL(started.body.authorizationUrl).searchParams.get("state")!;
+    await owner.get(productionRoute+"/callback").query({state,code:"synthetic-production-code"}).expect(303);
+    return squareState(f.tenant,"production");
+  }
+  function loyaltyEvent(eventId:string,createdAt:string,kind:"ACCUMULATE_POINTS"|"REDEEM_REWARD"|"ADJUST_POINTS"="ACCUMULATE_POINTS",accountId="account-one"){
+    const payload=kind==="ACCUMULATE_POINTS"?{accumulate_points:{points:25,order_id:"synthetic-order"}}
+      :kind==="REDEEM_REWARD"?{redeem_reward:{points:100,order_id:"synthetic-order"}}
+        :{adjust_points:{points:-25}};
+    return {merchant_id:merchant,event_id:eventId,type:"loyalty.event.created",created_at:createdAt,
+      data:{object:{loyalty_event:{id:`loyalty-${eventId}`,loyalty_account_id:accountId,type:kind,...payload}}}};
+  }
+  function signedNotification(body:unknown,environment:"sandbox"|"production"="sandbox",signatureOverride?:string){
+    const raw=JSON.stringify(body);
+    const url=`${origin}/api/webhooks/square/${environment}`;
+    const key=`synthetic-${environment}-webhook-key`;
+    const signature=signatureOverride??createHmac("sha256",key).update(url,"utf8").update(raw).digest("base64");
+    return request(app).post(`/api/webhooks/square/${environment}`)
+      .set("Content-Type","application/json")
+      .set("square-environment",environment==="sandbox"?"Sandbox":"Production")
+      .set("x-square-hmacsha256-signature",signature).send(raw);
+  }
   beforeAll(async()=>{
     expect((await pool.query("SELECT current_database() AS name")).rows[0].name).toMatch(/^tenvo_cbt_test_[a-f0-9]{32}$/);
     f=await seedSynthetic();
@@ -103,14 +136,16 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
       await agent.post("/api/staff/login").send({email,password:"Synthetic-Cold-Beer-Only-2026"}).expect(200);
   });
   beforeEach(async()=>{
-    await pool.query("TRUNCATE square_oauth_states,tenant_square_connections");
-    scopes=[...SQUARE_SCOPES];merchant="merchant-synthetic";failPath="";failStatus=500;renewCalls=0;revokeCalls=0;appId="synthetic-sandbox-app";ambiguousPhone=false;
+    await pool.query("TRUNCATE square_webhook_events,square_oauth_states,tenant_square_connections");
+    scopes=[...SQUARE_SCOPES];merchant="merchant-synthetic";failPath="";failStatus=500;renewCalls=0;revokeCalls=0;appId="synthetic-sandbox-app";ambiguousPhone=false;squareBalance=420;
     vi.stubEnv("TENVO_SQUARE_DASHBOARD_URL",origin+"/admin/");
     for(const env of ["SANDBOX","PRODUCTION"]){
       vi.stubEnv(`TENVO_SQUARE_${env}_APPLICATION_ID`,`synthetic-${env.toLowerCase()}-app`);
       vi.stubEnv(`TENVO_SQUARE_${env}_APPLICATION_SECRET`,"synthetic-secret");
       vi.stubEnv(`TENVO_SQUARE_${env}_TOKEN_ENCRYPTION_KEY`,"b".repeat(64));
       vi.stubEnv(`TENVO_SQUARE_${env}_REDIRECT_URI`,origin+`/api/admin/integrations/square/${env.toLowerCase()}/callback`);
+      vi.stubEnv(`TENVO_SQUARE_${env}_WEBHOOK_SIGNATURE_KEY`,`synthetic-${env.toLowerCase()}-webhook-key`);
+      vi.stubEnv(`TENVO_SQUARE_${env}_WEBHOOK_NOTIFICATION_URL`,origin+`/api/webhooks/square/${env.toLowerCase()}`);
     }
     mockFetch.mockClear();vi.stubGlobal("fetch",mockFetch);
   });
@@ -378,6 +413,147 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
     expect(result.body.account.balance).toBe(420);
     expect(result.body.purchases.status).toBe("partial");
     expect(result.body.purchases.orders).toEqual([]);
+  });
+  it("rejects forged Square notifications before persisting anything",async()=>{
+    await connect();
+    const body=loyaltyEvent("forged-event","2026-11-19T10:00:00Z");
+    const forged=await signedNotification(body,"sandbox","not-a-square-signature").expect(401);
+    expect(forged.body.error).toBe("SQUARE_WEBHOOK_SIGNATURE_INVALID");
+    const wrongEnvironment=await signedNotification(body,"sandbox")
+      .set("square-environment","Production").expect(401);
+    expect(wrongEnvironment.body.error).toBe("SQUARE_WEBHOOK_ENVIRONMENT_MISMATCH");
+    expect((await pool.query("SELECT count(*)::int AS n FROM square_webhook_events")).rows[0].n).toBe(0);
+  });
+  it("accepts signed earn and redemption events once, then reads Square's current balance",async()=>{
+    const state=await connect();
+    await selectSquareLocations(f.tenant,"sandbox",merchant,["active-a"],state.generation);
+    squareBalance=445;
+    const earn=loyaltyEvent("earn-once","2026-11-19T10:00:00Z","ACCUMULATE_POINTS");
+    await signedNotification(earn).expect(200).expect(({body})=>expect(body).toMatchObject({received:true,duplicate:false}));
+    await signedNotification(earn).expect(200).expect(({body})=>expect(body).toMatchObject({received:true,duplicate:true}));
+    expect((await pool.query("SELECT count(*)::int AS n FROM square_webhook_events")).rows[0].n).toBe(1);
+    const earned=await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"5555550123"}).expect(200);
+    expect(earned.body.account.balance).toBe(445);
+    expect(earned.body.channelToken).toBeTruthy();
+    expect(earned.body.loyaltyAccountId).toBeUndefined();
+
+    squareBalance=345;
+    await signedNotification(loyaltyEvent("redeem-once","2026-11-19T10:01:00Z","REDEEM_REWARD")).expect(200);
+    const redeemed=await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"5555550123"}).expect(200);
+    expect(redeemed.body.account.balance).toBe(345);
+    expect((await pool.query("SELECT count(*)::int AS n FROM square_webhook_events")).rows[0].n).toBe(2);
+    const stored=await pool.query("SELECT event_id,event_type,loyalty_account_id,scope FROM square_webhook_events ORDER BY id");
+    expect(stored.rows).toEqual([
+      {event_id:"earn-once",event_type:"loyalty.event.created",loyalty_account_id:"account-one",scope:"account"},
+      {event_id:"redeem-once",event_type:"loyalty.event.created",loyalty_account_id:"account-one",scope:"account"},
+    ]);
+    expect(JSON.stringify(stored.rows)).not.toMatch(/points|balance|phone/i);
+  });
+  it("uses receive order and per-account filtering instead of applying delayed event deltas",async()=>{
+    await connect();
+    await signedNotification(loyaltyEvent("newer-first","2026-11-19T10:05:00Z","ACCUMULATE_POINTS","account-one")).expect(200);
+    await signedNotification(loyaltyEvent("older-delayed","2026-11-19T09:55:00Z","ADJUST_POINTS","account-two")).expect(200);
+    await signedNotification({
+      merchant_id:merchant,event_id:"program-update",type:"loyalty.program.updated",
+      created_at:"2026-11-19T09:00:00Z",data:{id:"synthetic-program"},
+    }).expect(200);
+    const accountFeed=await readSquareLoyaltyUpdates(f.tenant,"sandbox","account-one","0");
+    expect(accountFeed.rows.map((row:any)=>row.event_type)).toEqual(["loyalty.event.created","loyalty.program.updated"]);
+    expect(accountFeed.rows.map((row:any)=>row.id)).toEqual([...accountFeed.rows.map((row:any)=>row.id)].sort((a:string,b:string)=>BigInt(a)<BigInt(b)?-1:1));
+    expect(accountFeed.rows.every((row:any)=>!("balance" in row)&&!("points" in row))).toBe(true);
+    const otherTenantFeed=await readSquareLoyaltyUpdates(otherTenant,"sandbox","account-one","0");
+    expect(otherTenantFeed.rows).toEqual([]);
+    const status=await squareState(f.tenant,"sandbox");
+    expect(status.webhook).toMatchObject({configured:true,status:"receiving",lastEventType:"loyalty.program.updated"});
+    class SyntheticResponse extends EventEmitter {
+      chunks:string[]=[];
+      writableEnded=false;
+      status(){return this;}
+      set(){return this;}
+      flushHeaders(){}
+      write(chunk:string){this.chunks.push(chunk);if(chunk.includes("event: square.loyalty.changed"))queueMicrotask(()=>this.emit("close"));return true;}
+      end(){this.writableEnded=true;this.emit("close");}
+    }
+    const capture=async(after:string)=>{
+      const {streamSquareLoyaltyUpdates}=await import("../src/server/square/webhooks");
+      const response=new SyntheticResponse();
+      streamSquareLoyaltyUpdates({log:{warn:vi.fn()}} as any,response as any,{
+        tenantId:f.tenant,environment:"sandbox",loyaltyAccountId:"account-one",after,
+      });
+      await vi.waitFor(()=>expect(response.chunks.join("")).toContain("event: square.loyalty.changed"));
+      return response.chunks.join("");
+    };
+    const replay=await capture("0");
+    const allStored=await pool.query("SELECT id::text AS id,event_id FROM square_webhook_events WHERE tenant_id=$1 AND environment='sandbox'",[f.tenant]);
+    const unrelatedId=allStored.rows.find((row:any)=>row.event_id==="older-delayed")?.id;
+    expect(replay).toContain(`id: ${accountFeed.rows[0].id}`);
+    expect(replay).toContain(`id: ${accountFeed.rows[1].id}`);
+    expect(replay).not.toContain(`id: ${unrelatedId}`);
+    expect(replay).not.toMatch(/account-two|points|balance/);
+    const resumed=await capture(accountFeed.rows[0].id);
+    expect(resumed).toContain(`id: ${accountFeed.rows[1].id}`);
+    expect(resumed).not.toContain(`id: ${accountFeed.rows[0].id}`);
+  });
+  it("keeps identical sandbox and production event IDs separate",async()=>{
+    await connect();
+    await connectProduction();
+    const body=loyaltyEvent("same-square-event-id","2026-11-19T10:00:00Z");
+    await signedNotification(body,"sandbox").expect(200);
+    await signedNotification(body,"production").expect(200);
+    const rows=await pool.query("SELECT environment,event_id FROM square_webhook_events ORDER BY environment");
+    expect(rows.rows).toEqual([
+      {environment:"production",event_id:"same-square-event-id"},
+      {environment:"sandbox",event_id:"same-square-event-id"},
+    ]);
+    expect((await squareState(f.tenant,"sandbox")).webhook.status).toBe("receiving");
+    expect((await squareState(f.tenant,"production")).webhook.status).toBe("receiving");
+  });
+  it("recovers a retried notification after a storage interruption",async()=>{
+    await connect();
+    const body=loyaltyEvent("retry-after-outage","2026-11-19T10:00:00Z");
+    const failedConnect=vi.spyOn(pool,"connect").mockRejectedValueOnce(new Error("synthetic database outage"));
+    await signedNotification(body).expect(503);
+    failedConnect.mockRestore();
+    await signedNotification(body).expect(200).expect(({body:result})=>expect(result).toMatchObject({received:true,duplicate:false}));
+    expect((await pool.query("SELECT count(*)::int AS n FROM square_webhook_events WHERE event_id='retry-after-outage'")).rows[0].n).toBe(1);
+  });
+  it("keeps direct Square snapshots available before the event-feed migration is staged",async()=>{
+    const state=await connect();
+    await selectSquareLocations(f.tenant,"sandbox",merchant,["active-a"],state.generation);
+    const missingTable=Object.assign(new Error("synthetic missing event table"),{code:"42P01"});
+    const query=vi.spyOn(pool,"query").mockRejectedValueOnce(missingTable);
+    expect(await latestSquareWebhookCursor(f.tenant,"sandbox")).toBe("0");
+    query.mockRestore();
+    const result=await owner.post(route+"/loyalty/lookup").set("Origin",origin).send({phone:"5555550123"}).expect(200);
+    expect(result.body.account.balance).toBe(420);
+    expect(result.body.eventCursor).toBe("0");
+  });
+  it("serves only a verified member's production account and binds the stream to that member",async()=>{
+    const state=await connectProduction();
+    await selectSquareLocations(f.tenant,"production",merchant,["active-a"],state.generation);
+    const firstMemberId=f.members[0].id,secondMemberId=f.members[1].id;
+    await pool.query("UPDATE members SET phone=$1,phone_verified_at=now() WHERE id=$2",["+15555550123",firstMemberId]);
+    await pool.query("UPDATE members SET phone=$1,phone_verified_at=now() WHERE id=$2",["+15555550199",secondMemberId]);
+    const firstToken=randomBytes(32).toString("base64url"),secondToken=randomBytes(32).toString("base64url");
+    for(const [memberId,token]of [[firstMemberId,firstToken],[secondMemberId,secondToken]] as const)
+      await pool.query("INSERT INTO member_sessions(tenant_id,member_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '1 day')",
+        [f.tenant,memberId,tokenHash(token)]);
+
+    await request(app).get("/api/me/square-loyalty").expect(401);
+    const result=await request(app).get("/api/me/square-loyalty").set("Authorization",`Bearer ${firstToken}`).expect(200);
+    expect(result.body).toMatchObject({
+      environment:"production",
+      account:{balance:420},
+      program:{status:"available"},
+    });
+    expect(result.body).not.toHaveProperty("customer");
+    expect(result.body).not.toHaveProperty("purchases");
+    expect(result.body).not.toHaveProperty("loyaltyAccountId");
+    expect(verifySquareLoyaltyChannelToken(result.body.channelToken,f.tenant,"production",{type:"member",id:firstMemberId})).toBe("account-one");
+    expect(verifySquareLoyaltyChannelToken(result.body.channelToken,f.tenant,"production",{type:"member",id:secondMemberId})).toBeNull();
+    await request(app).get("/api/me/square-loyalty").set("Authorization",`Bearer ${secondToken}`).expect(404);
+    await request(app).get("/api/me/square-loyalty/events")
+      .set("Authorization",`Bearer ${secondToken}`).query({channel:result.body.channelToken}).expect(401);
   });
   it("requires explicit disconnect confirmation and current generation",async()=>{
     const status=await connect();

@@ -6,6 +6,12 @@ import {beginSquare,completeSquare,consumeSquareState,disconnectSquare,refreshSq
 import {configuration,environmentSchema,SquareError,type SquareEnvironment} from "../server/square/provider";
 import {readSquareLoyaltyDashboard} from "../server/square/loyalty";
 import {normalizeMemberPhone} from "../server/member-auth";
+import {
+  createSquareLoyaltyChannelToken,
+  latestSquareWebhookCursor,
+  streamSquareLoyaltyUpdates,
+  verifySquareLoyaltyChannelToken,
+} from "../server/square/webhooks";
 
 const router:IRouter=Router();
 const base="/admin/integrations/square/:environment";
@@ -72,8 +78,27 @@ router.post(base+"/loyalty/lookup",async(req:TenantRequest,res)=>{
   if(!body.success){res.status(400).json({error:"INVALID_PHONE",message:"Enter the phone number the customer uses in the Tenvo app."});return;}
   const phone=normalizeMemberPhone(body.data.phone);
   if(!phone){res.status(400).json({error:"INVALID_PHONE",message:"Enter a valid North American phone number used in the Tenvo app."});return;}
-  try{res.json(await readSquareLoyaltyDashboard(req.tenantId!,env(req),phone));}
+  try{
+    const environment=env(req),tenantId=req.tenantId!,ownerId=req.session.staffUserId!;
+    const eventCursor=await latestSquareWebhookCursor(tenantId,environment);
+    const result=await readSquareLoyaltyDashboard(tenantId,environment,phone);
+    const {loyaltyAccountId,...snapshot}=result;
+    const channelToken=createSquareLoyaltyChannelToken(tenantId,environment,loyaltyAccountId,{type:"owner",id:ownerId});
+    res.json({...snapshot,eventCursor,channelToken});
+  }
   catch(e){failure(req,res,e);}
+});
+router.get(base+"/loyalty/events",(req:TenantRequest,res)=>{
+  const environment=env(req),tenantId=req.tenantId!,ownerId=req.session.staffUserId!;
+  const channel=typeof req.query.channel==="string"?req.query.channel:"";
+  const accountId=verifySquareLoyaltyChannelToken(channel,tenantId,environment,{type:"owner",id:ownerId});
+  if(!accountId){res.status(401).json({error:"SQUARE_LOYALTY_CHANNEL_INVALID",message:"Refresh the customer lookup to reconnect live updates."});return;}
+  const header=req.get("Last-Event-ID");
+  const rawCursor=header??(typeof req.query.after==="string"?req.query.after:"0");
+  if(!/^\d{1,19}$/.test(rawCursor)||BigInt(rawCursor)>9223372036854775807n){
+    res.status(400).json({error:"INVALID_EVENT_CURSOR"});return;
+  }
+  streamSquareLoyaltyUpdates(req,res,{tenantId,environment,loyaltyAccountId:accountId,after:rawCursor});
 });
 const selection=z.object({merchantId:z.string().min(1).max(191),locationIds:z.array(z.string().min(1).max(191)).max(200),generation:z.number().int().nonnegative()}).strict();
 router.put(base+"/selection",async(req:TenantRequest,res)=>{

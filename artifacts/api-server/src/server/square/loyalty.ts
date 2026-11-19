@@ -373,6 +373,7 @@ export async function readSquareLoyaltyDashboard(
   if (accountBalance === null) throw new SquareError("provider");
   return {
     source: "square",
+    loyaltyAccountId: account.id,
     syncedAt: new Date().toISOString(),
     customer: {
       name: customer.name,

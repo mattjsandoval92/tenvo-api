@@ -2,6 +2,7 @@ import {createHash,randomBytes} from "node:crypto";
 import {pool,type PoolClient} from "@workspace/db";
 import {logger} from "../../lib/logger";
 import {configuration,configured,decrypt,encrypt,exchange,renew,snapshot,squareJson,SquareError,SQUARE_SCOPES,type SquareEnvironment} from "./provider";
+import {squareWebhookStatus} from "./webhooks";
 
 const hash=(value:string)=>createHash("sha256").update(value).digest("hex");
 type Row=Record<string,any>;
@@ -36,13 +37,14 @@ export async function squareState(tenant:string,environment:SquareEnvironment){
     expirationPolicy:savedLoyalty.expirationPolicy??null,
   };
   const missingPermissions=SQUARE_SCOPES.filter(s=>!permissions.includes(s));
+  const webhook=await squareWebhookStatus(tenant,environment);
   return {environment,configured:config.missing.length===0,setupNeeded:config.missing,storageReady,status,
     merchant:row?.merchant_id?{id:row.merchant_id,name:row.merchant_name??row.merchant_id}:null,
     locations:row?.locations??[],selectedLocationIds:selected,permissions,missingPermissions,
     expiresAt:row?.expires_at?.toISOString()??null,lastCheckedAt:row?.last_checked_at?.toISOString()??null,
     error:row?.last_error??null,loyalty:{...loyalty,status:status!=="connected"?"not_checked":missingPermissions.length?"permission_missing":
      !selected.length?"select_locations":loyalty.status==="available"&&selected.some(id=>!loyalty.locationIds.includes(id))?"location_not_in_program":loyalty.status},
-    rewardsActive:false as const,generation:row?.generation??0};
+     rewardsActive:false as const,generation:row?.generation??0,webhook};
 }
 export async function beginSquare(tenant:string,owner:string,session:string,environment:SquareEnvironment){
   const c=configured(environment),state=randomBytes(32).toString("base64url");

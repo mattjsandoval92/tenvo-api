@@ -18,6 +18,7 @@ import { logger } from "./lib/logger";
 import { baseUrls } from "./config/base-urls";
 import { pool } from "@workspace/db";
 import { stripeWebhookHandler } from "./routes/stripe-webhook";
+import squareWebhooksRouter from "./routes/square-webhooks";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -179,6 +180,12 @@ app.post(
   "/api/webhooks/stripe",
   express.raw({ type: "application/json" }),
   stripeWebhookHandler,
+);
+// Square verifies the configured notification URL plus these exact raw bytes.
+app.use(
+  "/api/webhooks/square",
+  express.raw({ type: "application/json", limit: "256kb" }),
+  squareWebhooksRouter,
 );
 // Must precede JSON parsing: Shift4 signs the exact request bytes.
 app.use("/api/integrations/shift4", shift4Router);

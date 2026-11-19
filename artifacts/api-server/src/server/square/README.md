@@ -15,15 +15,19 @@ Nonsecret configuration:
 - `TENVO_SQUARE_DASHBOARD_URL`
 - `TENVO_SQUARE_SANDBOX_APPLICATION_ID`
 - `TENVO_SQUARE_SANDBOX_REDIRECT_URI`
+- `TENVO_SQUARE_SANDBOX_WEBHOOK_NOTIFICATION_URL`
 - `TENVO_SQUARE_PRODUCTION_APPLICATION_ID`
 - `TENVO_SQUARE_PRODUCTION_REDIRECT_URI`
+- `TENVO_SQUARE_PRODUCTION_WEBHOOK_NOTIFICATION_URL`
 
 Secrets (independent per environment):
 
 - `TENVO_SQUARE_SANDBOX_APPLICATION_SECRET`
 - `TENVO_SQUARE_SANDBOX_TOKEN_ENCRYPTION_KEY`
+- `TENVO_SQUARE_SANDBOX_WEBHOOK_SIGNATURE_KEY`
 - `TENVO_SQUARE_PRODUCTION_APPLICATION_SECRET`
 - `TENVO_SQUARE_PRODUCTION_TOKEN_ENCRYPTION_KEY`
+- `TENVO_SQUARE_PRODUCTION_WEBHOOK_SIGNATURE_KEY`
 
 Encryption keys are 32 cryptographically random bytes, encoded as 64 hex characters.
 Do not reuse Instagram keys, seller personal tokens or Stripe secrets. Do not rotate
@@ -36,6 +40,8 @@ After review and a separately approved publish, use:
 - Shareable owner link: `https://tenvo.app/admin/?panel=square`
 - Sandbox callback: `https://tenvo.app/api/admin/integrations/square/sandbox/callback`
 - Production callback: `https://tenvo.app/api/admin/integrations/square/production/callback`
+- Sandbox notification URL: `https://tenvo.app/api/webhooks/square/sandbox`
+- Production notification URL: `https://tenvo.app/api/webhooks/square/production`
 
 The callback and dashboard MUST have the same HTTPS origin because staff cookies are
 host-only. Do not substitute the separate API domain for either callback. For isolated
@@ -99,20 +105,21 @@ Mutations require the exact configured dashboard Origin. Responses are no-store.
 - `POST /refresh` `{}`: recheck identity, permissions, locations and Loyalty; renew if due.
 - `POST /loyalty/lookup` `{phone}`: normalize the app's North American phone format,
   search the connected seller's Square Loyalty program, verify the exact phone mapping,
-  then return the current account balance, Square program earning rules and reward tiers,
+   then return the current account balance, Square program earning rules and reward tiers,
   active/scheduled promotions, issued rewards, recent selected-location events and linked
   orders when `ORDERS_READ` permits. Multiple matches are rejected rather than guessed.
-  This endpoint performs live reads on every lookup; it does not create a local points
-  ledger or rely on a webhook subscription. Repeated events are deduplicated by Square
-  event ID, and orders must match the selected location and, when supplied, customer ID.
+   This endpoint performs live reads on every lookup; it does not create a local points
+   ledger. The response also contains an opaque, subject-bound live-update channel token
+   and a durable event cursor; the Square Loyalty account ID is not returned.
 - `PUT /selection` `{merchantId,locationIds,generation}`: save active authorized locations.
   Only the verified seller can be chosen. Reconnect is required to switch seller.
 - `POST /disconnect` `{confirmed:true,generation}`: revoke and clear this connection.
 
 Status fields: `environment,configured,setupNeeded,storageReady,status,merchant,locations,
 selectedLocationIds,permissions,missingPermissions,expiresAt,lastCheckedAt,error,loyalty,
-rewardsActive:false,generation`. No credential fields. `setupNeeded` contains variable
-names only; provider errors are reduced to safe reason codes.
+webhook,rewardsActive:false,generation`. Webhook status includes configuration names,
+notification URL, last verified delivery time and event type. No credential fields.
+`setupNeeded` contains variable names only; provider errors are reduced to safe reason codes.
 
 Validation: 400 invalid input/state/selection; 401 unauthenticated; 403 insufficient
 role/origin/context; 404 no matching Loyalty account; 409 stale generation, ambiguous
@@ -120,15 +127,74 @@ phone mapping, unavailable program or invalid location selection; 502 provider f
 503 incomplete application configuration or storage unavailable. Provider details,
 tokens and searched phone numbers are not written to application logs.
 
+## Square webhook subscription and delivery
+
+Create a separate webhook subscription in the Square Developer Console for each Square
+application/environment. The API version is pinned to `2026-09-16`. Subscribe to:
+
+- `loyalty.event.created` — includes Square-recorded points earned, redemptions,
+  adjustments and any loyalty events Square records after a refund.
+- `loyalty.account.created`, `loyalty.account.updated`, `loyalty.account.deleted`.
+- `loyalty.program.created`, `loyalty.program.updated`.
+- `loyalty.promotion.created`, `loyalty.promotion.updated`.
+
+Use the exact environment-specific notification URL above in Square and set the matching
+`TENVO_SQUARE_{SANDBOX|PRODUCTION}_WEBHOOK_NOTIFICATION_URL` to that same full URL.
+Square's subscription signature key is private: save it only as the matching
+`TENVO_SQUARE_{SANDBOX|PRODUCTION}_WEBHOOK_SIGNATURE_KEY` secret. Do not paste it into
+chat, source control, logs, screenshots or native apps. Sandbox and production use
+different URLs and keys. The runtime rejects a URL with a different origin/path, a
+missing/mismatched Square environment header, or an invalid HMAC. Square's signature is
+verified against the exact notification URL concatenated with the original raw request
+body before JSON parsing.
+
+Public receiver: `POST /api/webhooks/square/{sandbox|production}`. It accepts only the
+allowlisted Loyalty event types and a connected seller mapped to that environment.
+Square retries on transient database failure (503); valid unmatched seller events and
+duplicate notifications receive 2xx to stop retries. Event IDs are unique within an
+environment. Stored data is limited to tenant/environment/merchant, event ID/type/time,
+scope and (when present) Square Loyalty account ID. Raw webhook payloads, phone numbers,
+balances and point deltas are not stored. A successful delivery is a cache invalidation
+only: owners and members always re-read current account balance and history from Square.
+Delayed or duplicated webhooks cannot add/subtract points or overwrite a balance.
+
+`webhook.status=receiving` means a signed event from a connected seller was durably saved;
+it does not prove Square's subscription is currently enabled or that each event type is
+selected. `awaiting_first_delivery` means the configured endpoint has not yet received a
+matching signed event. The owner dashboard shows the last verified receipt and uses a
+foreground refresh fallback until a recent delivery and live stream are both available.
+
+## Native member-app contract (iOS and Android)
+
+The native apps are separate projects and were not changed here. In an authenticated
+member session, the app can:
+
+- `GET /api/me/square-loyalty` with the existing member bearer token. The server derives
+  tenant/member from that session, requires an active member and verified phone, and
+  returns the member's production Square snapshot, `eventCursor` and opaque `channelToken`.
+  It does not accept a tenant ID, member ID, phone number or Square account ID from the app.
+- Open `GET /api/me/square-loyalty/events?after={eventCursor}&channel={channelToken}` as
+  an authenticated `text/event-stream` request. Include the same member bearer token in
+  the `Authorization` header. On `square.loyalty.changed`, discard any local balance
+  assumption and call the snapshot endpoint again. Keep the SSE `Last-Event-ID` when
+  reconnecting; events missed while the app is suspended are replayed from the cursor.
+
+The channel token is encrypted, expires after one hour and is bound to environment,
+tenant and member. Never log it or put the member session token in a URL. The stream can
+close after about 55 seconds; clients should reconnect with the latest event ID. On app
+foreground/open, fetch the snapshot even if an earlier stream looked connected; while
+the stream is unavailable, retain a manual/foreground refresh fallback. Background push
+delivery is not provided by this API.
+
 ## Hammer Burger pilot notes
 
 The dashboard reads Square's program and current account data; Square remains authoritative
 for earning, balance changes and register redemption. A balance is program-wide, while
 the displayed activity and linked orders are limited to the saved Tenvo location selection.
-The dashboard refreshes the searched account live when looked up, on manual refresh, and
-periodically while that customer view remains open. Search results are not persisted by
-Tenvo. The owner checklist in the panel covers POS earn verification, register redemption,
-balance comparison and refund follow-up.
+The dashboard reads the searched account from Square on lookup, after each verified
+webhook invalidation and on manual/foreground fallback refresh. Search results are not
+persisted by Tenvo. The owner checklist in the panel covers POS earn verification,
+register redemption, balance comparison and refund follow-up.
 
 Linked orders do not include payment/refund status because this seller connection does not
 request `PAYMENTS_READ`. Square Loyalty adjustments are displayed only after Square records
@@ -139,17 +205,20 @@ permission or availability limit.
 ## Verification
 
 `node scripts/src/cbt-sandbox.mjs --square-only` creates and drops a fresh local
-synthetic database, applies the additive migration and runs Square integration/provider
-tests plus the existing Instagram provider tests. The Square integration tests cover
+synthetic database, applies the additive migration and runs Square integration/provider,
+rendered dashboard, and existing Instagram provider tests. The Square integration tests cover
 owner/tenant access, phone normalization and ambiguity, selected-location filtering,
-event deduplication, reward/program reads, linked orders, safe provider errors and the
-absence of Square write calls. Square HTTP responses are mocked;
-there is no seller authorization, live API call, paid subscription or points transaction.
+webhook signatures, environment separation, deduplication, out-of-order delivery, durable
+cursor replay, seller/member isolation, read-through balance refresh, program/reward reads,
+safe errors and the absence of Square write calls. Synthetic webhook signatures are
+generated with the test key and Square HTTP responses are mocked. The rendered UI test
+uses a synthetic event stream and fake Square balances; neither is a real Square delivery.
+There is no seller authorization, live API call, paid subscription or points transaction.
 Existing membership/Stripe regression suites use the same runner without the flag.
 The runner strips all external credentials from child processes.
 
-Square documentation consulted: OAuth permissions, obtain/revoke token, token
-introspection and Retrieve Loyalty Program on developer.squareup.com. The API version
-is pinned to `2026-09-16`. Actual sandbox end-to-end Square approval remains a separate
-authorized acceptance step after application configuration; mocked tests do not prove
-seller approval or current seller program enrollment.
+Square documentation consulted: OAuth permissions, token management, webhooks signature
+verification and Loyalty webhook event references on developer.squareup.com. Actual
+Square delivery remains a separate acceptance step after both subscriptions and secrets
+are configured; synthetic tests do not prove Square Developer Console setup or seller
+program enrollment.

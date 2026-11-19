@@ -30,6 +30,8 @@
 .sq-twocol { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
 .sq-box h3 { font-size:14px; margin:0 0 4px; }
 .sq-box p { margin:0; font-size:13px; text-transform:none; }
+.sq-webhook-status code { overflow-wrap:anywhere; word-break:break-word; }
+.sq-webhook-status .muted { line-height:1.5; }
 .sq-chips { display:flex; flex-wrap:wrap; gap:6px; }
 .sq-chips code,.sq-callout code { font-size:11px; background:var(--tertiary); padding:2px 6px; border-radius:6px; }
 .sq-share { display:grid; gap:6px; padding-top:14px; border-top:1px solid var(--border); }

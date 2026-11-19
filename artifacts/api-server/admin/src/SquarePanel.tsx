@@ -27,6 +27,14 @@ export type SquareState = {
     terminology: unknown;
     expirationPolicy: unknown;
   };
+  webhook: {
+    configured: boolean;
+    missing: string[];
+    notificationUrl: string | null;
+    status: string;
+    lastReceivedAt: string | null;
+    lastEventType: string | null;
+  };
   rewardsActive: false;
   generation: number;
 };
@@ -287,6 +295,25 @@ export function SquarePanel() {
               <h3>Granted permissions</h3>
               {state.permissions.length === 0 ? <p className="muted">None</p> : <div className="sq-chips">{state.permissions.map((p) => <code key={p}>{p}</code>)}</div>}
             </div>
+          </div>
+
+          <div className="sq-box sq-webhook-status" data-testid="section-square-webhook-status">
+            <h3>Square webhook updates <small>(read-only invalidations)</small></h3>
+            <p><b data-testid="text-square-webhook-status">
+              {state.webhook.status === "receiving" ? "Verified Square events received"
+                : state.webhook.status === "awaiting_first_delivery" ? "Configured; waiting for first verified delivery"
+                  : state.webhook.status === "storage_unavailable" ? "Event storage unavailable"
+                    : "Webhook setup needed"}
+            </b></p>
+            {state.webhook.notificationUrl && <p className="muted">Notification URL: <code>{state.webhook.notificationUrl}</code></p>}
+            <p className="muted">
+              Last verified delivery: {fmt(state.webhook.lastReceivedAt)}
+              {state.webhook.lastEventType ? ` · ${state.webhook.lastEventType}` : ""}
+            </p>
+            {state.webhook.missing.length > 0 && (
+              <p className="muted">Add the missing webhook configuration through the secure environment settings: {state.webhook.missing.map((name) => <code key={name}>{name} </code>)}</p>
+            )}
+            <p className="muted">The Square subscription must also be created in Square Developer Console. Webhook events only trigger a fresh Square read; Tenvo never applies points from a notification.</p>
           </div>
 
           {connected && state.merchant && state.selectedLocationIds.length > 0

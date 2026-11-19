@@ -1,4 +1,4 @@
-import {pgTable,uuid,text,integer,timestamp,jsonb,primaryKey,uniqueIndex,index,check} from "drizzle-orm/pg-core";
+import {pgTable,uuid,text,integer,timestamp,jsonb,primaryKey,uniqueIndex,index,check,bigserial} from "drizzle-orm/pg-core";
 import {sql} from "drizzle-orm";
 import {tenants} from "./membership";
 
@@ -27,4 +27,22 @@ export const squareOAuthStates=pgTable("square_oauth_states",{
   generation:integer("generation").notNull(),expiresAt:timestamp("expires_at",{withTimezone:true}).notNull(),
   consumedAt:timestamp("consumed_at",{withTimezone:true}),createdAt:timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
 },t=>[check("square_state_environment_check",sql`${t.environment} IN ('sandbox','production')`),index("square_oauth_states_expiry").on(t.expiresAt)]);
+export const squareWebhookEvents=pgTable("square_webhook_events",{
+  id:bigserial("id",{mode:"bigint"}).primaryKey(),
+  tenantId:uuid("tenant_id").notNull().references(()=>tenants.id,{onDelete:"cascade"}),
+  environment:text("environment").notNull(),
+  merchantId:text("merchant_id").notNull(),
+  eventId:text("event_id").notNull(),
+  eventType:text("event_type").notNull(),
+  eventCreatedAt:timestamp("event_created_at",{withTimezone:true}).notNull(),
+  loyaltyAccountId:text("loyalty_account_id"),
+  scope:text("scope").notNull(),
+  receivedAt:timestamp("received_at",{withTimezone:true}).notNull().defaultNow(),
+},t=>[
+  check("square_webhook_events_environment_check",sql`${t.environment} IN ('sandbox','production')`),
+  check("square_webhook_events_scope_check",sql`${t.scope} IN ('account','program','tenant')`),
+  uniqueIndex("square_webhook_events_environment_event_id").on(t.environment,t.eventId),
+  index("square_webhook_events_tenant_cursor").on(t.tenantId,t.environment,t.id),
+  index("square_webhook_events_account_cursor").on(t.tenantId,t.environment,t.loyaltyAccountId,t.id),
+]);
 export type SquareConnectionRow=typeof tenantSquareConnections.$inferSelect;

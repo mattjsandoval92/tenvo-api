@@ -9,6 +9,12 @@ Square seller connection setup is independent of Stripe club billing and the mem
 
 **How to apply:** Keep connection controls available to authorized owners or selected-tenant platform admins even in membership-only mode. Do not expose account authorization to managers/staff. Isolate each restaurant and each sandbox/production environment; do not substitute a single workspace seller account. Do not request payment-creation permissions or perform payment/points transactions as part of connection setup. Future real-seller acceptance, production secrets and publication require separate user authorization.
 
+Square Loyalty webhooks are invalidations, not balance transactions. Persist only metadata needed for deduplication, tenant/account scoping and replay cursors; always re-read the current balance and history from Square. Native reads and update streams must derive the member and tenant from the authenticated session.
+
+**Why:** The user requires Square to remain authoritative and prohibits awarding points from webhook deltas or exposing another member's account.
+
+**How to apply:** For future Square event work, never calculate or persist a Tenvo points balance from a webhook. Re-fetch Square state after a verified event, and bind every member snapshot/stream to the authenticated member and tenant.
+
 Use the separate **Tenvo Loyalty** Square Developer application under **TapPass LLC**, not another Square application. The user confirmed that its sandbox and production callbacks on `tenvo.app` are already registered.
 
 **Why:** The user selected this application for Tenvo seller authorization and prohibited overwriting another application's callbacks.

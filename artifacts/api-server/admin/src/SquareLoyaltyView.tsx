@@ -5,6 +5,8 @@ import type { SquareState } from "./SquarePanel";
 
 type SquareLoyaltySnapshot = {
   syncedAt: string;
+  eventCursor: string;
+  channelToken: string;
   customer: { name: string | null; profileStatus: string; phoneLastFour: string };
   account: { balance: number; lifetimePoints: number | null; expiringPointDeadlines: Array<{ expiresAt: string | null; points: number | null }> };
   program: {
@@ -16,7 +18,7 @@ type SquareLoyaltySnapshot = {
     promotions: Array<{ id: string; name: string; status: string; incentive: Record<string, any> | null; availableTime: { startAt: string | null; startDate: string | null; endAt: string | null; endDate: string | null; timePeriods: string[] } | null; minimumSpendAmountMoney: { amount: number; currency: string } | null }>;
     promotionsStatus: string;
     terminology: Record<string, any> | null;
-    expirationPolicy: Record<string, any> | null;
+    expirationPolicy: string | Record<string, any> | null;
   };
   availableRewards: Array<{ id: string; tierId: string | null; points: number | null; status: string; createdAt: string | null; redeemedAt: string | null; orderId: string | null }>;
   rewardHistory: Array<{ id: string; tierId: string | null; points: number | null; status: string; createdAt: string | null; redeemedAt: string | null; orderId: string | null }>;
@@ -30,6 +32,7 @@ type SquareLoyaltySnapshot = {
 };
 
 type Props = { env: "sandbox" | "production"; state: SquareState };
+type LiveStatus = "idle" | "connecting" | "connected" | "reconnecting";
 
 function dateLabel(value: string | null | undefined) {
   if (!value) return "Not available";
@@ -94,9 +97,15 @@ export function SquareLoyaltyView({ env, state }: Props) {
   const [snapshot, setSnapshot] = useState<SquareLoyaltySnapshot | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [liveStatus, setLiveStatus] = useState<LiveStatus>("idle");
+  const [syncNotice, setSyncNotice] = useState("");
+  const [lastRelevantEventAt, setLastRelevantEventAt] = useState(state.webhook.lastReceivedAt);
+  const [clockNow, setClockNow] = useState(Date.now());
   const requestId = useRef(0);
   const lastSync = useRef(0);
+  const lastEventId = useRef("0");
   const base = `/api/admin/integrations/square/${env}/loyalty/lookup`;
+  const eventsBase = `/api/admin/integrations/square/${env}/loyalty/events`;
 
   const load = useCallback(async (number: string, quiet = false) => {
     const id = ++requestId.current;
@@ -111,9 +120,13 @@ export function SquareLoyaltyView({ env, state }: Props) {
       setSnapshot(result);
       setSearchedPhone(number);
       lastSync.current = Date.now();
+      setSyncNotice("");
+      if (result.eventCursor && BigInt(result.eventCursor) > BigInt(lastEventId.current))
+        lastEventId.current = result.eventCursor;
     } catch (cause) {
       if (id !== requestId.current) return;
       setError(cause instanceof Error ? cause.message : "Square loyalty data could not be refreshed.");
+      setSyncNotice("Showing the last successful Square read. Refresh again when Square is available.");
     } finally {
       if (id === requestId.current) setBusy(false);
     }
@@ -125,7 +138,12 @@ export function SquareLoyaltyView({ env, state }: Props) {
     setSearchedPhone("");
     setSnapshot(null);
     setError("");
-  }, [env, state.merchant?.id]);
+    setSyncNotice("");
+    setLiveStatus("idle");
+    setLastRelevantEventAt(state.webhook.lastReceivedAt);
+    setClockNow(Date.now());
+    lastEventId.current = "0";
+  }, [env, state.merchant?.id, state.webhook.lastReceivedAt]);
 
   useEffect(() => {
     if (!searchedPhone) return;
@@ -133,15 +151,66 @@ export function SquareLoyaltyView({ env, state }: Props) {
       if (document.visibilityState === "visible" && Date.now() - lastSync.current > 30_000)
         void load(searchedPhone, true);
     };
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void load(searchedPhone, true);
-    }, 120_000);
     document.addEventListener("visibilitychange", refreshOnReturn);
     return () => {
-      window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refreshOnReturn);
     };
   }, [load, searchedPhone]);
+
+  useEffect(() => {
+    if (!searchedPhone) return;
+    const timer = window.setInterval(() => setClockNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [searchedPhone]);
+
+  const liveAvailable = state.webhook.configured
+    && liveStatus === "connected"
+    && !!lastRelevantEventAt
+    && clockNow - Date.parse(lastRelevantEventAt) < 5 * 60 * 1000;
+
+  useEffect(() => {
+    if (!searchedPhone || !snapshot?.channelToken) return;
+    if (!state.webhook.configured || state.webhook.status === "storage_unavailable") {
+      setLiveStatus("reconnecting");
+      return;
+    }
+    const query = new URLSearchParams({
+      after: snapshot.eventCursor || "0",
+      channel: snapshot.channelToken,
+    });
+    const source = new EventSource(`${eventsBase}?${query.toString()}`, { withCredentials: true });
+    setLiveStatus("connecting");
+    const handleChange = (event: Event) => {
+      const message = event as MessageEvent<string>;
+      try {
+        const data = JSON.parse(message.data) as { cursor?: string };
+        const cursor = data.cursor ?? message.lastEventId;
+        if (cursor && /^\d+$/.test(cursor) && BigInt(cursor) <= BigInt(lastEventId.current)) return;
+        if (cursor && /^\d+$/.test(cursor)) lastEventId.current = cursor;
+        setLastRelevantEventAt(new Date().toISOString());
+        setSyncNotice("Square confirmed a loyalty update. Reading the latest balance from Square…");
+        void load(searchedPhone, true);
+      } catch {
+        setLiveStatus("reconnecting");
+      }
+    };
+    source.onopen = () => setLiveStatus("connected");
+    source.onerror = () => setLiveStatus("reconnecting");
+    source.addEventListener("square.loyalty.changed", handleChange);
+    return () => {
+      source.removeEventListener("square.loyalty.changed", handleChange);
+      source.close();
+      setLiveStatus("idle");
+    };
+  }, [eventsBase, load, searchedPhone, snapshot?.channelToken, snapshot?.eventCursor, state.webhook.configured, state.webhook.status]);
+
+  useEffect(() => {
+    if (!searchedPhone || liveAvailable) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load(searchedPhone, true);
+    }, 120_000);
+    return () => window.clearInterval(timer);
+  }, [liveAvailable, load, searchedPhone]);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -153,6 +222,8 @@ export function SquareLoyaltyView({ env, state }: Props) {
     requestId.current += 1;
     setSnapshot(null);
     setSearchedPhone("");
+    setSyncNotice("");
+    setLiveStatus("connecting");
     await load(value);
   }
 
@@ -209,6 +280,16 @@ export function SquareLoyaltyView({ env, state }: Props) {
           <div className="sq-live-sync" data-testid="text-square-loyalty-sync">
             <span><Clock3 size={15} aria-hidden="true" /> Last successful sync: <strong>{dateLabel(snapshot.syncedAt)}</strong></span>
             <span>Selected location: <strong>{selectedLocationText || "Not available"}</strong></span>
+          </div>
+          <div className="sq-callout sq-info sq-live-connection" role="status" data-testid="text-square-loyalty-live-status">
+            <span>
+              {!state.webhook.configured ? "Square webhook verification is not configured; manual refresh and a two-minute foreground fallback are available."
+                : liveAvailable ? "Live Square updates connected."
+                  : liveStatus === "connected" ? "Listening for Square updates; fallback refresh is active until a recent verified delivery arrives."
+                    : liveStatus === "reconnecting" ? "Live updates are reconnecting; a two-minute foreground refresh is active."
+                      : "Connecting to Square updates; a two-minute foreground refresh is available if live delivery is unavailable."}
+            </span>
+            {syncNotice && <span data-testid="text-square-loyalty-sync-notice">{syncNotice}</span>}
           </div>
 
           <div className="sq-live-summary">
@@ -322,8 +403,8 @@ export function SquareLoyaltyView({ env, state }: Props) {
               <li>Find the customer by the phone number they use in the Tenvo app.</li>
               <li>After payment, confirm Square POS awarded points before comparing the app and dashboard balances.</li>
               <li>Redeem at the register through <strong>Square Restaurants Actions &gt; Rewards</strong>, not in Tenvo.</li>
-              <li>Refresh this view to confirm the current Square balance; the public Tenvo membership app remains unchanged.</li>
-              <li>For a refund, process it in Square, then refresh and confirm any Square loyalty adjustment. Tenvo does not issue or reverse points.</li>
+              <li>Wait for the Square webhook update and compare the refreshed balance; use the fallback refresh if live delivery is unavailable.</li>
+              <li>For a refund, process it only in Square and verify any Square-recorded loyalty adjustment. Tenvo does not issue or reverse points.</li>
             </ol>
           </div>
           <div className="sq-scope-notes" data-testid="section-square-loyalty-notes">
