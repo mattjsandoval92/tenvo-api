@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, integer, boolean, timestamp, uniqueIndex, index, check } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, integer, boolean, timestamp, uniqueIndex, index, check, bigserial } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
 // Deliberately NOT a normal tenant/member workspace: test credentials cannot become staff/member sessions.
@@ -11,6 +11,28 @@ export const rewardsTestWorkspaces = pgTable("rewards_test_workspaces", {
   provisionKey: uuid("provision_key").notNull().defaultRandom(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, t => [check("rewards_test_workspace_is_sandbox", sql`${t.environment} = 'sandbox' AND ${t.synthetic} = true`)]);
+export const rewardsTestWebhookEvents = pgTable("rewards_test_webhook_events", {
+  id: bigserial("id", { mode: "bigint" }).primaryKey(),
+  workspaceId: uuid("workspace_id").notNull().references(() => rewardsTestWorkspaces.id, { onDelete: "cascade" }),
+  environment: text("environment").notNull().default("sandbox"),
+  merchantId: text("merchant_id").notNull(),
+  eventId: text("event_id").notNull(),
+  eventType: text("event_type").notNull(),
+  eventCreatedAt: timestamp("event_created_at", { withTimezone: true }).notNull(),
+  loyaltyAccountId: text("loyalty_account_id"),
+  scope: text("scope").notNull(),
+  receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [
+  check("rewards_test_webhook_events_sandbox_only", sql`${t.environment} = 'sandbox'`),
+  check("rewards_test_webhook_events_scope_check", sql`${t.scope} IN ('account','program')`),
+  check("rewards_test_webhook_events_type_check", sql`${t.eventType} IN (
+    'loyalty.event.created','loyalty.account.created','loyalty.account.updated','loyalty.account.deleted',
+    'loyalty.program.created','loyalty.program.updated','loyalty.promotion.created','loyalty.promotion.updated'
+  )`),
+  uniqueIndex("rewards_test_webhook_events_environment_event_id").on(t.environment, t.eventId),
+  index("rewards_test_webhook_events_workspace_cursor").on(t.workspaceId, t.environment, t.id),
+  index("rewards_test_webhook_events_account_cursor").on(t.workspaceId, t.environment, t.loyaltyAccountId, t.id),
+]);
 export const rewardsTestPairings = pgTable("rewards_test_pairings", {
   id: uuid("id").primaryKey().defaultRandom(), workspaceId: uuid("workspace_id").notNull().references(() => rewardsTestWorkspaces.id, { onDelete: "cascade" }),
   codeHash: text("code_hash").notNull().unique(), name: text("name").notNull(), createdBy: uuid("created_by").notNull(),

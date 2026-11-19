@@ -15,7 +15,7 @@ export const SQUARE_LOYALTY_WEBHOOK_EVENTS = [
 
 export type SquareLoyaltyWebhookType = typeof SQUARE_LOYALTY_WEBHOOK_EVENTS[number];
 
-type SquareNotification = {
+export type SquareNotification = {
   merchant_id: string;
   event_id: string;
   type: SquareLoyaltyWebhookType;
@@ -108,7 +108,7 @@ export function parseSquareLoyaltyNotification(rawBody: Buffer): SquareNotificat
   return value as SquareNotification;
 }
 
-function loyaltyAccountId(notification: SquareNotification): string | null {
+export function squareLoyaltyAccountId(notification: SquareNotification): string | null {
   if (notification.type.startsWith("loyalty.program.") || notification.type.startsWith("loyalty.promotion.")) {
     return null;
   }
@@ -129,7 +129,7 @@ export async function persistSquareLoyaltyNotification(
   environment: SquareEnvironment,
   notification: SquareNotification,
 ): Promise<"accepted" | "duplicate" | "unmatched" | "collision"> {
-  const accountId = loyaltyAccountId(notification);
+  const accountId = squareLoyaltyAccountId(notification);
   const scope = scopeFor(notification.type, accountId);
   const client: PoolClient = await pool.connect();
   try {
