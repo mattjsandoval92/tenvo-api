@@ -63,7 +63,11 @@ export async function persistRewardsTestNotification(
   notification: SquareNotification,
 ): Promise<RewardsWebhookResult> {
   const current = await findRewardsWorkspace();
-  if (!current || current.merchant_id !== notification.merchant_id) return "not_rewards";
+  if (!current || current.merchant_id !== notification.merchant_id) {
+    const retired = await pool.query(`SELECT id FROM rewards_test_workspaces WHERE merchant_id=$1
+      AND environment='sandbox' AND synthetic=true AND retired_at IS NOT NULL LIMIT 1`, [notification.merchant_id]);
+    return retired.rowCount ? "ignored" : "not_rewards";
+  }
   const config = configuration();
   if (!config.enabled || config.missing.length || current.merchant_id !== config.merchantId
     || current.location_id !== config.locationId) return "ignored";
@@ -192,6 +196,10 @@ export function streamRewardsTestUpdates(
     try {
       const config = configuration();
       if (!config.enabled || config.missing.length) { res.end(); return; }
+      const activeWorkspace = await pool.query(`SELECT id FROM rewards_test_workspaces
+        WHERE id=$1 AND key=$2 AND retired_at IS NULL AND merchant_id=$3 AND location_id=$4`,
+      [input.workspaceId, WORKSPACE_KEY, config.merchantId, config.locationId]);
+      if (!activeWorkspace.rowCount) { res.end(); return; }
       if (input.deviceId) {
         const active = await pool.query(
           `SELECT id FROM rewards_test_devices

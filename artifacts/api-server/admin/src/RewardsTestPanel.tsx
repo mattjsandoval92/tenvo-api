@@ -4,6 +4,7 @@ import { api } from "./api";
 import type { RewardsTestDevice, RewardsTestIntent, RewardsTestOperation, RewardsTestSnapshot } from "../../src/shared/rewards-test";
 import { Alert, Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, EmptyState, Input, Label, NativeSelect, Sheet, Skeleton, type BadgeTone } from "./components/ui";
 import "./RewardsTestPanel.css";
+import { RewardsMigrationControl } from "./RewardsMigrationControl";
 
 const BASE = "/api/admin/rewards-test";
 const INTENT_KEY = "tenvo-rewards-test-pending-intent";
@@ -43,6 +44,7 @@ export function RewardsTestPanel() {
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: "info" | "warning" | "error"; title: string; body: string } | null>(null);
   const [stored, setStored] = useState<RewardsTestIntent | null>(() => readIntent());
+  const [retiredWorkspaceIds, setRetiredWorkspaceIds] = useState<string[]>([]);
   const [kind, setKind] = useState<"purchase" | "redeem">("purchase");
   const [amount, setAmount] = useState("12.40");
   const [tierId, setTierId] = useState("");
@@ -144,7 +146,7 @@ export function RewardsTestPanel() {
 
   const confirmOperation = () => {
     if (!canSubmit) return;
-    const intent: RewardsTestIntent = { requestId: uuid(), kind, amountCents, confirmed: true, ...(kind === "redeem" && tier ? { rewardTierId: tier.id } : {}) };
+    const intent: RewardsTestIntent = { workspaceId: snap!.workspace!.id, requestId: uuid(), kind, amountCents, confirmed: true, ...(kind === "redeem" && tier ? { rewardTierId: tier.id } : {}) };
     sessionStorage.setItem(INTENT_KEY, JSON.stringify(intent)); // persist BEFORE first POST
     setStored(intent); setConfirmOpen(false);
     void send(intent);
@@ -197,6 +199,7 @@ export function RewardsTestPanel() {
 
   return (
     <div className="rt" data-testid="rewards-test-panel">
+      <RewardsMigrationControl workspaceId={snap.workspace?.id} onHistory={setRetiredWorkspaceIds} onChanged={() => { setPairing(null); void load(true); }} />
       <div className="rt-banner" role="note">
         <FlaskConical size={20} aria-hidden="true" />
         <div><SyntheticTag /><p>Isolated beta tester. Nothing here touches a real restaurant, guest, or live service. Live rewards are <b>not enabled</b>. Only a <b>Square confirmed</b> state means Square accepted the synthetic operation.</p></div>
@@ -238,7 +241,10 @@ export function RewardsTestPanel() {
         <Alert tone="warning" title="Unsent or unconfirmed request in this tab" data-testid="status-stored-intent">
           {stored.kind === "purchase" ? "Synthetic purchase" : "Synthetic redemption"} of <span className="mono">{money(stored.amountCents)}</span>, key <span className="mono">{stored.requestId.slice(0, 8)}</span>. Resending uses the same key so Square cannot double-charge.
           <div className="rt-actions">
-            <Button size="sm" onClick={() => void send(stored)} disabled={busy === "op"} data-testid="button-resend-intent">{busy === "op" ? "Sending" : "Resend same request"}</Button>
+            {(stored.workspaceId ? retiredWorkspaceIds.includes(stored.workspaceId) : retiredWorkspaceIds.length > 0) ?
+              <><p>This request belongs to a retired workspace. Its server history is preserved; it cannot be resent to another merchant.</p>
+              <Button size="sm" onClick={() => { sessionStorage.removeItem(INTENT_KEY); setStored(null); }}>Clear retired request from this tab</Button></> :
+              <Button size="sm" onClick={() => void send(stored)} disabled={busy === "op"} data-testid="button-resend-intent">{busy === "op" ? "Sending" : "Resend same request"}</Button>}
           </div>
         </Alert>
       )}

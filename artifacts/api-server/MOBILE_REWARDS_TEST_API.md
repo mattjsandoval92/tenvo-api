@@ -180,6 +180,13 @@ The response is `{ "operation": <operation> }`. Status codes:
 
 ## Disconnect and revoke
 
+Workspace retirement also revokes all of its devices and expires unused pairing
+codes. Delete revoked credentials and pair again with a new code after the admin
+provisions the replacement workspace. Never carry the old workspace cursor,
+saved operation IDs, reward tier IDs or requests into the new pairing. Reset
+local test state when the returned `workspaceId` changes; start from its status
+snapshot. Retired operations remain visible only through platform-admin history.
+
 * `POST /api/rewards-test/v1/device/disconnect` with `{}` revokes the calling device immediately and returns `{ "disconnected": true }`. The app must then delete its stored device token.
 * `POST /api/admin/rewards-test/devices/:deviceId/revoke` with `{}` lets a platform administrator revoke a device; response `{ "revoked": true }`. It takes effect on the device's next request.
 * Expired/revoked device tokens receive `401`; request a new, administrator-issued one-time code to pair again. A lost credential cannot be retrieved or renewed.

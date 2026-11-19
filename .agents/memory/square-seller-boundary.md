@@ -20,3 +20,13 @@ Use the separate **Tenvo Loyalty** Square Developer application under **TapPass 
 **Why:** The user selected this application for Tenvo seller authorization and prohibited overwriting another application's callbacks.
 
 **How to apply:** Keep the registered callback origin unchanged during preview work. Development settings pointed at `tenvo.app` prepare the production-origin flow; they do not establish a working preview-origin OAuth round trip.
+
+The Hammer Burger pilot may display its existing Square Loyalty rules and
+confirmed balances after Sandbox tests. Preserve the existing owner OAuth
+connection, program rules and real balances; do not perform live transactions.
+
+**Why:** The user authorized pilot readiness work with these explicit boundaries.
+
+**How to apply:** Use existing read-only owner/member paths and verified member
+mapping. Do not interpret pilot readiness as permission to reconnect OAuth,
+change program settings, award/redeem points or publish without approval.

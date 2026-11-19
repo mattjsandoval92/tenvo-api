@@ -47,6 +47,10 @@ describe("Rewards-test Square webhook isolation and replay", () => {
     storedEvent = null;
     insertParams = [];
     mocks.query.mockImplementation(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes("FROM rewards_test_workspaces") && sql.includes("retired_at IS NOT NULL"))
+        return { rows: [], rowCount: 0 };
+      if (sql.includes("FROM rewards_test_workspaces") && sql.includes("retired_at IS NULL"))
+        return { rows: [workspace], rowCount: 1 };
       if (sql.includes("FROM rewards_test_workspaces") && sql.includes("WHERE key="))
         return { rows: [workspace], rowCount: 1 };
       if (sql.includes("COALESCE(max(id),0)"))
@@ -121,6 +125,7 @@ describe("Rewards-test Square webhook isolation and replay", () => {
     expect(parseRewardsTestCursor(undefined, "9223372036854775808")).toBeNull();
     await expect(latestRewardsTestCursor(workspace.id)).resolves.toBe("42");
 
+    mocks.query.mockResolvedValueOnce({ rows: [workspace], rowCount: 1 });
     mocks.query.mockResolvedValueOnce({
       rows: [{
         id: "43", event_type: "loyalty.event.created",
@@ -157,6 +162,7 @@ describe("Rewards-test Square webhook isolation and replay", () => {
   });
 
   it("closes a paired stream when its device is revoked or expired", async () => {
+    mocks.query.mockResolvedValueOnce({ rows: [workspace], rowCount: 1 });
     mocks.query.mockResolvedValueOnce({ rows: [], rowCount: 0 });
     class FakeResponse extends EventEmitter {
       chunks: string[] = [];

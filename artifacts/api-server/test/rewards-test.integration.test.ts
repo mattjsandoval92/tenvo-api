@@ -6,19 +6,19 @@ import { pool } from "@workspace/db";
 import app from "../src/app";
 import { baseUrls } from "../src/config/base-urls";
 import { seedSynthetic } from "../src/cbt/synthetic";
-import { createPairing, digest, pairingDigest, WORKSPACE_KEY } from "../src/server/rewards-test/store";
+import { createPairing, digest, pairingDigest, WORKSPACE_KEY, withWorkspaceLock } from "../src/server/rewards-test/store";
 
 describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square rewards sandbox isolation (disposable database only)", () => {
   const route = "/api/rewards-test/v1";
   const adminRoute = "/api/admin/rewards-test";
-  const merchantId = "synthetic-sandbox-merchant";
-  const locationId = "synthetic-sandbox-location";
-  const programId = "synthetic-sandbox-program";
+  let merchantId = "synthetic-sandbox-merchant";
+  let locationId = "synthetic-sandbox-location";
+  let programId = "synthetic-sandbox-program";
   const tierId = "synthetic-sandbox-tier";
-  const accountId = "synthetic-loyalty-account";
+  let accountId = "synthetic-loyalty-account";
   const webhookUrl = "https://rewards-webhook.example/api/webhooks/square/sandbox";
   const webhookKey = "synthetic-webhook-test-key";
-  const customerId = "synthetic-customer";
+  let customerId = "synthetic-customer";
   const sandboxOrigin = () => `http://127.0.0.1:${(platform as any).app.address().port}`;
   let platform: ReturnType<typeof request.agent>;
   let owner: ReturnType<typeof request.agent>;
@@ -176,6 +176,10 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
     await owner.post("/api/staff/login").send({ email: "cbt-owner@example.test", password: "Synthetic-Cold-Beer-Only-2026" }).expect(200);
   });
   beforeEach(async () => {
+    merchantId = "synthetic-sandbox-merchant"; locationId = "synthetic-sandbox-location";
+    programId = "synthetic-sandbox-program"; accountId = "synthetic-loyalty-account"; customerId = "synthetic-customer";
+    vi.stubEnv("TENVO_REWARDS_TEST_SQUARE_SANDBOX_MERCHANT_ID", merchantId);
+    vi.stubEnv("TENVO_REWARDS_TEST_SQUARE_SANDBOX_LOCATION_ID", locationId);
     await pool.query("TRUNCATE rewards_test_workspaces,rewards_test_throttle CASCADE");
     deviceToken = ""; devices = []; currentBalance = 0; lifetimePoints = 0;
     orders = new Map(); payments = new Map(); rewards = new Map(); paymentKeys = new Map(); rewardKeys = new Map();
@@ -192,6 +196,83 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
     expect(r.body.points).toEqual({ available: 0, lifetime: 0, customerLabel: "Synthetic rewards tester" });
     return r.body;
   }
+  it("retires without deleting history, rejects stale sessions, and provisions a new merchant without transferring IDs", async () => {
+    const protectedTables = ["tenants", "members", "memberships", "entitlements", "tenant_square_connections"];
+    const fingerprints = async () => Promise.all(protectedTables.map(async table =>
+      (await pool.query(`SELECT md5(COALESCE(string_agg(row_to_json(t)::text,',' ORDER BY row_to_json(t)::text),'')) AS hash FROM ${table} t`)).rows[0].hash));
+    const before = await fingerprints();
+    const snap = await provision();
+    const paired = await pair();
+    const unused = await platform.post(adminRoute + "/pairings").set("Origin", sandboxOrigin())
+      .send({ name: "Unused synthetic device", lifetimeMinutes: 60 }).expect(201);
+    const operation = await request(app).post(route + "/operations").set("Authorization", "Bearer " + paired.deviceToken)
+      .send({ requestId: randomUUID(), kind: "purchase", amountCents: 1000, confirmed: true }).expect(200);
+    await signedEvent("before-retirement").expect(200);
+    const old = (await pool.query("SELECT * FROM rewards_test_workspaces WHERE id=$1", [snap.workspace.id])).rows[0];
+    fetchMock.mockClear();
+    await platform.post(`${adminRoute}/workspaces/${old.id}/retire`).set("Origin", sandboxOrigin())
+      .send({ confirmed: true }).expect(200);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await expect(withWorkspaceLock(old.id, async () => true)).rejects.toMatchObject({ code: "TEST_WORKSPACE_RETIRED" });
+    const lateEvent = await signedEvent("after-retirement").expect(200);
+    expect(lateEvent.body.matched).toBe(false);
+    await request(app).get(route + "/status").set("Authorization", "Bearer " + paired.deviceToken).expect(401);
+    expect((await pool.query("SELECT revoked_at FROM rewards_test_devices WHERE id=$1", [paired.deviceId])).rows[0].revoked_at).not.toBeNull();
+    expect((await pool.query("SELECT count(*)::int AS n FROM rewards_test_webhook_events WHERE workspace_id=$1", [old.id])).rows[0].n).toBe(1);
+    const history = await platform.get(`${adminRoute}/workspaces/${old.id}/history`).expect(200);
+    expect(history.body.operations[0].id).toBe(operation.body.operation.id);
+    await platform.post(adminRoute + "/provision").set("Origin", sandboxOrigin()).send({}).expect(409);
+    merchantId = "new-synthetic-merchant"; locationId = "new-synthetic-location"; programId = "new-synthetic-program";
+    accountId = "new-synthetic-account"; customerId = "new-synthetic-customer";
+    currentBalance = 0; lifetimePoints = 0; pointsEvents = [];
+    vi.stubEnv("TENVO_REWARDS_TEST_SQUARE_SANDBOX_MERCHANT_ID", merchantId);
+    vi.stubEnv("TENVO_REWARDS_TEST_SQUARE_SANDBOX_LOCATION_ID", locationId);
+    const fresh = await provision();
+    expect(fresh.workspace.id).not.toBe(old.id);
+    const replacement = (await pool.query("SELECT * FROM rewards_test_workspaces WHERE id=$1", [fresh.workspace.id])).rows[0];
+    expect(replacement.provision_key).not.toBe(old.provision_key);
+    expect(replacement.account_id).toBe(accountId); expect(replacement.customer_id).toBe(customerId);
+    expect(fresh.operations).toEqual([]);
+    await request(app).post(route + "/pair").send({ code: unused.body.code, deviceName: "Old synthetic device" }).expect(401);
+    await request(app).get(route + "/status").set("Authorization", "Bearer " + paired.deviceToken).expect(401);
+    await platform.post(adminRoute + "/operations").set("Origin", sandboxOrigin()).send({
+      workspaceId: old.id, requestId: randomUUID(), kind: "purchase", amountCents: 1000, confirmed: true,
+    }).expect(409);
+    await platform.post(adminRoute + "/operations").set("Origin", sandboxOrigin()).send({
+      requestId: randomUUID(), kind: "purchase", amountCents: 1000, confirmed: true,
+    }).expect(409);
+    expect(await fingerprints()).toEqual(before);
+  });
+
+  it("blocks retirement on uncertainty and reconciles only provider-confirmed existing operations without mutations", async () => {
+    const snap = await provision();
+    const paired = await pair();
+    await withWorkspaceLock(snap.workspace.id, async () => {
+      await platform.post(`${adminRoute}/workspaces/${snap.workspace.id}/retire`).set("Origin", sandboxOrigin())
+        .send({ confirmed: true }).expect(409);
+    });
+    const completed = await request(app).post(route + "/operations").set("Authorization", "Bearer " + paired.deviceToken)
+      .send({ requestId: randomUUID(), kind: "purchase", amountCents: 1000, confirmed: true }).expect(200);
+    await pool.query("UPDATE rewards_test_operations SET state='needs_review' WHERE id=$1", [completed.body.operation.id]);
+    await platform.post(`${adminRoute}/workspaces/${snap.workspace.id}/retire`).set("Origin", sandboxOrigin())
+      .send({ confirmed: true }).expect(409);
+    fetchMock.mockClear();
+    await platform.post(`${adminRoute}/workspaces/${snap.workspace.id}/reconcile`).set("Origin", sandboxOrigin())
+      .send({ confirmed: true }).expect(200);
+    expect(fetchMock.mock.calls.every(call => !call[1]?.method || call[1].method === "GET")).toBe(true);
+    expect((await pool.query("SELECT state FROM rewards_test_operations WHERE id=$1", [completed.body.operation.id])).rows[0].state).toBe("confirmed");
+    await pool.query(`INSERT INTO rewards_test_operations(workspace_id,request_key,fingerprint,kind,amount_cents)
+      VALUES($1,$2,'uncertain','purchase',1000)`, [snap.workspace.id, randomUUID()]);
+    await platform.post(`${adminRoute}/workspaces/${snap.workspace.id}/reconcile`).set("Origin", sandboxOrigin())
+      .send({ confirmed: true }).expect(200);
+    await platform.post(`${adminRoute}/workspaces/${snap.workspace.id}/retire`).set("Origin", sandboxOrigin())
+      .send({ confirmed: true }).expect(409);
+    await owner.get(adminRoute + "/migration").expect(403);
+    await request(app).post(`${adminRoute}/workspaces/${snap.workspace.id}/retire`)
+      .set("Authorization", "Bearer " + paired.deviceToken).send({ confirmed: true }).expect(403);
+    await platform.post(`${adminRoute}/workspaces/${snap.workspace.id}/retire`).set("Origin", "https://wrong.example")
+      .send({ confirmed: true }).expect(403);
+  });
   async function pair() {
     const pairing = await platform.post(adminRoute + "/pairings").set("Origin", sandboxOrigin())
       .send({ name: "Synthetic test phone", lifetimeMinutes: 60 }).expect(201);

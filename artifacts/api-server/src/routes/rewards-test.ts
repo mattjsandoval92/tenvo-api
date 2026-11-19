@@ -6,6 +6,7 @@ import { RewardsTestError } from "../server/rewards-test/provider";
 import { authenticateDevice, claimPairing, throttle, WORKSPACE_KEY, workspace } from "../server/rewards-test/store";
 import { createSyntheticWorkspace, readRewardsSnapshot, createRewardsPairing, revokeRewardsTestDevice, disconnectRewardsTestDevice, listRewardsTestOperations, submitRewardsTestOperation, retryRewardsTestOperation, readRewardsTestOperation } from "../server/rewards-test/service";
 import { parseRewardsTestCursor, streamRewardsTestUpdates } from "../server/rewards-test/webhooks";
+import { readWorkspaceMigration, readWorkspaceHistory, retireWorkspace, reconcileWorkspace } from "../server/rewards-test/migration";
 
 const admin: IRouter = Router(), device: IRouter = Router();
 const prefix = "/admin/rewards-test";
@@ -14,8 +15,8 @@ const uuid = z.string().uuid();
 const name = z.string().trim().min(2).max(60).regex(/^[A-Za-z0-9][A-Za-z0-9 ._-]*$/, "Use a synthetic device label, not personal or contact information.")
   .refine(value => value.replace(/\D/g, "").length < 10, "Do not use a phone number as a device label.");
 const intent = z.discriminatedUnion("kind", [
-  z.object({ requestId: uuid, kind: z.literal("purchase"), amountCents: z.number().int().min(100).max(10000), confirmed: z.literal(true) }).strict(),
-  z.object({ requestId: uuid, kind: z.literal("redeem"), amountCents: z.number().int().min(100).max(10000), rewardTierId: z.string().regex(/^[A-Za-z0-9_-]{1,192}$/), confirmed: z.literal(true) }).strict(),
+  z.object({ workspaceId: uuid.optional(), requestId: uuid, kind: z.literal("purchase"), amountCents: z.number().int().min(100).max(10000), confirmed: z.literal(true) }).strict(),
+  z.object({ workspaceId: uuid.optional(), requestId: uuid, kind: z.literal("redeem"), amountCents: z.number().int().min(100).max(10000), rewardTierId: z.string().regex(/^[A-Za-z0-9_-]{1,192}$/), confirmed: z.literal(true) }).strict(),
 ]);
 const body = (schema: z.ZodTypeAny, req: Request, res: Response): any => {
   const result = schema.safeParse(req.body);
@@ -57,6 +58,27 @@ admin.use(prefix, (req: Request, res: Response, next: () => void) => {
   next();
 });
 admin.use(prefix, requireStaff("platform_admin", true));
+admin.get(prefix + "/migration", (req: TenantRequest, res) => void adminCall(req, res, async () => {
+  if (Object.keys(req.query).length) throw new RewardsTestError("INVALID_TEST_REQUEST", "Migration status does not accept overrides.", 400);
+  res.json(await readWorkspaceMigration());
+}));
+admin.get(prefix + "/workspaces/:id/history", (req: TenantRequest, res) => void adminCall(req, res, async () => {
+  const id = uuid.safeParse(req.params.id);
+  if (!id.success || Object.keys(req.query).length) throw new RewardsTestError("INVALID_TEST_REQUEST", "Invalid synthetic history request.", 400);
+  res.json(await readWorkspaceHistory(id.data));
+}));
+for (const action of ["retire", "reconcile"] as const) {
+  admin.post(prefix + "/workspaces/:id/" + action, (req: TenantRequest, res) => void adminCall(req, res, async () => {
+    const id = uuid.safeParse(req.params.id);
+    if (!id.success) throw new RewardsTestError("INVALID_TEST_REQUEST", "Invalid workspace.", 400);
+    const input = body(z.object({ confirmed: z.literal(true) }).strict(), req, res);
+    if (!input) return;
+    const result = action === "retire" ? await retireWorkspace(id.data, req.session.staffUserId!)
+      : await reconcileWorkspace(id.data);
+    req.log.info({ operation: "rewards_test_workspace_" + action, workspaceId: id.data }, "Synthetic workspace migration control completed");
+    res.json(result);
+  }));
+}
 admin.get(prefix, (req: TenantRequest, res) => void adminCall(req, res, async () => {
   if (Object.keys(req.query).length) throw new RewardsTestError("INVALID_TEST_REQUEST", "This status endpoint does not accept client-selected accounts or tenants.", 400);
   res.json(await readRewardsSnapshot(true));
@@ -112,21 +134,21 @@ async function deviceActor(req: Request) { return authenticateDevice(req.get("Au
 function deviceCall(req: TenantRequest, res: Response, fn: (actor: Awaited<ReturnType<typeof deviceActor>>) => Promise<void>) {
   return (async () => { try { await fn(await deviceActor(req)); } catch (error) { failed(req, res, error); } })();
 }
-device.get(mobile + "/status", (req: TenantRequest, res) => void deviceCall(req, res, async () => {
+device.get(mobile + "/status", (req: TenantRequest, res) => void deviceCall(req, res, async actor => {
   await throttle("device-read:" + req.get("Authorization")!.slice(0, 24), 30, 1);
   if (Object.keys(req.query).length) throw new RewardsTestError("INVALID_TEST_REQUEST", "This endpoint does not accept tenant or account overrides.", 400);
-  res.json(await readRewardsSnapshot(false));
+  res.json(await readRewardsSnapshot(false, actor.workspaceId));
 }));
-device.get(mobile + "/operations", (req: TenantRequest, res) => void deviceCall(req, res, async () => {
+device.get(mobile + "/operations", (req: TenantRequest, res) => void deviceCall(req, res, async actor => {
   await throttle("device-read:" + req.get("Authorization")!.slice(0, 24), 30, 1);
   if (Object.keys(req.query).length) throw new RewardsTestError("INVALID_TEST_REQUEST", "This endpoint does not accept tenant or account overrides.", 400);
-  res.json({ operations: await listRewardsTestOperations() });
+  res.json({ operations: await listRewardsTestOperations(actor.workspaceId) });
 }));
 device.get(mobile + "/events", (req: TenantRequest, res) => void deviceCall(req, res, async actor => {
   await throttle("device-read:" + actor.deviceId, 30, 1);
   if (Object.keys(req.query).some(key => key !== "after"))
     throw new RewardsTestError("INVALID_TEST_REQUEST", "The event stream does not accept workspace or account overrides.", 400);
-  const ws = await workspace();
+  const ws = await workspace(true, actor.workspaceId);
   const after = parseRewardsTestCursor(req.get("Last-Event-ID"), req.query.after);
   if (after === null) throw new RewardsTestError("INVALID_EVENT_CURSOR", "Reload the synthetic workspace to reconnect live updates.", 400);
   streamRewardsTestUpdates(req, res, {

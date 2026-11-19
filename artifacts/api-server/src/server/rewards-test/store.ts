@@ -20,10 +20,12 @@ export function normalizePairingCode(value: string): { canonical: string; legacy
   return null;
 }
 const formatPairingCode = (code: string) => `${code.slice(0, 3)} ${code.slice(3)}`;
-export type Actor = { deviceId: string | null };
-export async function workspace(requireReady = true) {
+export type Actor = { deviceId: string | null; workspaceId?: string };
+export async function workspace(requireReady = true, expectedId?: string) {
   const c = requireConfigured();
   const row = (await pool.query("SELECT * FROM rewards_test_workspaces WHERE key=$1", [WORKSPACE_KEY])).rows[0];
+  if (expectedId && row?.id !== expectedId)
+    throw new RewardsTestError("TEST_DEVICE_EXPIRED_OR_REVOKED", "This device belongs to a retired workspace. Pair again.", 401);
   if (!row && requireReady)
     throw new RewardsTestError("TEST_WORKSPACE_NOT_READY", "Prepare the isolated synthetic workspace before pairing or testing.", 409);
   if (!row) return null;
@@ -39,6 +41,9 @@ export async function withWorkspaceLock<T>(id: string, run: (client: PoolClient)
   try {
     locked = (await client.query("SELECT pg_try_advisory_lock(hashtextextended($1,0)) AS locked", ["rewards-test:" + id])).rows[0].locked;
     if (!locked) throw new RewardsTestError("TEST_OPERATION_BUSY", "Another synthetic operation is running. Retry this same operation shortly.", 409);
+    const active = await client.query(`SELECT id FROM rewards_test_workspaces
+      WHERE id=$1 AND key=$2 AND retired_at IS NULL AND environment='sandbox' AND synthetic=true`, [id, WORKSPACE_KEY]);
+    if (!active.rowCount) throw new RewardsTestError("TEST_WORKSPACE_RETIRED", "This synthetic workspace was retired. Refresh and pair again.", 409);
     return await run(client);
   } finally {
     if (locked) await client.query("SELECT pg_advisory_unlock(hashtextextended($1,0))", ["rewards-test:" + id]);
@@ -62,7 +67,8 @@ export async function createPairing(name: string, minutes: number, adminId: stri
     if (!/^\d{6}$/.test(code))
       throw new RewardsTestError("PAIRING_CODE_INVALID", "Pairing code generation failed. Try again.", 503);
     const row = (await pool.query(`INSERT INTO rewards_test_pairings(workspace_id,code_hash,name,created_by,device_minutes,expires_at)
-      VALUES($1,$2,$3,$4,$5,now()+interval '10 minutes')
+      SELECT id,$2,$3,$4,$5,now()+interval '10 minutes' FROM rewards_test_workspaces
+      WHERE id=$1 AND key='tenvo-synthetic-square-rewards' AND retired_at IS NULL
       ON CONFLICT (code_hash) DO NOTHING RETURNING id,expires_at`,
       [ws.id, pairingDigest(code), name, adminId, minutes])).rows[0];
     if (row) return {
@@ -87,6 +93,9 @@ export async function claimPairing(code: string, name: string) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    const active = await client.query(`SELECT id FROM rewards_test_workspaces WHERE id=$1 AND key=$2
+      AND retired_at IS NULL FOR UPDATE`, [ws.id, WORKSPACE_KEY]);
+    if (!active.rowCount) throw new RewardsTestError("PAIRING_INVALID", "This workspace was retired. Ask for a new pairing code.", 401);
     const pairing = (await client.query(`SELECT * FROM rewards_test_pairings WHERE code_hash=$1 AND workspace_id=$2
       AND consumed_at IS NULL AND expires_at>now() FOR UPDATE`, [codeHash, ws.id])).rows[0];
     if (!pairing) throw new RewardsTestError("PAIRING_INVALID", "Pairing code is expired, used or invalid. Ask a platform administrator for a new code.", 401);
@@ -103,12 +112,17 @@ export async function authenticateDevice(header: string | undefined): Promise<Ac
   requireConfigured();
   const match = /^Bearer (rtest_[A-Za-z0-9_-]{43})$/.exec(header ?? "");
   if (!match) throw new RewardsTestError("TEST_DEVICE_AUTH_REQUIRED", "An unexpired paired test device is required.", 401);
+  const activeToken = await pool.query(`SELECT d.id FROM rewards_test_devices d
+    JOIN rewards_test_workspaces w ON w.id=d.workspace_id
+    WHERE d.token_hash=$1 AND d.revoked_at IS NULL AND d.expires_at>now()
+      AND w.key=$2 AND w.retired_at IS NULL`, [digest(match[1]), WORKSPACE_KEY]);
+  if (!activeToken.rowCount) throw new RewardsTestError("TEST_DEVICE_EXPIRED_OR_REVOKED", "The test device is expired or revoked. Pair again through a platform administrator.", 401);
   const ws = await workspace();
   const device = (await pool.query(`SELECT id,expires_at,revoked_at FROM rewards_test_devices WHERE token_hash=$1 AND workspace_id=$2`,
     [digest(match[1]), ws.id])).rows[0];
   if (!device || device.revoked_at || +new Date(device.expires_at) <= Date.now())
     throw new RewardsTestError("TEST_DEVICE_EXPIRED_OR_REVOKED", "The test device is expired or revoked. Pair again through a platform administrator.", 401);
-  return { deviceId: device.id };
+  return { deviceId: device.id, workspaceId: ws.id };
 }
 export async function revokeDevice(id: string) {
   const ws = await workspace();
@@ -117,7 +131,7 @@ export async function revokeDevice(id: string) {
   return { revoked: true };
 }
 export async function readOperation(id: string, actor: Actor) {
-  const ws = await workspace();
+  const ws = await workspace(true, actor.workspaceId);
   // All paired devices share only their one sandbox workspace's synthetic order ledger.
   void actor;
   const row = (await pool.query("SELECT * FROM rewards_test_operations WHERE id=$1 AND workspace_id=$2",

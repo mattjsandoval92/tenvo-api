@@ -42,6 +42,7 @@ describe("Rewards-test dashboard event and fallback refresh", () => {
     };
     vi.stubGlobal("EventSource", TestEventSource);
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/migration")) return new Response(JSON.stringify({ workspaces: [] }), { status: 200 });
       requests.push(String(input));
       return new Response(JSON.stringify(snapshot), { status: 200, headers: { "Content-Type": "application/json" } });
     }));

@@ -38,12 +38,12 @@ async function readOperations(ws: any) {
   return rows.map(operationDto);
 }
 
-export async function readRewardsSnapshot(platformAdmin: boolean): Promise<RewardsTestSnapshot> {
+export async function readRewardsSnapshot(platformAdmin: boolean, expectedWorkspaceId?: string): Promise<RewardsTestSnapshot> {
   const base = statusBase();
   if (!base.enabled) return { ...base, setupNeeded: [...base.setupNeeded, "synthetic_rewards_test_disabled"] };
   if (base.setupNeeded.length) return base;
   try {
-    const ws = await workspace(false);
+    const ws = await workspace(false, expectedWorkspaceId);
     if (!ws) return { ...base, setupNeeded: ["synthetic_workspace_not_provisioned"] };
     const eventCursor = await latestRewardsTestCursor(ws.id);
     const sandbox = await verifySandbox();
@@ -78,6 +78,10 @@ export async function readRewardsSnapshot(platformAdmin: boolean): Promise<Rewar
 
 export async function createSyntheticWorkspace() {
   const { program, merchantId, locationId } = await verifySandbox();
+  const retired = await pool.query(`SELECT id FROM rewards_test_workspaces
+    WHERE merchant_id=$1 AND retired_at IS NOT NULL AND environment='sandbox' AND synthetic=true LIMIT 1`, [merchantId]);
+  if (retired.rowCount) throw new RewardsTestError("TEST_RETIRED_MERCHANT",
+    "Update the dedicated Sandbox credentials to the new verified merchant before provisioning. Retired merchant history cannot be reused.", 409);
   const row = await pool.query(`INSERT INTO rewards_test_workspaces(key,environment,synthetic,merchant_id,location_id,program_id)
     VALUES($1,'sandbox',true,$2,$3,$4) ON CONFLICT(key) DO UPDATE SET key=EXCLUDED.key RETURNING *`,
     [WORKSPACE_KEY, merchantId, locationId, program.id]);
@@ -85,6 +89,7 @@ export async function createSyntheticWorkspace() {
   if (ws.environment !== "sandbox" || ws.synthetic !== true || ws.merchant_id !== merchantId
     || ws.location_id !== locationId || ws.program_id !== program.id)
     throw new RewardsTestError("TEST_WORKSPACE_MISMATCH", "The isolated test workspace is bound to a different sandbox merchant or program. No live connection was changed.", 409);
+  return withWorkspaceLock(ws.id, async () => {
   if (!ws.account_id || !ws.customer_id) {
     const search = await square("/v2/loyalty/accounts/search", {
       query: { mappings: [{ phone_number: SYNTHETIC_PHONE }] },
@@ -124,6 +129,7 @@ export async function createSyntheticWorkspace() {
     if (!ws) throw new RewardsTestError("TEST_WORKSPACE_MISMATCH", "The synthetic workspace binding changed during preparation.", 409);
   } else accountShape((await square(`/v2/loyalty/accounts/${encodeURIComponent(ws.account_id)}`)).loyalty_account, ws);
   return readRewardsSnapshot(true);
+  });
 }
 
 export async function createRewardsPairing(name: string, lifetimeMinutes: number, staffId: string) {
@@ -132,8 +138,9 @@ export async function createRewardsPairing(name: string, lifetimeMinutes: number
 export { revokeDevice as revokeRewardsTestDevice };
 export { disconnectDevice as disconnectRewardsTestDevice };
 
-async function listOperations() { return readOperations(await workspace()); }
-export async function listRewardsTestOperations() { return listOperations(); }
+export async function listRewardsTestOperations(expectedWorkspaceId?: string) {
+  return readOperations(await workspace(true, expectedWorkspaceId));
+}
 export async function readRewardsTestOperation(id: string, actor: Actor) {
   return operationDto(await readOperation(id, actor));
 }
@@ -325,6 +332,12 @@ async function resume(client: import("@workspace/db").PoolClient, row: any): Pro
 export async function submitRewardsTestOperation(intent: RewardsTestIntent, actor: Actor) {
   requireConfigured();
   const ws = await workspace();
+  if (intent.workspaceId && intent.workspaceId !== ws.id)
+    throw new RewardsTestError("TEST_WORKSPACE_MISMATCH", "This saved request belongs to a different workspace and cannot be replayed here.", 409);
+  if (!actor.deviceId && !intent.workspaceId) {
+    const retired = await pool.query("SELECT id FROM rewards_test_workspaces WHERE retired_at IS NOT NULL LIMIT 1");
+    if (retired.rowCount) throw new RewardsTestError("TEST_WORKSPACE_REQUIRED", "Refresh and confirm a new workspace-bound request. Old saved requests cannot cross migrations.", 409);
+  }
   return withWorkspaceLock(ws.id, async client => {
     await checkDevice(client, actor.deviceId, ws.id);
     const fingerprint = requestFingerprint(intent);

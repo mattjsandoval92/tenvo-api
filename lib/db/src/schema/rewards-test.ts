@@ -9,6 +9,8 @@ export const rewardsTestWorkspaces = pgTable("rewards_test_workspaces", {
   merchantId: text("merchant_id").notNull(), locationId: text("location_id").notNull(),
   programId: text("program_id").notNull(), accountId: text("account_id"), customerId: text("customer_id"),
   provisionKey: uuid("provision_key").notNull().defaultRandom(),
+  retiredAt: timestamp("retired_at", { withTimezone: true }),
+  retiredBy: uuid("retired_by"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, t => [check("rewards_test_workspace_is_sandbox", sql`${t.environment} = 'sandbox' AND ${t.synthetic} = true`)]);
 export const rewardsTestWebhookEvents = pgTable("rewards_test_webhook_events", {

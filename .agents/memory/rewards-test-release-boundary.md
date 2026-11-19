@@ -73,3 +73,14 @@ app do not establish correct signature/subscription alignment for another.
 **How to apply:** Inspect only allowlisted nonsecret identity fields from the
 response, never log the token or full response, and verify the owning app's
 subscription and private signature-key alignment before claiming real delivery.
+
+Sandbox merchant changes must retire the old workspace, not rebind its identity
+or copy its points/provider IDs. Keep the old credentials until all uncertain
+operations can be reconciled; do not override uncertainty merely to unblock a
+migration. Retain historical rows and require fresh pairing afterward.
+
+**Why:** The user requires safe migration to Tenvo Loyalty's Default Test Account
+while preserving historical evidence and all live seller state.
+
+**How to apply:** Serialize retirement with provisioning/operations, use read-only
+reconciliation, and reject stale generation-bound requests after replacement.

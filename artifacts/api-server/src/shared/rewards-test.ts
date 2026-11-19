@@ -17,6 +17,7 @@ export type RewardsTestSnapshot = {
   operations: RewardsTestOperation[]; devices?: RewardsTestDevice[];
 };
 export type RewardsTestIntent = {
+  workspaceId?: string;
   requestId: string; kind: "purchase" | "redeem"; amountCents: number;
   rewardTierId?: string; confirmed: true;
 };
