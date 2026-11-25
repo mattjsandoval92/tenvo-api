@@ -16,4 +16,5 @@
 - [Instagram owner OAuth boundary](instagram-owner-oauth-boundary.md) — per-tenant merchant-app authorization; callbacks share the dashboard’s host-only staff-session origin.
 - [Cold Beer Tracker boundary](cold-beer-tracker-boundary.md) — separate business, synthetic-only development; Hammer Burger and the separate mobile design must remain unchanged.
 - [Square seller boundary](square-seller-boundary.md) — seller authorization is separate from Stripe memberships and member rewards; Square retains program settings.
-- [Rewards test release boundary](rewards-test-release-boundary.md) — beta testing stays in existing app listings; public memberships and live sellers remain untouched.- [Square omits empty arrays](square-empty-response-shape.md) — zero-result searches return `{}`; treat missing array as empty, unreadable body as uncertain; mocks must match.
+- [Rewards test release boundary](rewards-test-release-boundary.md) — beta testing stays in existing app listings; public memberships and live sellers remain untouched.
+- [Square omits empty arrays](square-empty-response-shape.md) — zero-result searches return `{}`; treat missing array as empty, unreadable body as uncertain; mocks must match.
