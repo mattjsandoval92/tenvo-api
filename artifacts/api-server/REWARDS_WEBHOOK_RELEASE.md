@@ -143,3 +143,22 @@ approval; verify the selected member's verified phone matches one existing Squar
 account; perform a read-only owner/member lookup against the provider; adopt the
 member response in the separately maintained native app. Do not use a production
 purchase, redemption, point adjustment or OAuth reconnect as a readiness test.
+
+## Merchant migration result (2026-11-25)
+
+Production's old workspace (merchant `MLSSRN7E319K5`, 9 confirmed operations) was
+reconciled and retired by a platform admin; history is preserved. The dedicated
+Sandbox token now reports Tenvo Loyalty's app and merchant `MLC1W30HAQFXZ`
+(location `LA3YAVXT8HRWQ`, program `93e840fe-…`).
+
+Prepare isolated workspace failed in production because Square's account search
+returns `{}` when there are no matches and the code required an array. Fixed: a
+missing array means zero matches (a cursor still blocks creation), and an
+unreadable 2xx body is now `SQUARE_UNCERTAIN` rather than an empty result. Mocks
+now omit empty arrays like Square. Development was retired/provisioned against the
+new Sandbox merchant and created the reserved synthetic account; after republish,
+production provisioning will find and adopt that same account.
+
+The Sandbox subscription "Tenvo Loyalty sandbox sync" is enabled for the eight
+loyalty event types at `https://tenvo.app/api/webhooks/square/sandbox`; the live
+receiver accepted its signed deliveries with HTTP 200.

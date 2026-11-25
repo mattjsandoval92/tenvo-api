@@ -40,6 +40,7 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
   let rejectNextAccount = false;
   let existingSyntheticAccountCount = 0;
   let syntheticSearchCursor = false;
+  let syntheticSearchUnreadable = false;
   const accountCreationKeys: string[] = [];
   let paymentCreateCount = 0;
   const fetchMock = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
@@ -54,11 +55,12 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
       accrual_rules: [{ accrual_type: "SPEND", points: 1 }],
     } }));
     if (url.pathname === "/v2/loyalty/accounts/search" && init.method === "POST")
-      return new Response(JSON.stringify({
-        loyalty_accounts: Array.from({ length: existingSyntheticAccountCount }, () => ({
+      // Like real Square, an empty result omits loyalty_accounts entirely (`{}`).
+      return new Response(syntheticSearchUnreadable ? "<html>proxy</html>" : JSON.stringify({
+        ...(existingSyntheticAccountCount ? { loyalty_accounts: Array.from({ length: existingSyntheticAccountCount }, () => ({
           id: accountId, program_id: programId, customer_id: customerId,
           mapping: { phone_number: "+12025550184" },
-        })),
+        })) } : {}),
         ...(syntheticSearchCursor ? { cursor: "synthetic-next-page" } : {}),
       }));
     if (url.pathname === "/v2/loyalty/accounts" && init.method === "POST") {
@@ -184,7 +186,7 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
     deviceToken = ""; devices = []; currentBalance = 0; lifetimePoints = 0;
     orders = new Map(); payments = new Map(); rewards = new Map(); paymentKeys = new Map(); rewardKeys = new Map();
     earnedKeys = new Set(); pointsEvents = []; loseNextPaymentResponse = false; rejectNextOrder = false;
-    rejectNextAccount = false; existingSyntheticAccountCount = 0; syntheticSearchCursor = false;
+    rejectNextAccount = false; existingSyntheticAccountCount = 0; syntheticSearchCursor = false; syntheticSearchUnreadable = false;
     accountCreationKeys.length = 0; paymentCreateCount = 0;
     fetchMock.mockClear();
   });
@@ -452,6 +454,22 @@ describe.runIf(process.env.REWARDS_TEST_DATABASE === "true")("synthetic Square r
     const response = await platform.post(adminRoute + "/provision")
       .set("Origin", sandboxOrigin()).send({}).expect(409);
     expect(response.body.error).toBe("SYNTHETIC_ACCOUNT_AMBIGUOUS");
+    expect(accountCreationKeys).toHaveLength(0);
+  });
+
+  it("creates the synthetic account when Square returns an empty search object", async () => {
+    existingSyntheticAccountCount = 0;
+    const response = await platform.post(adminRoute + "/provision")
+      .set("Origin", sandboxOrigin()).send({}).expect(200);
+    expect(response.body.ready).toBe(true);
+    expect(accountCreationKeys).toHaveLength(1);
+  });
+
+  it("does not treat an unreadable search response as an empty result", async () => {
+    syntheticSearchUnreadable = true;
+    const response = await platform.post(adminRoute + "/provision")
+      .set("Origin", sandboxOrigin()).send({}).expect(502);
+    expect(response.body.error).toBe("SQUARE_UNCERTAIN");
     expect(accountCreationKeys).toHaveLength(0);
   });
 

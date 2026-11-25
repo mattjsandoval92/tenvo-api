@@ -64,7 +64,11 @@ export async function square(path: string, body?: unknown): Promise<any> {
       signal: AbortSignal.timeout(12000),
     });
   } catch { throw new RewardsTestError("SQUARE_UNCERTAIN", "Square did not confirm the request. Retry the same operation, never a new purchase.", 502); }
-  const data: any = await response.json().catch(() => ({}));
+  const parsed: any = await response.json().catch(() => undefined);
+  // An unreadable success body must not look like Square's empty `{}` result.
+  if (response.ok && (parsed === undefined || parsed === null || typeof parsed !== "object"))
+    throw new RewardsTestError("SQUARE_UNCERTAIN", "Square did not confirm the request. Retry the same operation, never a new purchase.", 502);
+  const data: any = parsed ?? {};
   if (!response.ok || data.errors?.length) {
     const auth = response.status === 401 || response.status === 403;
     const definitiveFailure = response.status >= 400 && response.status < 500

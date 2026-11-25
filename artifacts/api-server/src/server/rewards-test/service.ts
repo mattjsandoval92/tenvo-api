@@ -95,9 +95,13 @@ export async function createSyntheticWorkspace() {
       query: { mappings: [{ phone_number: SYNTHETIC_PHONE }] },
       limit: 200,
     });
-    if (!Array.isArray(search.loyalty_accounts))
+    // Square omits empty arrays: a successful search with no matches is `{}`.
+    // A missing field means zero accounts on this page; a cursor still blocks
+    // creation below, and any other non-array value remains unconfirmed.
+    const accounts = search.loyalty_accounts === undefined ? [] : search.loyalty_accounts;
+    if (!Array.isArray(accounts))
       throw new RewardsTestError("SYNTHETIC_ACCOUNT_SEARCH_UNCONFIRMED", "Square could not verify the reserved synthetic loyalty account.", 502);
-    const matches = search.loyalty_accounts.filter((account: any) =>
+    const matches = accounts.filter((account: any) =>
       account?.program_id === ws.program_id && account?.mapping?.phone_number === SYNTHETIC_PHONE);
     if (matches.length > 1)
       throw new RewardsTestError("SYNTHETIC_ACCOUNT_AMBIGUOUS", "More than one matching synthetic loyalty account was found; no account was changed.", 409);
