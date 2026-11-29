@@ -44,7 +44,7 @@ Eligible but Square lookup problems (`{ error, message, temporary, accountMatch,
 |---|---|---|---|
 | 404 | `SQUARE_ACCOUNT_NOT_FOUND` | `"not_found"` | no Square Loyalty account uses the verified phone |
 | 409 | `SQUARE_ACCOUNT_AMBIGUOUS` | `"ambiguous"` | more than one account; staff must fix in Square |
-| 502 | `SQUARE_PROVIDER_UNAVAILABLE` | `null` | transient Square failure; retry later |
+| 502 | `SQUARE_PROVIDER_UNAVAILABLE` | `null` | `temporary: true`; transient Square failure (including a Square 5xx); retry later |
 | 503 | `SQUARE_RATE_LIMITED` | `null` | `temporary: true`, adds `retryAfterSeconds: number` and a `Retry-After` header. Show `message` ("Square is handling a lot of requests…"); never present it as the restaurant being disconnected or the feature being unavailable. Retry after that many seconds. |
 | 503 | `SQUARE_LOYALTY_UNAVAILABLE` | `null` | `temporary: false`; connection, permission or program problem |
 

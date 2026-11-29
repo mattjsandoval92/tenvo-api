@@ -106,30 +106,47 @@ export async function squareJson(c:SquareConfig,path:string,token:string|undefin
     const response=await fetch(c.base+path,{method,redirect:"error",signal:AbortSignal.timeout(15000),
       headers:{"Content-Type":"application/json","Square-Version":"2026-09-16",...(token?{Authorization:`${clientAuth?"Client":"Bearer"} ${token}`}:{})},
       ...(body===undefined?{}:{body:JSON.stringify(body)})});
-    const limited=()=>{
+    let data:any;
+    try{data=await response.json();}catch{data=null;}
+    const outcome=squareResponseDiagnostics(response.status,response.headers.get("retry-after"),data);
+    const codes=outcome.errorCodes;
+    // Only an explicit 429 or Square's RATE_LIMITED code is a rate limit. A 5xx (even with
+    // Retry-After) is a temporary service failure and never starts a rate-limit backoff.
+    if(response.status===429||codes.includes("RATE_LIMITED")){
       const retryAfter=parseRetryAfter(response.headers.get("retry-after"));
       if(key){
         rateLimitedUntil.set(key,Date.now()+retryAfter*1000);
         if(rateLimitedUntil.size>1000)rateLimitedUntil.delete(rateLimitedUntil.keys().next().value!);
       }
       logger.warn({operation:"square_provider_call",environment:c.environment,category,reason:"rate_limited",
-        retryAfterSeconds:retryAfter},"Square rate limited a call; backing off for this seller authorization");
-      return new SquareError("rate_limited",retryAfter,category);
-    };
-    if(response.status===429||(response.status===503&&response.headers.get("retry-after")))throw limited();
-    const data=await response.json() as any;
-    if(Array.isArray(data?.errors)&&data.errors.some((e:any)=>e?.code==="RATE_LIMITED"))throw limited();
-    if(!response.ok||data.errors?.length){
-      if(response.status===401||data.errors?.some((e:any)=>["ACCESS_TOKEN_EXPIRED","ACCESS_TOKEN_REVOKED","UNAUTHORIZED","INVALID_GRANT"].includes(e.code))||data.error==="invalid_grant")throw fail("authorization");
-      if(response.status===403)throw fail("permissions");
-      if(response.status===404)throw fail("not_found");
-      throw fail("provider");
+        retryAfterSeconds:retryAfter,...outcome},"Square rate limited a call; backing off for this seller authorization");
+      throw new SquareError("rate_limited",retryAfter,category);
+    }
+    if(!response.ok||data===null||(Array.isArray(data?.errors)&&data.errors.length)){
+      const reason:SquareError["reason"]=response.status===401||codes.some(code=>["ACCESS_TOKEN_EXPIRED","ACCESS_TOKEN_REVOKED","UNAUTHORIZED","INVALID_GRANT"].includes(code))||data?.error==="invalid_grant"?"authorization"
+        :response.status===403?"permissions":response.status===404?"not_found":"provider";
+      // 404s are expected for optional lookups; everything else is recorded for diagnosis.
+      if(reason!=="not_found")logger.warn({operation:"square_provider_call",environment:c.environment,category,reason,...outcome},
+        "Square call did not succeed");
+      throw fail(reason);
     }
     return data;
   }catch(e){
     if(e instanceof SquareError){if(!e.category)e.category=category;throw e;}
     throw fail("provider");
   }
+}
+
+const SQUARE_ERROR_TOKEN=/^[A-Z][A-Z0-9_]{0,63}$/;
+/**
+ * Safe, fixed-vocabulary facts about a Square response: the HTTP status, Square's
+ * enumerated error codes and categories, and whether Retry-After was sent. Error
+ * details, fields, URLs, IDs and bodies are never included.
+ */
+export function squareResponseDiagnostics(httpStatus:number,retryAfter:string|null,data:any){
+  const errors:any[]=Array.isArray(data?.errors)?data.errors.slice(0,5):[];
+  const pick=(key:string)=>[...new Set(errors.map(e=>e?.[key]).filter((v):v is string=>typeof v==="string"&&SQUARE_ERROR_TOKEN.test(v)))];
+  return {httpStatus,errorCodes:pick("code"),errorCategories:pick("category"),retryAfterHeader:retryAfter!==null,bodyReadable:data!==null};
 }
 
 /*

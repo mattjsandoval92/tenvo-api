@@ -14,3 +14,8 @@ Live Hammer Burger Square returned 429 on loyalty events search during a read-on
 - Never cache failures; any authorization/permission error on the token, and any reconnect/refresh/disconnect, drops reuse. Eligibility and stored-connection checks still run every request.
 **Why:** a production pilot tester saw "isn't available" because closely spaced reads each repeated token-status and tripped Square's 429.
 **How to apply:** new Square read paths must go through the verified-seller helper, not call the raw snapshot directly.
+
+## Classification and call ordering
+- Only HTTP 429 or Square's `RATE_LIMITED` code is a rate limit; a 5xx (even with Retry-After) is a temporary provider failure and must not start a backoff.
+- Run the member account search alone, before optional calls (promotions). Live production search with the verified phone returned 200 `{}` when issued alone, while it had been reported limited when issued concurrently with promotions.
+**Why:** the pilot tester's reads repeatedly failed only on the search during a concurrent burst.

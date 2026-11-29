@@ -328,7 +328,15 @@ export async function readSquareLoyaltyDashboard(
       : rule.accrualType === "CATEGORY" ? rule.categoryData?.categoryId : null;
     return { ...rule, targetName: typeof id === "string" ? accrualTargetNames.get(id) ?? null : null };
   });
-  const [promotionRead, searchedAccounts] = await Promise.all([
+  // The member's account lookup goes first and alone; optional promotions follow.
+  const searchedAccounts = await searchLoyaltyAccountsByPhone(config, token, programId, phone);
+  // A partial search never counts as "not found".
+  if (!searchedAccounts.complete) throw new SquareError("provider");
+  const matchingAccounts = searchedAccounts.matches;
+  if (!matchingAccounts.length) throw new SquareError("not_found");
+  if (matchingAccounts.length > 1) throw new SquareError("ambiguous_customer");
+
+  const [promotionRead, account] = await Promise.all([
     readPromotions(config, token, programId)
       .then((rows) => ({ rows, status: "available" }))
       .catch((error) => ({
@@ -337,15 +345,8 @@ export async function readSquareLoyaltyDashboard(
           ? "permission_missing" : "temporarily_unavailable",
         retryAfterSeconds: error instanceof SquareError && error.reason === "rate_limited" ? error.retryAfterSeconds : null,
       })),
-    searchLoyaltyAccountsByPhone(config, token, programId, phone),
+    confirmLoyaltyAccount(config, token, matchingAccounts[0].id, programId, phone),
   ]);
-  // A partial search never counts as "not found".
-  if (!searchedAccounts.complete) throw new SquareError("provider");
-  const matchingAccounts = searchedAccounts.matches;
-  if (!matchingAccounts.length) throw new SquareError("not_found");
-  if (matchingAccounts.length > 1) throw new SquareError("ambiguous_customer");
-
-  const account = await confirmLoyaltyAccount(config, token, matchingAccounts[0].id, programId, phone);
 
   // Balance and account identity are confirmed at this point. History reads are
   // secondary: a rate limit marks them unavailable instead of hiding the balance.

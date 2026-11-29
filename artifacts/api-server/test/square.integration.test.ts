@@ -21,7 +21,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
   let f:Awaited<ReturnType<typeof seedSynthetic>>,otherTenant:string;
   let owner:ReturnType<typeof request.agent>,worker:ReturnType<typeof request.agent>,manager:ReturnType<typeof request.agent>,otherOwner:ReturnType<typeof request.agent>,platform:ReturnType<typeof request.agent>;
   const origin=new URL(baseUrls.admin).origin,route="/api/admin/integrations/square/sandbox";
-  let rateLimitPath="",rateLimitRetryAfter:string|null="12";
+  let rateLimitPath="",rateLimitRetryAfter:string|null="12",unavailablePath="";
   // Synthetic Square Loyalty enrollment state (never a real seller).
   type CreateMode="ok"|"error_no_create"|"error_after_create"|"cashier_race"|"mismatch"|"slow";
   let createMode:CreateMode="ok",createBodies:any[]=[],createdAccounts=new Map<string,any>(),searchProgramOverride:string|null=null;
@@ -32,6 +32,8 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
     const url=new URL(String(input));
     if(url.pathname===rateLimitPath)return new Response(JSON.stringify({errors:[{category:"RATE_LIMIT_ERROR",code:"RATE_LIMITED",detail:"DO_NOT_EXPOSE_PROVIDER_DETAIL"}]}),
       {status:429,headers:rateLimitRetryAfter===null?{}:{"Retry-After":rateLimitRetryAfter}});
+    if(url.pathname===unavailablePath)return new Response(JSON.stringify({errors:[{category:"API_ERROR",code:"SERVICE_UNAVAILABLE",detail:"DO_NOT_EXPOSE +15555550123"}]}),
+      {status:503,headers:{"Retry-After":"20"}});
     if(url.pathname===failPath)return new Response(JSON.stringify({errors:[{code:failStatus===401?"ACCESS_TOKEN_REVOKED":"INTERNAL_SERVER_ERROR",detail:"DO_NOT_EXPOSE_PROVIDER_DETAIL"}]}),{status:failStatus});
     let data:any;
     if(url.pathname==="/oauth2/token"){
@@ -186,7 +188,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
       vi.stubEnv(`TENVO_SQUARE_${env}_WEBHOOK_SIGNATURE_KEY`,`synthetic-${env.toLowerCase()}-webhook-key`);
       vi.stubEnv(`TENVO_SQUARE_${env}_WEBHOOK_NOTIFICATION_URL`,origin+`/api/webhooks/square/${env.toLowerCase()}`);
     }
-    rateLimitPath="";rateLimitRetryAfter="12";resetSquareRateLimitsForTests();resetSellerVerificationsForTests();clearMemberSnapshotCacheForTests();
+    rateLimitPath="";rateLimitRetryAfter="12";unavailablePath="";resetSquareRateLimitsForTests();resetSellerVerificationsForTests();clearMemberSnapshotCacheForTests();
     mockFetch.mockClear();vi.stubGlobal("fetch",mockFetch);
   });
   afterEach(()=>{vi.unstubAllEnvs();vi.unstubAllGlobals();});
@@ -958,6 +960,55 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
         await expect(verifiedSeller(production,"synthetic-token",{tenantId:f.tenant,merchantId:"merchant-other",generation:1}))
           .rejects.toMatchObject({reason:"authorization"});
         expect(statusChecks()).toBe(7);
+      });
+
+      it("looks up the member's account before optional promotions and skips them when the lookup fails",async()=>{
+        const [kevinLike]=await testers(0);
+        const paths=()=>mockFetch.mock.calls.map(([input])=>new URL(String(input)).pathname);
+        await me(kevinLike).expect(200);
+        const order=paths();
+        const search=order.indexOf("/v2/loyalty/accounts/search");
+        const firstPromotion=order.findIndex(p=>p.endsWith("/promotions"));
+        expect(search).toBeGreaterThan(-1);
+        expect(firstPromotion).toBeGreaterThan(search);
+        // A rate-limited lookup makes no further Square calls for that read.
+        rateLimitPath="/v2/loyalty/accounts/search";clearMemberSnapshotCacheForTests();mockFetch.mockClear();
+        await me(kevinLike).expect(503);
+        expect(paths().some(p=>p.endsWith("/promotions"))).toBe(false);
+        rateLimitPath="";resetSquareRateLimitsForTests();
+      });
+
+      it("treats a Square 503 as a temporary service failure, not a rate limit, and logs safe response facts",async()=>{
+        const [kevinLike]=await testers(0);
+        const {logger}=await import("../src/lib/logger");
+        const warn=vi.spyOn(logger,"warn");
+        try{
+          unavailablePath="/v2/loyalty/accounts/search";
+          const failed=await me(kevinLike).expect(502);
+          expect(failed.body).toMatchObject({error:"SQUARE_PROVIDER_UNAVAILABLE",temporary:true});
+          expect(failed.headers["retry-after"]).toBeUndefined();
+          const logged=warn.mock.calls.map(c=>JSON.stringify(c));
+          const entry=logged.find(l=>l.includes('"category":"loyalty_account_search"')&&l.includes('"httpStatus":503'));
+          expect(entry).toBeDefined();
+          expect(entry).toContain('"errorCodes":["SERVICE_UNAVAILABLE"]');
+          expect(entry).toContain('"errorCategories":["API_ERROR"]');
+          expect(entry).toContain('"retryAfterHeader":true');
+          expect(entry).toContain('"reason":"provider"');
+          expect(logged.some(l=>l.includes('"reason":"rate_limited"'))).toBe(false);
+          for(const line of logged)expect(line).not.toMatch(/DO_NOT_EXPOSE|555555|synthetic-access|Bearer/);
+          // No rate-limit backoff was started: the next read reaches Square and succeeds.
+          unavailablePath="";clearMemberSnapshotCacheForTests();mockFetch.mockClear();
+          await me(kevinLike).expect(200);
+          expect(mockFetch.mock.calls.length).toBeGreaterThan(0);
+          // A genuine 429 records its status, Square's code and the Retry-After header.
+          rateLimitPath="/v2/loyalty/accounts/search";clearMemberSnapshotCacheForTests();warn.mockClear();
+          await me(kevinLike).expect(503);
+          const limited=warn.mock.calls.map(c=>JSON.stringify(c)).find(l=>l.includes("Square rate limited a call"));
+          expect(limited).toContain('"httpStatus":429');
+          expect(limited).toContain('"errorCodes":["RATE_LIMITED"]');
+          expect(limited).toContain('"retryAfterHeader":true');
+          expect(limited).not.toMatch(/DO_NOT_EXPOSE/);
+        }finally{warn.mockRestore();rateLimitPath="";resetSquareRateLimitsForTests();}
       });
 
       it("reports Square rate limits as temporary, honors Retry-After and logs only the operation category",async()=>{
