@@ -30,6 +30,12 @@ const env=(req:TenantRequest)=>environmentSchema.parse(req.params.environment);
 function failure(req:TenantRequest,res:Response,e:unknown){
   const reason=e instanceof SquareError?e.reason:"storage";
   req.log.warn({operation:"square_connection",tenantId:req.tenantId,environment:req.params.environment,reason},"Square connection operation did not complete");
+  if(reason==="rate_limited"){
+    const retryAfterSeconds=(e as SquareError).retryAfterSeconds??30;
+    res.setHeader("Retry-After",String(retryAfterSeconds));
+    res.status(503).json({error:"SQUARE_RATE_LIMITED",reason,retryAfterSeconds,message:`Square is limiting requests right now. Try again in about ${retryAfterSeconds} seconds.`});
+    return;
+  }
   const status=reason==="setup_needed"||reason==="storage"?503:reason==="provider"?502:reason==="permissions"?403:
     reason==="not_found"?404:reason==="authorization"||reason==="conflict"||
     reason==="ambiguous_customer"||reason==="program_unavailable"?409:400;

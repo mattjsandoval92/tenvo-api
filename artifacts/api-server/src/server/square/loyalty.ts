@@ -1,6 +1,6 @@
 import { pool } from "@workspace/db";
 import { normalizeMemberPhone } from "../member-auth";
-import { configured, decrypt, snapshot, squareJson, SquareError, type SquareConfig, type SquareEnvironment } from "./provider";
+import { configured, decrypt, snapshot, squareJson, SquareError, SQUARE_DEFAULT_RETRY_AFTER_SECONDS, type SquareConfig, type SquareEnvironment } from "./provider";
 
 type ProviderRow = Record<string, any>;
 
@@ -144,7 +144,29 @@ async function readRewardDefinition(
   } catch (error) {
     if (error instanceof SquareError && error.reason === "permissions")
       return { status: "permission_missing", detail: null };
+    if (error instanceof SquareError && error.reason === "rate_limited")
+      return { status: "temporarily_unavailable", detail: null };
     return { status: "unavailable", detail: null };
+  }
+}
+
+export type SquareSectionStatus = "available" | "temporarily_unavailable";
+export type SquareReadAudience = "owner" | "member";
+
+/**
+ * A secondary Square read that may fail without hiding confirmed data. Square
+ * rate limits and transient provider failures become an explicit
+ * "temporarily_unavailable" section status with empty rows, never invented
+ * rows. Authorization or permission failures still fail the whole read.
+ */
+async function optionalSection<T>(read: () => Promise<T>, empty: T) {
+  try {
+    return { value: await read(), status: "available" as SquareSectionStatus, retryAfterSeconds: null as number | null };
+  } catch (error) {
+    if (error instanceof SquareError && (error.reason === "rate_limited" || error.reason === "provider"))
+      return { value: empty, status: "temporarily_unavailable" as SquareSectionStatus,
+        retryAfterSeconds: error.reason === "rate_limited" ? error.retryAfterSeconds : null };
+    throw error;
   }
 }
 
@@ -185,7 +207,9 @@ export async function readSquareLoyaltyDashboard(
   tenantId: string,
   environment: SquareEnvironment,
   rawPhone: string,
+  options: { audience?: SquareReadAudience } = {},
 ) {
+  const audience = options.audience ?? "owner";
   const phone = normalizeMemberPhone(rawPhone);
   if (!phone) throw new SquareError("invalid_selection");
 
@@ -239,6 +263,7 @@ export async function readSquareLoyaltyDashboard(
         rows: [] as ProviderRow[],
         status: error instanceof SquareError && error.reason === "permissions"
           ? "permission_missing" : "temporarily_unavailable",
+        retryAfterSeconds: error instanceof SquareError && error.reason === "rate_limited" ? error.retryAfterSeconds : null,
       })),
     (async () => {
       const rows: ProviderRow[] = [];
@@ -270,14 +295,18 @@ export async function readSquareLoyaltyDashboard(
   if (!account || account.id !== match.id || account.program_id !== programId
     || account.mapping?.phone_number !== phone) throw new SquareError("provider");
 
-  const [eventSearch, rewardSearch] = await Promise.all([
-    pagedSearch(config, token, "/v2/loyalty/events/search", {
+  // Balance and account identity are confirmed at this point. History reads are
+  // secondary: a rate limit marks them unavailable instead of hiding the balance.
+  const emptyPage = { rows: [] as ProviderRow[], hasMore: false };
+  const [eventRead, rewardRead] = await Promise.all([
+    optionalSection(() => pagedSearch(config, token, "/v2/loyalty/events/search", {
       filter: { loyalty_account_filter: { loyalty_account_id: account.id } },
-    }, "events", 4),
-    pagedSearch(config, token, "/v2/loyalty/rewards/search", {
+    }, "events", audience === "member" ? 2 : 4), emptyPage),
+    optionalSection(() => pagedSearch(config, token, "/v2/loyalty/rewards/search", {
       loyalty_account_id: account.id,
-    }, "rewards", 3),
+    }, "rewards", 3), emptyPage),
   ]);
+  const eventSearch = eventRead.value, rewardSearch = rewardRead.value;
 
   const seenEventIds = new Set<string>();
   const filteredActivity = eventSearch.rows
@@ -286,7 +315,7 @@ export async function readSquareLoyaltyDashboard(
     .map(activityDto)
     .filter((event) => !event.locationId || selectedLocationIds.includes(event.locationId))
     .sort((a, b) => Date.parse(b.createdAt ?? "") - Date.parse(a.createdAt ?? ""));
-  const activityHasMore = eventSearch.hasMore || filteredActivity.length > 30;
+  const activityHasMore = eventRead.status === "available" && (eventSearch.hasMore || filteredActivity.length > 30);
   const activity = filteredActivity.slice(0, 30);
 
   const rewardsById = new Map<string, ProviderRow>();
@@ -306,7 +335,10 @@ export async function readSquareLoyaltyDashboard(
 
   const customerId = typeof account.customer_id === "string" ? account.customer_id : null;
   let customer: { name: string | null; profileStatus: string } = { name: null, profileStatus: "unavailable" };
-  if (!permissions.includes("CUSTOMERS_READ")) {
+  if (audience === "member") {
+    // Members never receive the Square customer profile; do not read it.
+    customer.profileStatus = "not_requested";
+  } else if (!permissions.includes("CUSTOMERS_READ")) {
     customer.profileStatus = "permission_missing";
   } else if (customerId) {
     try {
@@ -345,9 +377,10 @@ export async function readSquareLoyaltyDashboard(
     ...rewards.filter((reward) => reward.status === "ISSUED").map((reward) => reward.orderId),
   ].filter((id): id is string => !!id))].slice(0, 8);
 
-  let purchasesStatus = permissions.includes("ORDERS_READ") ? "available" : "permission_missing";
+  let purchasesStatus = audience === "member" ? "not_requested"
+    : permissions.includes("ORDERS_READ") ? "available" : "permission_missing";
   const purchaseResults: ProviderRow[] = [];
-  if (permissions.includes("ORDERS_READ")) {
+  if (audience === "owner" && permissions.includes("ORDERS_READ")) {
     const results = await Promise.allSettled(linkedOrderIds.map((id) =>
       squareJson(config, `/v2/orders/${encodeURIComponent(id)}`, token)));
     if (results.some((result) => result.status === "rejected"
@@ -381,6 +414,12 @@ export async function readSquareLoyaltyDashboard(
   const accountBalance = Number.isSafeInteger(account.balance) ? account.balance : null;
   const lifetimePoints = Number.isSafeInteger(account.lifetime_points) ? account.lifetime_points : null;
   if (accountBalance === null) throw new SquareError("provider");
+  const retryHints = [eventRead.retryAfterSeconds, rewardRead.retryAfterSeconds,
+    "retryAfterSeconds" in promotionRead ? promotionRead.retryAfterSeconds : null]
+    .filter((value): value is number => typeof value === "number");
+  const degraded = eventRead.status !== "available" || rewardRead.status !== "available"
+    || promotionRead.status === "temporarily_unavailable"
+    || availableRewardTiers.some((tier) => tier.definitionStatus === "temporarily_unavailable");
   return {
     source: "square",
     loyaltyAccountId: account.id,
@@ -414,8 +453,12 @@ export async function readSquareLoyaltyDashboard(
     },
     availableRewards: rewards.filter((reward) => reward.status === "ISSUED"),
     rewardHistory: rewards,
+    rewardsStatus: rewardRead.status,
     activity,
     activityHasMore,
+    activityStatus: eventRead.status,
+    dataStatus: degraded ? "partial" as const : "complete" as const,
+    retryAfterSeconds: retryHints.length ? Math.max(...retryHints) : degraded ? SQUARE_DEFAULT_RETRY_AFTER_SECONDS : null,
     purchases: {
       status: purchasesStatus,
       orders: purchaseResults.sort((a, b) =>

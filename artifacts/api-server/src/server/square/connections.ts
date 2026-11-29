@@ -109,6 +109,12 @@ export async function refreshSquare(tenant:string,environment:SquareEnvironment)
       await client.query("UPDATE tenant_square_connections SET status='connected' WHERE tenant_id=$1 AND environment=$2",[tenant,environment]);
     }catch(e){
       const reason=e instanceof SquareError?e.reason:"storage";
+      if(reason==="rate_limited"){
+        // A Square rate limit says nothing about the seller's authorization; keep the connection as it is.
+        await client.query("UPDATE tenant_square_connections SET last_error=$3,updated_at=now() WHERE tenant_id=$1 AND environment=$2",[tenant,environment,reason]);
+        logger.warn({operation:"square_refresh",tenantId:tenant,environment,reason},"Square status refresh deferred by Square rate limit");
+        return;
+      }
       const invalidate=reason==="authorization";
       await client.query(`UPDATE tenant_square_connections SET status=$3,last_error=$4,last_checked_at=now(),updated_at=now(),
         access_ciphertext=CASE WHEN $5 THEN NULL ELSE access_ciphertext END,refresh_ciphertext=CASE WHEN $5 THEN NULL ELSE refresh_ciphertext END

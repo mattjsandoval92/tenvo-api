@@ -37,6 +37,9 @@ type SquareLoyaltySnapshot = {
   rewardHistory: Array<{ id: string; tierId: string | null; points: number | null; status: string; createdAt: string | null; redeemedAt: string | null; orderId: string | null }>;
   activity: Array<{ id: string; type: string; createdAt: string | null; points: number | null; locationId: string | null; orderId: string | null }>;
   activityHasMore: boolean;
+  activityStatus?: "available" | "temporarily_unavailable";
+  rewardsStatus?: "available" | "temporarily_unavailable";
+  retryAfterSeconds?: number | null;
   purchases: {
     status: string;
     orders: Array<{ id: string; createdAt: string | null; state: string; locationId: string; locationName: string | null; totalMoney: { amount: number; currency: string } | null; items: Array<{ name: string; quantity: string | null; totalMoney: { amount: number; currency: string } | null }> }>;
@@ -567,12 +570,14 @@ export function SquareLoyaltyView({ env, state }: Props) {
                 ))}</ul>
               ) : <p className="muted">No Square reward tiers were returned for this program.</p>}
               <h4>Ready to redeem in Square</h4>
-              {snapshot.availableRewards.length ? (
+              {snapshot.rewardsStatus === "temporarily_unavailable" ? (
+                <p className="muted" data-testid="text-square-rewards-unavailable">Square issued rewards could not be loaded right now{snapshot.retryAfterSeconds ? ` (try again in about ${snapshot.retryAfterSeconds}s)` : ""}. The balance above is confirmed.</p>
+              ) : snapshot.availableRewards.length ? (
                 <ul className="sq-live-list">{snapshot.availableRewards.map((reward) => (
                   <li key={reward.id}><span><strong>{issuedTierName(reward.tierId)}</strong><small>Square status: {reward.status}</small></span><b>{reward.points ?? "—"} pts</b></li>
                 ))}</ul>
               ) : <p className="muted">Square reports no issued rewards ready to redeem.</p>}
-              {snapshot.rewardHistory.length > 0 && (
+              {snapshot.rewardsStatus !== "temporarily_unavailable" && snapshot.rewardHistory.length > 0 && (
                 <>
                   <h4>Recent reward records</h4>
                   <ul className="sq-live-list">{snapshot.rewardHistory.slice(0, 8).map((reward) => (
@@ -585,7 +590,9 @@ export function SquareLoyaltyView({ env, state }: Props) {
 
           <div className="sq-live-section" data-testid="section-square-activity">
             <div className="sq-live-section-heading"><div><h3>Earning and redemption history</h3><p className="muted">Recent Square ledger activity for the selected location.</p></div><ArrowDownUp size={18} aria-hidden="true" /></div>
-            {snapshot.activity.length ? (
+            {snapshot.activityStatus === "temporarily_unavailable" ? (
+              <p className="muted" data-testid="text-square-activity-unavailable">Square history is temporarily unavailable{snapshot.retryAfterSeconds ? ` (try again in about ${snapshot.retryAfterSeconds}s)` : ""}. No activity is shown rather than guessing; the balance above is confirmed.</p>
+            ) : snapshot.activity.length ? (
               <ul className="sq-live-activity">{snapshot.activity.map((event) => {
                 const order = event.orderId ? orders.get(event.orderId) : undefined;
                 return <li key={event.id} data-testid={`row-square-activity-${event.id}`}>

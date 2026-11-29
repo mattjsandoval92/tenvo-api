@@ -1,12 +1,31 @@
-import {createCipheriv,createDecipheriv,randomBytes} from "node:crypto";
+import {createCipheriv,createDecipheriv,createHash,randomBytes} from "node:crypto";
 import {z} from "zod";
 
 export const environmentSchema=z.enum(["sandbox","production"]);
 export type SquareEnvironment=z.infer<typeof environmentSchema>;
 export const SQUARE_SCOPES=["CUSTOMERS_READ","CUSTOMERS_WRITE","LOYALTY_READ","LOYALTY_WRITE","MERCHANT_PROFILE_READ","ORDERS_READ","ITEMS_READ"] as const;
 export class SquareError extends Error {
-  constructor(public reason:"setup_needed"|"invalid_state"|"conflict"|"authorization"|"permissions"|"provider"|"not_found"|"invalid_selection"|"storage"|"ambiguous_customer"|"program_unavailable"){super(reason);}
+  constructor(public reason:"setup_needed"|"invalid_state"|"conflict"|"authorization"|"permissions"|"provider"|"not_found"|"invalid_selection"|"storage"|"ambiguous_customer"|"program_unavailable"|"rate_limited",
+    public retryAfterSeconds:number|null=null){super(reason);}
 }
+/*
+ * Square rate limits are per seller authorization. After a 429 every caller using
+ * the same access token waits for Square's Retry-After (or a conservative default)
+ * instead of issuing more reads. Process-local by design; each instance backs off
+ * on its own first 429.
+ */
+export const SQUARE_DEFAULT_RETRY_AFTER_SECONDS=30;
+const SQUARE_MAX_RETRY_AFTER_SECONDS=300;
+const rateLimitedUntil=new Map<string,number>();
+const cooldownKey=(c:SquareConfig,token:string|undefined)=>token?`${c.environment}:${createHash("sha256").update(token).digest("base64url").slice(0,22)}`:null;
+export function parseRetryAfter(value:string|null|undefined,now=Date.now()):number{
+  if(value){
+    const seconds=/^\d{1,6}$/.test(value.trim())?Number(value.trim()):Math.ceil((Date.parse(value)-now)/1000);
+    if(Number.isFinite(seconds))return Math.min(SQUARE_MAX_RETRY_AFTER_SECONDS,Math.max(1,seconds));
+  }
+  return SQUARE_DEFAULT_RETRY_AFTER_SECONDS;
+}
+export function resetSquareRateLimitsForTests(){rateLimitedUntil.clear();}
 export function configuration(environment:SquareEnvironment){
   const prefix=`TENVO_SQUARE_${environment.toUpperCase()}`;
   const names={appId:`${prefix}_APPLICATION_ID`,secret:`${prefix}_APPLICATION_SECRET`,key:`${prefix}_TOKEN_ENCRYPTION_KEY`,redirectUri:`${prefix}_REDIRECT_URI`,dashboard:"TENVO_SQUARE_DASHBOARD_URL"};
@@ -44,11 +63,27 @@ export function decrypt(value:string,c:SquareConfig,tenant:string,merchant:strin
 }
 // Provider errors, URLs, bodies and credentials are never propagated or logged.
 export async function squareJson(c:SquareConfig,path:string,token:string|undefined,body?:unknown,clientAuth=false):Promise<any>{
+  const key=cooldownKey(c,token);
+  const until=key?rateLimitedUntil.get(key):undefined;
+  if(key&&until!==undefined){
+    if(until>Date.now())throw new SquareError("rate_limited",Math.max(1,Math.ceil((until-Date.now())/1000)));
+    rateLimitedUntil.delete(key);
+  }
   try{
     const response=await fetch(c.base+path,{method:body===undefined?"GET":"POST",redirect:"error",signal:AbortSignal.timeout(15000),
       headers:{"Content-Type":"application/json","Square-Version":"2026-09-16",...(token?{Authorization:`${clientAuth?"Client":"Bearer"} ${token}`}:{})},
       ...(body===undefined?{}:{body:JSON.stringify(body)})});
+    const limited=()=>{
+      const retryAfter=parseRetryAfter(response.headers.get("retry-after"));
+      if(key){
+        rateLimitedUntil.set(key,Date.now()+retryAfter*1000);
+        if(rateLimitedUntil.size>1000)rateLimitedUntil.delete(rateLimitedUntil.keys().next().value!);
+      }
+      return new SquareError("rate_limited",retryAfter);
+    };
+    if(response.status===429||(response.status===503&&response.headers.get("retry-after")))throw limited();
     const data=await response.json() as any;
+    if(Array.isArray(data?.errors)&&data.errors.some((e:any)=>e?.code==="RATE_LIMITED"))throw limited();
     if(!response.ok||data.errors?.length){
       if(response.status===401||data.errors?.some((e:any)=>["ACCESS_TOKEN_EXPIRED","ACCESS_TOKEN_REVOKED","UNAUTHORIZED","INVALID_GRANT"].includes(e.code))||data.error==="invalid_grant")throw new SquareError("authorization");
       if(response.status===403)throw new SquareError("permissions");

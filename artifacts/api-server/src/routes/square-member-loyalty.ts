@@ -2,6 +2,8 @@ import { Router, type Response } from "express";
 import { requireMember, type AuthenticatedMemberRequest } from "../middlewares/auth";
 import { SquareError, type SquareEnvironment } from "../server/square/provider";
 import { readSquareLoyaltyDashboard } from "../server/square/loyalty";
+import { memberSnapshotKey, readMemberSnapshot } from "../server/square/member-snapshot-cache";
+import { normalizeMemberPhone } from "../server/member-auth";
 import { memberPilotEligibility, memberStillInPilot, type PilotEligibility } from "../server/square/pilot";
 import {
   createSquareLoyaltyChannelToken,
@@ -21,6 +23,18 @@ router.use("/me/square-loyalty", (_req, res, next) => {
 
 function fail(res: Response, error: unknown, eligibility: PilotEligibility): void {
   const reason = error instanceof SquareError ? error.reason : "storage";
+  if (reason === "rate_limited") {
+    const retryAfterSeconds = (error as SquareError).retryAfterSeconds ?? 30;
+    res.setHeader("Retry-After", String(retryAfterSeconds));
+    res.status(503).json({
+      error: "SQUARE_RATE_LIMITED",
+      message: "Square is busy right now. Your balance will load again shortly.",
+      accountMatch: null,
+      retryAfterSeconds,
+      eligibility,
+    });
+    return;
+  }
   const status = reason === "permissions" ? 503
     : reason === "provider" ? 502
       : reason === "storage" || reason === "setup_needed" || reason === "authorization"
@@ -85,16 +99,35 @@ router.get("/me/square-loyalty", requireMember, async (req, res): Promise<void> 
   }
   try {
     const tenantId = member.tenantId!;
-    const eventCursor = await latestSquareWebhookCursor(tenantId, environment);
-    const result = await readSquareLoyaltyDashboard(tenantId, environment, member.member.phone!);
-    const { loyaltyAccountId, customer: _customer, purchases: _purchases, notes: _notes, ...snapshot } = result;
+    const phone = normalizeMemberPhone(member.member.phone ?? "");
+    if (!phone) throw new SquareError("invalid_selection");
+    const latestCursor = await latestSquareWebhookCursor(tenantId, environment);
+    const read = await readMemberSnapshot(
+      memberSnapshotKey(environment, tenantId, member.memberId, phone),
+      latestCursor,
+      () => readSquareLoyaltyDashboard(tenantId, environment, phone, { audience: "member" }),
+    );
+    const { loyaltyAccountId, customer: _customer, purchases: _purchases, notes: _notes, ...snapshot } = read.snapshot;
     const channelToken = createSquareLoyaltyChannelToken(
       tenantId,
       environment,
       loyaltyAccountId,
       { type: "member", id: member.memberId },
     );
-    res.json({ ...snapshot, environment, eventCursor, channelToken, guidance: eligibility.guidance, eligibility });
+    const retryAfterSeconds = read.freshness === "stale" ? read.staleRetryAfterSeconds : snapshot.retryAfterSeconds;
+    if (retryAfterSeconds !== null && (read.freshness === "stale" || snapshot.dataStatus === "partial"))
+      res.setHeader("Retry-After", String(retryAfterSeconds));
+    res.json({
+      ...snapshot,
+      environment,
+      freshness: read.freshness,
+      retryAfterSeconds,
+      // A stale snapshot keeps its own cursor so the stream replays newer changes.
+      eventCursor: read.cursor,
+      channelToken,
+      guidance: eligibility.guidance,
+      eligibility,
+    });
   } catch (error) {
     req.log.warn({
       operation: "square_member_loyalty_read",

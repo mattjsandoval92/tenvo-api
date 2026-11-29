@@ -1,5 +1,5 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from "vitest";
-import {configuration,configured,decrypt,encrypt,exchange,SQUARE_SCOPES,squareJson} from "../src/server/square/provider";
+import {configuration,configured,decrypt,encrypt,exchange,parseRetryAfter,resetSquareRateLimitsForTests,SQUARE_SCOPES,squareJson} from "../src/server/square/provider";
 beforeEach(()=>{
   vi.stubEnv("TENVO_SQUARE_DASHBOARD_URL","https://square-test.example/admin/");
   for(const environment of ["SANDBOX","PRODUCTION"]){
@@ -43,5 +43,27 @@ describe("Square provider security",()=>{
   it("rejects malformed token results",async()=>{
     vi.stubGlobal("fetch",vi.fn(async()=>new Response(JSON.stringify({access_token:"synthetic"}))));
     await expect(exchange(configured("sandbox"),"synthetic-code")).rejects.toMatchObject({reason:"provider"});
+  });
+  it("parses Square retry guidance within safe bounds",()=>{
+    const now=Date.parse("2026-11-29T12:00:00Z");
+    expect(parseRetryAfter("7",now)).toBe(7);
+    expect(parseRetryAfter("0",now)).toBe(1);
+    expect(parseRetryAfter("99999",now)).toBe(300);
+    expect(parseRetryAfter("Sun, 29 Nov 2026 12:00:45 GMT",now)).toBe(45);
+    expect(parseRetryAfter(null,now)).toBe(30);
+    expect(parseRetryAfter("soon",now)).toBe(30);
+  });
+  it("backs off per seller token after a rate limit without calling Square again",async()=>{
+    resetSquareRateLimitsForTests();
+    const fetchMock=vi.fn(async()=>new Response(JSON.stringify({errors:[{code:"RATE_LIMITED"}]}),{status:429,headers:{"Retry-After":"9"}}));
+    vi.stubGlobal("fetch",fetchMock);
+    const c=configured("production");
+    await expect(squareJson(c,"/v2/locations","token-a")).rejects.toMatchObject({reason:"rate_limited",retryAfterSeconds:9});
+    await expect(squareJson(c,"/v2/merchants/x","token-a")).rejects.toMatchObject({reason:"rate_limited"});
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fetchMock.mockImplementation(async()=>new Response(JSON.stringify({locations:[]})));
+    await expect(squareJson(c,"/v2/locations","token-b")).resolves.toEqual({locations:[]});
+    await expect(squareJson(configured("sandbox"),"/v2/locations","token-a")).resolves.toEqual({locations:[]});
+    resetSquareRateLimitsForTests();
   });
 });

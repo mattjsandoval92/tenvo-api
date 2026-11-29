@@ -39,53 +39,127 @@ Each includes `{ error, message, eligibility }`.
 
 Eligible but Square lookup problems (`{ error, message, accountMatch, eligibility }`):
 
-| HTTP | `error` | `accountMatch` |
-|---|---|---|
-| 404 | `SQUARE_ACCOUNT_NOT_FOUND` | `"not_found"` |
-| 409 | `SQUARE_ACCOUNT_AMBIGUOUS` | `"ambiguous"` |
-| 502 | `SQUARE_PROVIDER_UNAVAILABLE` | `null` |
-| 503 | `SQUARE_LOYALTY_UNAVAILABLE` | `null` |
+| HTTP | `error` | `accountMatch` | notes |
+|---|---|---|---|
+| 404 | `SQUARE_ACCOUNT_NOT_FOUND` | `"not_found"` | no Square Loyalty account uses the verified phone |
+| 409 | `SQUARE_ACCOUNT_AMBIGUOUS` | `"ambiguous"` | more than one account; staff must fix in Square |
+| 502 | `SQUARE_PROVIDER_UNAVAILABLE` | `null` | transient Square failure; retry later |
+| 503 | `SQUARE_RATE_LIMITED` | `null` | adds `retryAfterSeconds: number` and a `Retry-After` header; wait at least that long |
+| 503 | `SQUARE_LOYALTY_UNAVAILABLE` | `null` | connection, permission or program problem |
 
-`200` snapshot (Square is authoritative; re-read on every call):
+When Square is rate limited or briefly unavailable but this member had a
+confirmed snapshot in the last 15 minutes, the server returns that snapshot
+with `200`, `freshness: "stale"` and its original `syncedAt` instead of the
+503/502 error.
+
+### `200` snapshot
+Square is authoritative. Field names and types are exact.
+
 ```ts
-type Money = { amount: number; currency: string };   // amount in cents
-type Snapshot = {
-  source: "square"; environment: "production"; syncedAt: string;
-  account: { balance: number; lifetimePoints: number | null;
-             expiringPointDeadlines: { expiresAt: string | null; points: number | null }[] };
-  program: {
-    id: string; status: "available" | "inactive"; locationIds: string[];
-    selectedLocations: { id: string; name: string }[];
-    accrualRules: { accrualType: "SPEND" | "VISIT" | "ITEM_VARIATION" | "CATEGORY"; points: number;
-                    spendData?: { amountMoney: Money; ... }; visitData?: { minimumAmountMoney?: Money; ... };
-                    targetName: string | null; ... }[];
-    rewardTiers: { id: string; name: string; points: number | null;
-                   definitionStatus: "available" | "partial" | "unavailable" | "permission_missing";
-                   definition: { discountType: string | null; percentage: string | null; amountMoney: Money | null;
-                                 maximumAmountMoney: Money | null; appliesToAllItems: boolean;
-                                 applicableCatalogIds: string[] } | null;
-                   legacyDefinition: object | null }[];
-    promotions: { id: string; name: string; status: "ACTIVE" | "SCHEDULED"; incentive: object | null;
-                  availableTime: object | null; triggerLimit: number | null;
-                  minimumSpendAmountMoney: Money | null; ... }[];
-    promotionsStatus: "available" | "permission_missing" | "temporarily_unavailable";
-    terminology: { one: string; other: string } | null;
-    expirationPolicy: object | string | null;
+type Money = { amount: number /* integer, smallest currency unit */; currency: string /* 3 letters, default "USD" */ };
+type SectionStatus = "available" | "temporarily_unavailable";
+
+type SquareLoyaltySnapshot = {
+  source: "square";
+  environment: "production";
+  syncedAt: string;                 // ISO time Square was actually read (older when cached/stale)
+  freshness: "live" | "cached" | "stale";
+  dataStatus: "complete" | "partial";
+  retryAfterSeconds: number | null; // set when partial or stale; also sent as Retry-After header
+  account: {
+    balance: number;                // integer; always confirmed by Square when 200
+    lifetimePoints: number | null;
+    expiringPointDeadlines: { expiresAt: string | null; points: number | null }[];
   };
-  availableRewards: Reward[];   // status ISSUED
+  program: {
+    id: string;
+    status: "available" | "inactive";
+    locationIds: string[];
+    selectedLocations: { id: string; name: string }[];
+    accrualRules: {
+      accrualType: "SPEND" | "VISIT" | "ITEM_VARIATION" | "CATEGORY" | null;
+      points: number | null;
+      visitData: { minimumAmountMoney: Money | null; taxMode: string | null } | null;
+      spendData: { amountMoney: Money | null; taxMode: string | null;
+                   excludedCategoryIds: string[]; excludedItemVariationIds: string[] } | null;
+      itemVariationData: { itemVariationId: string | null } | null;
+      categoryData: { categoryId: string | null } | null;
+      targetName: string | null;
+    }[];
+    rewardTiers: {
+      id: string;
+      name: string;
+      points: number | null;
+      definitionStatus: "available" | "partial" | "unavailable" | "permission_missing" | "temporarily_unavailable";
+      definition: {
+        discountType: string | null;
+        percentage: string | null;
+        amountMoney: Money | null;
+        maximumAmountMoney: Money | null;
+        appliesToAllItems: boolean;
+        applicableCatalogIds: string[];
+      } | null;
+      legacyDefinition: { discountType: string | null; percentageDiscount: string | null;
+                          fixedDiscountMoney: Money | null } | null;
+    }[];
+    promotions: {
+      id: string;
+      name: string;
+      status: "ACTIVE" | "SCHEDULED";
+      incentive: { type: string | null; points: number | null; multiplier: string | null } | null;
+      availableTime: { startAt: string | null; startDate: string | null; endAt: string | null;
+                       endDate: string | null; timePeriods: string[] } | null;
+      triggerLimit: number | null;
+      minimumSpendAmountMoney: Money | null;
+      qualifyingItemVariationIds: string[];
+      qualifyingCategoryIds: string[];
+    }[];
+    promotionsStatus: "available" | "permission_missing" | "temporarily_unavailable";
+    terminology: { one: string | null; other: string | null } | null;
+    expirationPolicy: string | null;
+  };
+  rewardsStatus: SectionStatus;     // when "temporarily_unavailable", the two arrays below are empty and mean "unknown", not "none"
+  availableRewards: Reward[];       // rewardHistory filtered to status "ISSUED"
   rewardHistory: Reward[];
-  activity: { id: string; type: string; createdAt: string | null; points: number | null;
-              locationId: string | null; orderId: string | null }[];   // newest first, max 30
-  activityHasMore: boolean;
-  eventCursor: string;          // numeric string; pass as `after`
-  channelToken: string;         // opaque, bound to this member, valid 1 hour
+  activityStatus: SectionStatus;    // when "temporarily_unavailable", activity is empty and means "unknown"
+  activity: {
+    id: string;
+    type: string;                   // Square event type, e.g. "ACCUMULATE_POINTS", "REDEEM_REWARD"
+    createdAt: string | null;
+    points: number | null;
+    locationId: string | null;
+    orderId: string | null;
+  }[];                              // newest first, max 30, selected location only
+  activityHasMore: boolean;         // always false when activityStatus is "temporarily_unavailable"
+  eventCursor: string;              // digits; pass as `after` to the stream
+  channelToken: string;             // opaque, bound to this member, valid 1 hour
   guidance: Guidance;
   eligibility: Eligibility;
 };
-type Reward = { id: string; tierId: string | null; points: number | null; status: string;
+type Reward = { id: string; tierId: string | null; points: number | null;
+                status: string /* "ISSUED" | "REDEEMED" | "DELETED" | "UNKNOWN" */;
                 createdAt: string | null; redeemedAt: string | null; orderId: string | null };
 ```
 Not returned to members: Square customer name/ID, loyalty account ID, purchases, staff notes.
+
+### Display rules
+- Always show `account.balance` from a `200`. Show "updated <syncedAt>" when
+  `freshness` is `"stale"`.
+- If `activityStatus` or `rewardsStatus` is `"temporarily_unavailable"`, show
+  "History temporarily unavailable" (or "Rewards temporarily unavailable") rather
+  than an empty-state such as "No activity" or "No rewards". Never compute or
+  fill in points or history on the device.
+- Do not refetch sooner than `retryAfterSeconds` (or the `Retry-After` header)
+  after a partial, stale or `SQUARE_RATE_LIMITED` response.
+
+### Server read behavior
+- A snapshot is reused for the same member for up to 30 seconds (`freshness: "cached"`)
+  while no new signed Square notification has arrived for the restaurant; any new
+  notification makes the next request read Square again.
+- Concurrent requests for the same member share one Square read.
+- After Square returns 429, the server stops calling Square for that seller until
+  Square's `Retry-After` (default 30 s, capped at 300 s) has passed.
+- Eligibility is checked on every request before any cached data is returned.
 
 ## 3. `GET /api/me/square-loyalty/events?channel=<channelToken>&after=<eventCursor>`
 Server-sent events. `Last-Event-ID` header overrides `after`.
