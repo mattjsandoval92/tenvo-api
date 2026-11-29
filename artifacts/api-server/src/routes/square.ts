@@ -8,11 +8,12 @@ import {configuration,environmentSchema,SquareError,type SquareEnvironment} from
 import {readSquareLoyaltyDashboard} from "../server/square/loyalty";
 import {normalizeMemberPhone} from "../server/member-auth";
 import {addPilotTester,PilotError,pilotState,removePilotTester,setPilotEnabled} from "../server/square/pilot";
+import {phoneDigest} from "../server/square/enrollment";
 import {
   createSquareLoyaltyChannelToken,
   latestSquareWebhookCursor,
   streamSquareLoyaltyUpdates,
-  verifySquareLoyaltyChannelToken,
+  readSquareLoyaltyChannelToken,
 } from "../server/square/webhooks";
 
 const router:IRouter=Router();
@@ -177,8 +178,10 @@ router.post(base+"/loyalty/lookup",async(req:TenantRequest,res)=>{
     const environment=env(req),tenantId=req.tenantId!,ownerId=req.session.staffUserId!;
     const eventCursor=await latestSquareWebhookCursor(tenantId,environment);
     const result=await readSquareLoyaltyDashboard(tenantId,environment,phone);
-    const {loyaltyAccountId,...snapshot}=result;
-    const channelToken=createSquareLoyaltyChannelToken(tenantId,environment,loyaltyAccountId,{type:"owner",id:ownerId});
+    const {loyaltyAccountId,seller,...snapshot}=result;
+    // Bind the owner channel to the seller the account was read from.
+    const channelToken=createSquareLoyaltyChannelToken(tenantId,environment,loyaltyAccountId,{type:"owner",id:ownerId},
+      {merchantId:seller.merchantId,programId:seller.programId,phoneDigest:phoneDigest(tenantId,phone)});
     res.json({...snapshot,eventCursor,channelToken});
   }
   catch(e){failure(req,res,e);}
@@ -186,14 +189,15 @@ router.post(base+"/loyalty/lookup",async(req:TenantRequest,res)=>{
 router.get(base+"/loyalty/events",(req:TenantRequest,res)=>{
   const environment=env(req),tenantId=req.tenantId!,ownerId=req.session.staffUserId!;
   const channel=typeof req.query.channel==="string"?req.query.channel:"";
-  const accountId=verifySquareLoyaltyChannelToken(channel,tenantId,environment,{type:"owner",id:ownerId});
-  if(!accountId){res.status(401).json({error:"SQUARE_LOYALTY_CHANNEL_INVALID",message:"Refresh the customer lookup to reconnect live updates."});return;}
+  const claims=readSquareLoyaltyChannelToken(channel,tenantId,environment,{type:"owner",id:ownerId});
+  if(!claims?.binding){res.status(401).json({error:"SQUARE_LOYALTY_CHANNEL_INVALID",message:"Refresh the customer lookup to reconnect live updates."});return;}
   const header=req.get("Last-Event-ID");
   const rawCursor=header??(typeof req.query.after==="string"?req.query.after:"0");
   if(!/^\d{1,19}$/.test(rawCursor)||BigInt(rawCursor)>9223372036854775807n){
     res.status(400).json({error:"INVALID_EVENT_CURSOR"});return;
   }
-  streamSquareLoyaltyUpdates(req,res,{tenantId,environment,loyaltyAccountId:accountId,after:rawCursor});
+  streamSquareLoyaltyUpdates(req,res,{tenantId,environment,loyaltyAccountId:claims.loyaltyAccountId,after:rawCursor,
+    merchantId:claims.binding.merchantId});
 });
 // Live Square Loyalty pilot: production only, owner or selected-tenant platform admin.
 function pilotEnv(req:TenantRequest,res:Response){
