@@ -1,7 +1,7 @@
 import {createHash,randomBytes} from "node:crypto";
 import {pool,type PoolClient} from "@workspace/db";
 import {logger} from "../../lib/logger";
-import {configuration,configured,decrypt,encrypt,exchange,renew,snapshot,squareJson,SquareError,SQUARE_SCOPES,type SquareEnvironment} from "./provider";
+import {configuration,configured,decrypt,encrypt,exchange,forgetSellerVerifications,renew,snapshot,squareJson,SquareError,SQUARE_SCOPES,type SquareEnvironment} from "./provider";
 import {squareWebhookStatus} from "./webhooks";
 
 const hash=(value:string)=>createHash("sha256").update(value).digest("hex");
@@ -88,9 +88,12 @@ export async function completeSquare(tenant:string,owner:string,environment:Squa
         encrypt(tokens.refresh_token,c,tenant,tokens.merchant_id,"refresh"),tokens.expires_at]);
     await persistSnapshot(client,tenant,environment,data,row.merchant_id===tokens.merchant_id?row.selected_location_ids:[]);
   });
+  forgetSellerVerifications(environment,tenant);
 }
 export async function refreshSquare(tenant:string,environment:SquareEnvironment){
   const c=configured(environment);
+  // An explicit refresh always re-verifies with Square.
+  forgetSellerVerifications(environment,tenant);
   await locked(tenant,environment,async(client,row)=>{
     if(!row.access_ciphertext||!row.refresh_ciphertext||row.status==="disconnected")throw new SquareError("authorization");
     try{
@@ -148,6 +151,7 @@ export async function disconnectSquare(tenant:string,environment:SquareEnvironme
       last_error=NULL,last_checked_at=now(),updated_at=now() WHERE tenant_id=$1 AND environment=$2`,[tenant,environment]);
     await client.query("DELETE FROM square_oauth_states WHERE tenant_id=$1 AND environment=$2",[tenant,environment]);
   });
+  forgetSellerVerifications(environment,tenant);
   return squareState(tenant,environment);
 }
 let renewing=false;

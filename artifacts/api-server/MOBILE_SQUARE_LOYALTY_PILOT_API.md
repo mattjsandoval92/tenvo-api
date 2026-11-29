@@ -37,15 +37,16 @@ Ineligible responses (no Square call is made):
 
 Each includes `{ error, message, eligibility }`.
 
-Eligible but Square lookup problems (`{ error, message, accountMatch, eligibility }`):
+Eligible but Square lookup problems (`{ error, message, temporary, accountMatch, eligibility }`).
+`temporary: true` means the restaurant is still connected and a retry will likely work.
 
 | HTTP | `error` | `accountMatch` | notes |
 |---|---|---|---|
 | 404 | `SQUARE_ACCOUNT_NOT_FOUND` | `"not_found"` | no Square Loyalty account uses the verified phone |
 | 409 | `SQUARE_ACCOUNT_AMBIGUOUS` | `"ambiguous"` | more than one account; staff must fix in Square |
 | 502 | `SQUARE_PROVIDER_UNAVAILABLE` | `null` | transient Square failure; retry later |
-| 503 | `SQUARE_RATE_LIMITED` | `null` | adds `retryAfterSeconds: number` and a `Retry-After` header; wait at least that long |
-| 503 | `SQUARE_LOYALTY_UNAVAILABLE` | `null` | connection, permission or program problem |
+| 503 | `SQUARE_RATE_LIMITED` | `null` | `temporary: true`, adds `retryAfterSeconds: number` and a `Retry-After` header. Show `message` ("Square is handling a lot of requests…"); never present it as the restaurant being disconnected or the feature being unavailable. Retry after that many seconds. |
+| 503 | `SQUARE_LOYALTY_UNAVAILABLE` | `null` | `temporary: false`; connection, permission or program problem |
 
 When Square is rate limited or briefly unavailable but this member had a
 confirmed snapshot in the last 15 minutes, the server returns that snapshot
@@ -160,6 +161,9 @@ Not returned to members: Square customer name/ID, loyalty account ID, purchases,
 - After Square returns 429, the server stops calling Square for that seller until
   Square's `Retry-After` (default 30 s, capped at 300 s) has passed.
 - Eligibility is checked on every request before any cached data is returned.
+- A successful seller verification with Square is reused for up to 60 seconds for the
+  same restaurant, merchant, environment and exact authorization; reconnects,
+  disconnects, refreshes and any authorization failure end that reuse immediately.
 
 ## 3. `GET /api/me/square-loyalty/events?channel=<channelToken>&after=<eventCursor>`
 Server-sent events. `Last-Event-ID` header overrides `after`.

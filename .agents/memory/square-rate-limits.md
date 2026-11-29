@@ -8,3 +8,9 @@ Live Hammer Burger Square returned 429 on loyalty events search during a read-on
 **Why:** User requirement — show confirmed balance/rewards, explicitly mark unavailable history, respect Retry-After, avoid repeat reads, never invent points. Previously a refresh hitting a provider error set status to error, which would disable the pilot.
 
 **How to apply:** History/rewards reads are optional sections with explicit `*Status: "temporarily_unavailable"`; a seller-token cooldown blocks further Square calls until Retry-After; member snapshots are cached briefly keyed by the webhook cursor; a rate-limited refresh only records last_error. Avoid ad-hoc live probes that burn the seller's rate budget.
+
+## Seller verification reuse
+- Square's token-status check is tightly rate limited; a successful seller verification is reused ≤60s, keyed by env, restaurant, merchant, generation, app and token digest.
+- Never cache failures; any authorization/permission error on the token, and any reconnect/refresh/disconnect, drops reuse. Eligibility and stored-connection checks still run every request.
+**Why:** a production pilot tester saw "isn't available" because closely spaced reads each repeated token-status and tripped Square's 429.
+**How to apply:** new Square read paths must go through the verified-seller helper, not call the raw snapshot directly.

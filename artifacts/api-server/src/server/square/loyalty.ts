@@ -1,6 +1,6 @@
 import { pool } from "@workspace/db";
 import { normalizeMemberPhone } from "../member-auth";
-import { configured, decrypt, snapshot, squareJson, SquareError, SQUARE_DEFAULT_RETRY_AFTER_SECONDS, type SquareConfig, type SquareEnvironment } from "./provider";
+import { configured, decrypt, squareJson, verifiedSeller, SquareError, SQUARE_DEFAULT_RETRY_AFTER_SECONDS, type SquareConfig, type SquareEnvironment } from "./provider";
 
 type ProviderRow = Record<string, any>;
 
@@ -148,7 +148,8 @@ export async function connectedSeller(
   if (!selectedLocationIds.length) throw new SquareError("invalid_selection");
   const merchantId: string = connection.merchant_id;
   const token = decrypt(connection.access_ciphertext, config, tenantId, merchantId, "access");
-  const verified = await snapshot(config, token, merchantId);
+  const { value: verified } = await verifiedSeller(config, token,
+    { tenantId, merchantId, generation: Number(connection.generation) });
   if (verified.loyalty.status === "permission_missing") throw new SquareError("permissions");
   if (!verified.loyalty.programId || !["available", "inactive"].includes(verified.loyalty.status))
     throw new SquareError("program_unavailable");

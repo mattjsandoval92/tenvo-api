@@ -30,7 +30,7 @@ router.use(base,requireStaff("owner"),(req:TenantRequest,res,next)=>{
 const env=(req:TenantRequest)=>environmentSchema.parse(req.params.environment);
 function failure(req:TenantRequest,res:Response,e:unknown){
   const reason=e instanceof SquareError?e.reason:"storage";
-  req.log.warn({operation:"square_connection",tenantId:req.tenantId,environment:req.params.environment,reason},"Square connection operation did not complete");
+  req.log.warn({operation:"square_connection",tenantId:req.tenantId,environment:req.params.environment,reason,category:e instanceof SquareError?e.category:null},"Square connection operation did not complete");
   if(reason==="rate_limited"){
     const retryAfterSeconds=(e as SquareError).retryAfterSeconds??30;
     res.setHeader("Retry-After",String(retryAfterSeconds));

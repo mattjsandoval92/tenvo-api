@@ -8,7 +8,7 @@ import app from "../src/app";
 import {seedSynthetic} from "../src/cbt/synthetic";
 import {baseUrls} from "../src/config/base-urls";
 import {beginSquare,completeSquare,consumeSquareState,disconnectSquare,refreshSquare,renewSquareConnections,selectSquareLocations,squareState} from "../src/server/square/connections";
-import {resetSquareRateLimitsForTests,SQUARE_SCOPES} from "../src/server/square/provider";
+import {resetSellerVerificationsForTests,resetSquareRateLimitsForTests,SELLER_VERIFICATION_TTL_MS,SQUARE_SCOPES} from "../src/server/square/provider";
 import {clearMemberSnapshotCacheForTests} from "../src/server/square/member-snapshot-cache";
 import {tokenHash} from "../src/server/member-auth";
 import {
@@ -186,7 +186,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
       vi.stubEnv(`TENVO_SQUARE_${env}_WEBHOOK_SIGNATURE_KEY`,`synthetic-${env.toLowerCase()}-webhook-key`);
       vi.stubEnv(`TENVO_SQUARE_${env}_WEBHOOK_NOTIFICATION_URL`,origin+`/api/webhooks/square/${env.toLowerCase()}`);
     }
-    rateLimitPath="";rateLimitRetryAfter="12";resetSquareRateLimitsForTests();clearMemberSnapshotCacheForTests();
+    rateLimitPath="";rateLimitRetryAfter="12";resetSquareRateLimitsForTests();resetSellerVerificationsForTests();clearMemberSnapshotCacheForTests();
     mockFetch.mockClear();vi.stubGlobal("fetch",mockFetch);
   });
   afterEach(()=>{vi.unstubAllEnvs();vi.unstubAllGlobals();});
@@ -871,6 +871,127 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
       expect(row).toEqual({status:"connected",has_token:true,last_error:"rate_limited"});
     });
 
+    describe("seller verification reuse",()=>{
+      const statusChecks=()=>mockFetch.mock.calls.filter(([input])=>new URL(String(input)).pathname==="/oauth2/token/status").length;
+      async function testers(...indexes:number[]){
+        await readyProduction();
+        const phones=["+15555550123","+15555550199","+15555550177"];
+        const tokens:string[]=[];
+        for(const i of indexes){
+          await pool.query("UPDATE members SET phone=$1,phone_verified_at=now(),status='active' WHERE id=$2",[phones[i],f.members[i].id]);
+          await owner.post(pilotRoute+"/testers").set("Origin",origin).send({memberId:f.members[i].id}).expect(201);
+          tokens.push(await memberToken(f.members[i].id));
+        }
+        await owner.put(pilotRoute).set("Origin",origin).send({enabled:true}).expect(200);
+        resetSellerVerificationsForTests();clearMemberSnapshotCacheForTests();mockFetch.mockClear();
+        return tokens;
+      }
+
+      it("reuses one recent verification across closely spaced reads and enrollment, then expires it",async()=>{
+        const [kevinLike,newcomer]=await testers(0,1);
+        await me(kevinLike).expect(200);
+        expect(statusChecks()).toBe(1);
+        clearMemberSnapshotCacheForTests();
+        await me(kevinLike).expect(200);
+        expect((await request(app).post("/api/me/square-loyalty/enrollment").set("Authorization",`Bearer ${newcomer}`)
+          .send({confirmEnrollment:true}).expect(200)).body.status).toBe("created");
+        expect(statusChecks()).toBe(1);
+        // Expired after the TTL: the next read verifies again.
+        const realNow=Date.now;
+        const spy=vi.spyOn(Date,"now").mockImplementation(()=>realNow()+SELLER_VERIFICATION_TTL_MS+1000);
+        try{clearMemberSnapshotCacheForTests();await me(kevinLike).expect(200);}finally{spy.mockRestore();}
+        expect(statusChecks()).toBe(2);
+        // Eligibility is still enforced on every request despite a recent verification.
+        await owner.delete(pilotRoute+"/testers/"+f.members[0].id).set("Origin",origin).expect(200);
+        await me(kevinLike).expect(403);
+        await owner.put(pilotRoute).set("Origin",origin).send({enabled:false}).expect(200);
+        await request(app).post("/api/me/square-loyalty/enrollment").set("Authorization",`Bearer ${newcomer}`)
+          .send({confirmEnrollment:true}).expect(403);
+        expect(statusChecks()).toBe(2);
+      });
+
+      it("deduplicates concurrent verification for parallel requests",async()=>{
+        const tokens=await testers(0,1,2);
+        const results=await Promise.all([...tokens,...tokens].map(t=>me(t)));
+        expect(results.map(r=>r.status).sort()).toEqual([200,200,404,404,404,404]);
+        expect(statusChecks()).toBe(1);
+      });
+
+      it("drops reuse on revocation and on reconnecting a different merchant",async()=>{
+        const [kevinLike]=await testers(0);
+        await me(kevinLike).expect(200);
+        // Square revokes the token: the read fails and the verification is discarded.
+        failPath="/v2/loyalty/accounts/search";failStatus=401;clearMemberSnapshotCacheForTests();
+        expect((await me(kevinLike).expect(503)).body).toMatchObject({error:"SQUARE_LOYALTY_UNAVAILABLE",temporary:false});
+        failPath="";clearMemberSnapshotCacheForTests();
+        const oldChannel=(await me(kevinLike).expect(200)).body.channelToken;
+        expect(statusChecks()).toBe(2);
+        // Owner reconnects another merchant: the old verification can never be reused for it.
+        merchant="merchant-replacement";await readyProduction();
+        const before=statusChecks();
+        clearMemberSnapshotCacheForTests();
+        const swapped=await me(kevinLike);
+        expect(statusChecks()).toBe(before+1);
+        expect(swapped.status).toBe(200);
+        // Updates bound to the previous merchant are refused.
+        expect((await me(kevinLike,`/events?channel=${encodeURIComponent(oldChannel)}`).expect(401)).body.error).toBe("SQUARE_LOYALTY_CHANNEL_INVALID");
+        merchant="merchant-synthetic";
+      });
+
+      it("never shares a verification across restaurants, merchants or environments",async()=>{
+        const {verifiedSeller,configured}=await import("../src/server/square/provider");
+        scopes=[...SQUARE_SCOPES];appId="synthetic-production-app";
+        const production=configured("production"),sandbox=configured("sandbox");
+        mockFetch.mockClear();
+        await verifiedSeller(production,"synthetic-token",{tenantId:f.tenant,merchantId:merchant,generation:1});
+        await verifiedSeller(production,"synthetic-token",{tenantId:f.tenant,merchantId:merchant,generation:1});
+        expect(statusChecks()).toBe(1);
+        await verifiedSeller(production,"synthetic-token",{tenantId:otherTenant,merchantId:merchant,generation:1});
+        await verifiedSeller(production,"synthetic-token",{tenantId:f.tenant,merchantId:merchant,generation:2});
+        await verifiedSeller(production,"synthetic-token-renewed",{tenantId:f.tenant,merchantId:merchant,generation:1});
+        appId="synthetic-sandbox-app";
+        await verifiedSeller(sandbox,"synthetic-token",{tenantId:f.tenant,merchantId:merchant,generation:1});
+        expect(statusChecks()).toBe(5);
+        // A token reporting another merchant is never accepted or kept.
+        await expect(verifiedSeller(production,"synthetic-token",{tenantId:f.tenant,merchantId:"merchant-other",generation:1}))
+          .rejects.toMatchObject({reason:"authorization"});
+        await expect(verifiedSeller(production,"synthetic-token",{tenantId:f.tenant,merchantId:"merchant-other",generation:1}))
+          .rejects.toMatchObject({reason:"authorization"});
+        expect(statusChecks()).toBe(7);
+      });
+
+      it("reports Square rate limits as temporary, honors Retry-After and logs only the operation category",async()=>{
+        const [kevinLike,newcomer]=await testers(0,1);
+        const {logger}=await import("../src/lib/logger");
+        const warn=vi.spyOn(logger,"warn");
+        try{
+          rateLimitPath="/oauth2/token/status";rateLimitRetryAfter="25";
+          const limited=await me(kevinLike).expect(503);
+          expect(limited.headers["retry-after"]).toBe("25");
+          expect(limited.body).toMatchObject({error:"SQUARE_RATE_LIMITED",temporary:true,retryAfterSeconds:25,eligibility:{eligible:true,status:"eligible"}});
+          expect(limited.body.message).toContain("25 seconds");
+          expect(limited.body.message).not.toMatch(/disconnect|unavailable for this restaurant/i);
+          // During the backoff no further Square calls are made, and the restaurant stays connected.
+          rateLimitPath="";
+          const calls=mockFetch.mock.calls.length;
+          const enrollLimited=await request(app).post("/api/me/square-loyalty/enrollment").set("Authorization",`Bearer ${newcomer}`)
+            .send({confirmEnrollment:true}).expect(503);
+          expect(enrollLimited.body).toMatchObject({error:"SQUARE_RATE_LIMITED",temporary:true});
+          expect(enrollLimited.body.message).toContain("Try joining again");
+          expect(mockFetch.mock.calls.length).toBe(calls);
+          expect((await pool.query("SELECT status FROM tenant_square_connections WHERE tenant_id=$1 AND environment='production'",[f.tenant])).rows[0].status).toBe("connected");
+          expect((await me(kevinLike,"/eligibility").expect(200)).body.status).toBe("eligible");
+          const logged=warn.mock.calls.map(c=>JSON.stringify(c));
+          expect(logged.some(l=>l.includes('"category":"oauth_token_status"')&&l.includes('"reason":"rate_limited"'))).toBe(true);
+          for(const line of logged){
+            expect(line).not.toMatch(/555555|synthetic-access|Bearer/);
+          }
+        }finally{warn.mockRestore();}
+        resetSquareRateLimitsForTests();
+        await me(kevinLike).expect(200);
+      });
+    });
+
     describe("in-app enrollment",()=>{
       const enroll=(token:string,body:unknown={confirmEnrollment:true})=>request(app).post("/api/me/square-loyalty/enrollment")
         .set("Authorization",`Bearer ${token}`).send(body as any);
@@ -986,7 +1107,8 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
         const zero=await listed(0);ambiguousPhone=true;
         expect((await enroll(zero.token).expect(409)).body).toMatchObject({error:"SQUARE_ACCOUNT_AMBIGUOUS",accountMatch:"ambiguous"});
         ambiguousPhone=false;
-        failPath="/oauth2/token/status";failStatus=401;
+        // Revoked at Square: every call with the token now fails, even while a verification is recent.
+        failPath="/v2/loyalty/accounts/search";failStatus=401;
         expect((await enroll(token).expect(503)).body.error).toBe("SQUARE_LOYALTY_UNAVAILABLE");
         failPath="";
         // Missing LOYALTY_WRITE: linking is still possible, creating is not.
@@ -1013,8 +1135,8 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
         expect((await enroll(zero.token).expect(502)).body.error).toBe("SQUARE_PROVIDER_UNAVAILABLE");
         await me(zero.token).expect(502);
         searchProgramOverride=null;
-        // The token now belongs to another merchant: fail closed.
-        merchant="merchant-intruder";
+        // The token now reports another merchant: fail closed once the check is repeated.
+        merchant="merchant-intruder";resetSellerVerificationsForTests();
         expect((await enroll(zero.token).expect(503)).body.error).toBe("SQUARE_LOYALTY_UNAVAILABLE");
         merchant="merchant-synthetic";
         // Only a sandbox connection would remain: the production pilot is unavailable and nothing is called.

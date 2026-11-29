@@ -19,5 +19,5 @@
 - [Rewards test release boundary](rewards-test-release-boundary.md) — beta testing stays in existing app listings; public memberships and live sellers remain untouched.
 - [Square omits empty arrays](square-empty-response-shape.md) — zero-result searches return `{}`; treat missing array as empty, unreadable body as uncertain; mocks must match.
 - [Live Square Loyalty pilot gate](square-loyalty-pilot-gate.md) — members see live Square only if pilot on and listed; default off; never self-enable or add testers.
-- [Square rate limits](square-rate-limits.md) — 429s mark history unavailable, honor Retry-After, never hide balance or break the connection.
-- [Square Loyalty enrollment](square-loyalty-enrollment.md) — search before create, durable operation key, pending on uncertainty, seller-bound cache/streams; dev push prompts.
+- [Square rate limits](square-rate-limits.md) — 429s honor Retry-After, show as temporary; seller verification reused ≤60s per exact authorization.
+- [Square Loyalty enrollment](square-loyalty-enrollment.md) — search before create, durable operation key, pending on uncertainty, seller-bound cache/streams; dev push prompts, use SQL files in lib/db/migrations.

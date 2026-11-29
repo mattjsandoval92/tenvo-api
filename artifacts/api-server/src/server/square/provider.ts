@@ -1,12 +1,38 @@
 import {createCipheriv,createDecipheriv,createHash,randomBytes} from "node:crypto";
 import {z} from "zod";
+import {logger} from "../../lib/logger";
 
 export const environmentSchema=z.enum(["sandbox","production"]);
 export type SquareEnvironment=z.infer<typeof environmentSchema>;
 export const SQUARE_SCOPES=["CUSTOMERS_READ","CUSTOMERS_WRITE","LOYALTY_READ","LOYALTY_WRITE","MERCHANT_PROFILE_READ","ORDERS_READ","ITEMS_READ"] as const;
 export class SquareError extends Error {
   constructor(public reason:"setup_needed"|"invalid_state"|"conflict"|"authorization"|"permissions"|"provider"|"not_found"|"invalid_selection"|"storage"|"ambiguous_customer"|"program_unavailable"|"rate_limited",
-    public retryAfterSeconds:number|null=null){super(reason);}
+    public retryAfterSeconds:number|null=null,
+    /** Which kind of Square call failed (never a URL, ID, token or phone). */
+    public category:SquareOperationCategory|null=null){super(reason);}
+}
+export type SquareOperationCategory="oauth_token"|"oauth_token_status"|"oauth_revoke"|"merchant"|"locations"|"loyalty_program"
+  |"loyalty_promotions"|"loyalty_account_search"|"loyalty_account_create"|"loyalty_account_read"|"loyalty_events"
+  |"loyalty_rewards"|"catalog"|"orders"|"customers"|"other";
+/** Maps a Square path to a fixed diagnostic category; IDs in the path are discarded. */
+export function squareOperationCategory(path:string,method:"GET"|"POST"):SquareOperationCategory{
+  const p=path.split("?")[0];
+  if(p==="/oauth2/token")return "oauth_token";
+  if(p==="/oauth2/token/status")return "oauth_token_status";
+  if(p==="/oauth2/revoke")return "oauth_revoke";
+  if(p.startsWith("/v2/merchants/"))return "merchant";
+  if(p==="/v2/locations")return "locations";
+  if(/^\/v2\/loyalty\/programs\/[^/]+\/promotions$/.test(p))return "loyalty_promotions";
+  if(p.startsWith("/v2/loyalty/programs/"))return "loyalty_program";
+  if(p==="/v2/loyalty/accounts/search")return "loyalty_account_search";
+  if(p==="/v2/loyalty/accounts")return method==="POST"?"loyalty_account_create":"other";
+  if(p.startsWith("/v2/loyalty/accounts/"))return "loyalty_account_read";
+  if(p==="/v2/loyalty/events/search")return "loyalty_events";
+  if(p.startsWith("/v2/loyalty/rewards"))return "loyalty_rewards";
+  if(p.startsWith("/v2/catalog/"))return "catalog";
+  if(p.startsWith("/v2/orders"))return "orders";
+  if(p.startsWith("/v2/customers"))return "customers";
+  return "other";
 }
 /*
  * Square rate limits are per seller authorization. After a 429 every caller using
@@ -63,14 +89,21 @@ export function decrypt(value:string,c:SquareConfig,tenant:string,merchant:strin
 }
 // Provider errors, URLs, bodies and credentials are never propagated or logged.
 export async function squareJson(c:SquareConfig,path:string,token:string|undefined,body?:unknown,clientAuth=false):Promise<any>{
+  const method=body===undefined?"GET":"POST";
+  const category=squareOperationCategory(path,method);
   const key=cooldownKey(c,token);
   const until=key?rateLimitedUntil.get(key):undefined;
   if(key&&until!==undefined){
-    if(until>Date.now())throw new SquareError("rate_limited",Math.max(1,Math.ceil((until-Date.now())/1000)));
+    if(until>Date.now())throw new SquareError("rate_limited",Math.max(1,Math.ceil((until-Date.now())/1000)),category);
     rateLimitedUntil.delete(key);
   }
+  const fail=(reason:SquareError["reason"],retryAfter:number|null=null)=>{
+    // Authorization or scope failures end any reuse of a verification made with this token.
+    if((reason==="authorization"||reason==="permissions")&&token&&!clientAuth)forgetSellerVerificationsForToken(c,token);
+    return new SquareError(reason,retryAfter,category);
+  };
   try{
-    const response=await fetch(c.base+path,{method:body===undefined?"GET":"POST",redirect:"error",signal:AbortSignal.timeout(15000),
+    const response=await fetch(c.base+path,{method,redirect:"error",signal:AbortSignal.timeout(15000),
       headers:{"Content-Type":"application/json","Square-Version":"2026-09-16",...(token?{Authorization:`${clientAuth?"Client":"Bearer"} ${token}`}:{})},
       ...(body===undefined?{}:{body:JSON.stringify(body)})});
     const limited=()=>{
@@ -79,19 +112,73 @@ export async function squareJson(c:SquareConfig,path:string,token:string|undefin
         rateLimitedUntil.set(key,Date.now()+retryAfter*1000);
         if(rateLimitedUntil.size>1000)rateLimitedUntil.delete(rateLimitedUntil.keys().next().value!);
       }
-      return new SquareError("rate_limited",retryAfter);
+      logger.warn({operation:"square_provider_call",environment:c.environment,category,reason:"rate_limited",
+        retryAfterSeconds:retryAfter},"Square rate limited a call; backing off for this seller authorization");
+      return new SquareError("rate_limited",retryAfter,category);
     };
     if(response.status===429||(response.status===503&&response.headers.get("retry-after")))throw limited();
     const data=await response.json() as any;
     if(Array.isArray(data?.errors)&&data.errors.some((e:any)=>e?.code==="RATE_LIMITED"))throw limited();
     if(!response.ok||data.errors?.length){
-      if(response.status===401||data.errors?.some((e:any)=>["ACCESS_TOKEN_EXPIRED","ACCESS_TOKEN_REVOKED","UNAUTHORIZED","INVALID_GRANT"].includes(e.code))||data.error==="invalid_grant")throw new SquareError("authorization");
-      if(response.status===403)throw new SquareError("permissions");
-      if(response.status===404)throw new SquareError("not_found");
-      throw new SquareError("provider");
+      if(response.status===401||data.errors?.some((e:any)=>["ACCESS_TOKEN_EXPIRED","ACCESS_TOKEN_REVOKED","UNAUTHORIZED","INVALID_GRANT"].includes(e.code))||data.error==="invalid_grant")throw fail("authorization");
+      if(response.status===403)throw fail("permissions");
+      if(response.status===404)throw fail("not_found");
+      throw fail("provider");
     }
     return data;
-  }catch(e){if(e instanceof SquareError)throw e;throw new SquareError("provider");}
+  }catch(e){
+    if(e instanceof SquareError){if(!e.category)e.category=category;throw e;}
+    throw fail("provider");
+  }
+}
+
+/*
+ * Reuse of a recent successful seller verification (token status, merchant,
+ * locations, loyalty program). Closely spaced balance reads, enrollment steps
+ * and webhook-triggered refetches otherwise each repeat Square's token-status
+ * check, which Square rate limits tightly.
+ *
+ * - Entries are keyed by environment, restaurant, merchant, authorization
+ *   generation, application and a digest of the exact access token, so a
+ *   reconnect, renewal, merchant swap or another restaurant never reuses one.
+ * - Only successful verifications are kept, for at most SELLER_VERIFICATION_TTL_MS.
+ * - Concurrent checks for the same authorization share one Square round trip.
+ * - Any authorization or permission failure on the token drops its entries; a
+ *   reconnect, refresh or disconnect drops every entry for that restaurant.
+ * - Callers still re-check the restaurant's stored connection (status, merchant,
+ *   generation, selected locations) and member eligibility on every request.
+ */
+export const SELLER_VERIFICATION_TTL_MS=60_000;
+type SellerVerification=Awaited<ReturnType<typeof snapshot>>;
+const verifications=new Map<string,{value?:SellerVerification;expiresAt?:number;inflight?:Promise<SellerVerification>}>();
+const tokenDigest=(token:string)=>createHash("sha256").update(token).digest("base64url").slice(0,22);
+const verificationKey=(c:SquareConfig,scope:{tenantId:string;merchantId:string;generation:number},token:string)=>
+  `${c.environment}|${scope.tenantId}|${scope.merchantId}|${scope.generation}|${c.appId}|${tokenDigest(token)}`;
+export function forgetSellerVerifications(environment:SquareEnvironment,tenantId:string){
+  for(const key of [...verifications.keys()])if(key.startsWith(`${environment}|${tenantId}|`))verifications.delete(key);
+}
+function forgetSellerVerificationsForToken(c:SquareConfig,token:string){
+  const suffix=`|${tokenDigest(token)}`;
+  for(const key of [...verifications.keys()])if(key.startsWith(`${c.environment}|`)&&key.endsWith(suffix))verifications.delete(key);
+}
+export function resetSellerVerificationsForTests(){verifications.clear();}
+export async function verifiedSeller(c:SquareConfig,token:string,scope:{tenantId:string;merchantId:string;generation:number}):Promise<{value:SellerVerification;reused:boolean}>{
+  const key=verificationKey(c,scope,token);
+  const entry=verifications.get(key);
+  if(entry?.value&&entry.expiresAt!==undefined&&Date.now()<entry.expiresAt)return {value:entry.value,reused:true};
+  if(entry?.inflight)return {value:await entry.inflight,reused:true};
+  const inflight=snapshot(c,token,scope.merchantId);
+  verifications.set(key,{inflight});
+  if(verifications.size>500)verifications.delete(verifications.keys().next().value!);
+  try{
+    const value=await inflight;
+    // Kept only if nothing invalidated this authorization while the check ran.
+    if(verifications.get(key)?.inflight===inflight)verifications.set(key,{value,expiresAt:Date.now()+SELLER_VERIFICATION_TTL_MS});
+    return {value,reused:false};
+  }catch(e){
+    if(verifications.get(key)?.inflight===inflight)verifications.delete(key);
+    throw e;
+  }
 }
 const tokenSchema=z.object({access_token:z.string().min(1),refresh_token:z.string().min(1),merchant_id:z.string().min(1),expires_at:z.string().datetime({offset:true})});
 export async function exchange(c:SquareConfig,code:string){

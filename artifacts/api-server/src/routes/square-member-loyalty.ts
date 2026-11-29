@@ -27,14 +27,18 @@ router.use("/me/square-loyalty", (_req, res, next) => {
   next();
 });
 
-function fail(res: Response, error: unknown, eligibility: PilotEligibility): void {
+function fail(res: Response, error: unknown, eligibility: PilotEligibility, action: "read" | "enroll" = "read"): void {
   const reason = error instanceof SquareError ? error.reason : "storage";
   if (reason === "rate_limited") {
+    // A temporary Square limit: the restaurant is still connected and nothing is wrong with the member's account.
     const retryAfterSeconds = (error as SquareError).retryAfterSeconds ?? 30;
     res.setHeader("Retry-After", String(retryAfterSeconds));
     res.status(503).json({
       error: "SQUARE_RATE_LIMITED",
-      message: "Square is busy right now. Your balance will load again shortly.",
+      message: action === "enroll"
+        ? `Square is handling a lot of requests right now. Try joining again in ${retryAfterSeconds} seconds.`
+        : `Square is handling a lot of requests right now. Your balance will load again in about ${retryAfterSeconds} seconds.`,
+      temporary: true,
       accountMatch: null,
       retryAfterSeconds,
       eligibility,
@@ -59,7 +63,7 @@ function fail(res: Response, error: unknown, eligibility: PilotEligibility): voi
   const error_ = reason === "not_found" ? "SQUARE_ACCOUNT_NOT_FOUND"
     : reason === "ambiguous_customer" ? "SQUARE_ACCOUNT_AMBIGUOUS"
       : reason === "provider" ? "SQUARE_PROVIDER_UNAVAILABLE" : "SQUARE_LOYALTY_UNAVAILABLE";
-  res.status(status).json({ error: error_, message, accountMatch, eligibility });
+  res.status(status).json({ error: error_, message, temporary: reason === "provider", accountMatch, eligibility });
 }
 
 function notEligible(res: Response, eligibility: PilotEligibility): void {
@@ -147,6 +151,7 @@ router.get("/me/square-loyalty", requireMember, async (req, res): Promise<void> 
       operation: "square_member_loyalty_read",
       tenantId: member.tenantId,
       reason: error instanceof SquareError ? error.reason : "storage",
+      category: error instanceof SquareError ? error.category : null,
     }, "Member Square Loyalty read did not complete");
     fail(res, error, eligibility);
   }
@@ -228,7 +233,7 @@ function enrollmentFailure(res: Response, error: unknown, eligibility: PilotElig
     });
     return;
   }
-  fail(res, error, eligibility);
+  fail(res, error, eligibility, "enroll");
 }
 
 router.get("/me/square-loyalty/enrollment", requireMember, async (req, res): Promise<void> => {
@@ -293,6 +298,7 @@ router.post("/me/square-loyalty/enrollment", requireMember, async (req, res): Pr
       operation: "square_member_enrollment",
       tenantId: member.tenantId,
       reason: error instanceof EnrollmentError ? error.code : error instanceof SquareError ? error.reason : "storage",
+      category: error instanceof SquareError ? error.category : null,
     }, "Member Square Loyalty enrollment did not complete");
     enrollmentFailure(res, error, eligibility);
   }
