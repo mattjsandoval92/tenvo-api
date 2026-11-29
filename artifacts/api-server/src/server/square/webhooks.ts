@@ -226,14 +226,18 @@ export async function readSquareLoyaltyUpdates(
   environment: SquareEnvironment,
   loyaltyAccountId: string,
   after: string,
+  merchantId?: string,
 ) {
+  // With a merchant binding, notifications from a previously connected seller
+  // (same restaurant, other merchant) are never delivered.
   return pool.query(
     `SELECT id::text AS id,event_type,event_created_at,scope
        FROM square_webhook_events
       WHERE tenant_id=$1 AND environment=$2 AND id>$3::bigint
         AND (loyalty_account_id=$4 OR scope IN ('program','tenant'))
+        AND ($5::text IS NULL OR merchant_id=$5)
       ORDER BY id ASC LIMIT 100`,
-    [tenantId, environment, after, loyaltyAccountId],
+    [tenantId, environment, after, loyaltyAccountId, merchantId ?? null],
   );
 }
 
@@ -245,7 +249,10 @@ type SquareChannelClaims = {
   loyaltyAccountId: string;
   subject: ChannelSubject;
   expiresAt: number;
+  /** Seller binding: merchant, program and a digest of the phone the account was matched by. */
+  binding?: SquareChannelBinding;
 };
+export type SquareChannelBinding = { merchantId: string; programId: string; phoneDigest: string };
 
 function channelCipherKey(environment: SquareEnvironment): Buffer {
   const config = configuration(environment);
@@ -260,6 +267,7 @@ export function createSquareLoyaltyChannelToken(
   environment: SquareEnvironment,
   loyaltyAccountId: string,
   subject: ChannelSubject,
+  binding?: SquareChannelBinding,
 ): string {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", channelCipherKey(environment), iv);
@@ -271,6 +279,7 @@ export function createSquareLoyaltyChannelToken(
     loyaltyAccountId,
     subject,
     expiresAt: Date.now() + 60 * 60 * 1000,
+    ...(binding ? { binding } : {}),
   };
   const ciphertext = Buffer.concat([cipher.update(JSON.stringify(claims), "utf8"), cipher.final()]);
   return [iv.toString("base64url"), cipher.getAuthTag().toString("base64url"), ciphertext.toString("base64url")].join(".");
@@ -282,6 +291,15 @@ export function verifySquareLoyaltyChannelToken(
   environment: SquareEnvironment,
   subject: ChannelSubject,
 ): string | null {
+  return readSquareLoyaltyChannelToken(token, tenantId, environment, subject)?.loyaltyAccountId ?? null;
+}
+
+export function readSquareLoyaltyChannelToken(
+  token: string,
+  tenantId: string,
+  environment: SquareEnvironment,
+  subject: ChannelSubject,
+): { loyaltyAccountId: string; binding: SquareChannelBinding | null } | null {
   if (typeof token !== "string" || token.length > 2048) return null;
   try {
     const [ivValue, tagValue, bodyValue, ...extra] = token.split(".");
@@ -305,7 +323,10 @@ export function verifySquareLoyaltyChannelToken(
       !claims.loyaltyAccountId ||
       claims.loyaltyAccountId.length > 191
     ) return null;
-    return claims.loyaltyAccountId;
+    const binding = claims.binding;
+    if (binding !== undefined && (typeof binding?.merchantId !== "string" || typeof binding?.programId !== "string"
+      || typeof binding?.phoneDigest !== "string")) return null;
+    return { loyaltyAccountId: claims.loyaltyAccountId, binding: binding ?? null };
   } catch {
     return null;
   }
@@ -319,6 +340,8 @@ export function streamSquareLoyaltyUpdates(
     environment: SquareEnvironment;
     loyaltyAccountId: string;
     after: string;
+    /** Only notifications from this merchant are streamed. */
+    merchantId?: string;
     /** Re-checked on every poll; the stream closes once it resolves false. */
     stillAuthorized?: () => Promise<boolean>;
   },
@@ -357,7 +380,7 @@ export function streamSquareLoyaltyUpdates(
       }
       if (stopped || res.writableEnded) return;
       const events = await readSquareLoyaltyUpdates(
-        input.tenantId,input.environment,input.loyaltyAccountId,cursor,
+        input.tenantId,input.environment,input.loyaltyAccountId,cursor,input.merchantId,
       );
       for (const event of events.rows) {
         if (stopped || res.writableEnded) return;

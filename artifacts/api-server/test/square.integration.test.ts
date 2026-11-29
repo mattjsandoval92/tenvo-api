@@ -22,6 +22,10 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
   let owner:ReturnType<typeof request.agent>,worker:ReturnType<typeof request.agent>,manager:ReturnType<typeof request.agent>,otherOwner:ReturnType<typeof request.agent>,platform:ReturnType<typeof request.agent>;
   const origin=new URL(baseUrls.admin).origin,route="/api/admin/integrations/square/sandbox";
   let rateLimitPath="",rateLimitRetryAfter:string|null="12";
+  // Synthetic Square Loyalty enrollment state (never a real seller).
+  type CreateMode="ok"|"error_no_create"|"error_after_create"|"cashier_race"|"mismatch"|"slow";
+  let createMode:CreateMode="ok",createBodies:any[]=[],createdAccounts=new Map<string,any>(),searchProgramOverride:string|null=null;
+  const createdById=(id:string)=>[...createdAccounts.values()].find(a=>a.id===id);
   let merchant="merchant-synthetic",scopes:string[],failPath="",failStatus=500,renewCalls=0,revokeCalls=0,appId="synthetic-sandbox-app",ambiguousPhone=false,squareBalance=420;
   const expiry=()=>new Date(Date.now()+30*86400000).toISOString();
   const mockFetch=vi.fn(async(input:any,init:any)=>{
@@ -49,10 +53,36 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
     else if(url.pathname==="/v2/loyalty/accounts/search"){
       const phone=JSON.parse(init.body).query.mappings[0].phone_number;
       const matches=phone==="+15555550123"?[
-        {id:"account-one",program_id:"synthetic-program",mapping:{phone_number:phone}},
+        {id:"account-one",program_id:searchProgramOverride??"synthetic-program",mapping:{phone_number:phone}},
         ...(ambiguousPhone?[{id:"account-two",program_id:"synthetic-program",mapping:{phone_number:phone}}]:[]),
-      ]:[];
-      data={loyalty_accounts:matches};
+      ]:createdAccounts.has(phone)?[{...createdAccounts.get(phone),program_id:searchProgramOverride??"synthetic-program"}]:[];
+      // Square omits empty arrays.
+      data=matches.length?{loyalty_accounts:matches}:{};
+    }
+    else if(url.pathname==="/v2/loyalty/accounts"&&init?.method==="POST"){
+      const body=JSON.parse(init.body);createBodies.push(body);
+      const phone=body.loyalty_account?.mapping?.phone_number;
+      const prior=[...createdAccounts.values()].find(a=>a.idempotencyKey===body.idempotency_key);
+      if(createdAccounts.has(phone)&&!prior)
+        return new Response(JSON.stringify({errors:[{code:"BAD_REQUEST",detail:"DO_NOT_EXPOSE_PROVIDER_DETAIL"}]}),{status:400});
+      const account=prior??{id:"created-"+createdAccounts.size+"-"+phone.slice(-4),program_id:body.loyalty_account.program_id,
+        mapping:{phone_number:phone},balance:0,lifetime_points:0,idempotencyKey:body.idempotency_key};
+      if(createMode==="slow")await new Promise(r=>setTimeout(r,150));
+      if(createMode==="error_no_create")return new Response(JSON.stringify({errors:[{code:"INTERNAL_SERVER_ERROR"}]}),{status:500});
+      if(createMode==="cashier_race"){
+        createdAccounts.set(phone,{...account,id:"cashier-"+phone.slice(-4),idempotencyKey:null});
+        return new Response(JSON.stringify({errors:[{code:"BAD_REQUEST"}]}),{status:400});
+      }
+      createdAccounts.set(phone,account);
+      if(createMode==="error_after_create")throw new TypeError("synthetic network timeout");
+      const {idempotencyKey:_key,...visible}=account;
+      data={loyalty_account:createMode==="mismatch"?{...visible,program_id:"another-restaurant-program"}:visible};
+    }
+    else if(url.pathname.startsWith("/v2/loyalty/accounts/created-")||url.pathname.startsWith("/v2/loyalty/accounts/cashier-")){
+      const account=createdById(decodeURIComponent(url.pathname.split("/").pop()!));
+      if(!account)return new Response(JSON.stringify({errors:[{code:"NOT_FOUND"}]}),{status:404});
+      const {idempotencyKey:_key,...visible}=account;
+      data={loyalty_account:visible};
     }
     else if(url.pathname==="/v2/loyalty/accounts/account-one")data={loyalty_account:{
       id:"account-one",program_id:"synthetic-program",customer_id:"customer-one",
@@ -143,7 +173,8 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
       await agent.post("/api/staff/login").send({email,password:"Synthetic-Cold-Beer-Only-2026"}).expect(200);
   });
   beforeEach(async()=>{
-    await pool.query("TRUNCATE square_loyalty_pilot_members,square_loyalty_pilots,square_webhook_events,square_oauth_states,tenant_square_connections");
+    createMode="ok";createBodies=[];createdAccounts=new Map();searchProgramOverride=null;
+    await pool.query("TRUNCATE square_loyalty_enrollments,square_loyalty_pilot_members,square_loyalty_pilots,square_webhook_events,square_oauth_states,tenant_square_connections");
     await pool.query("UPDATE members SET phone=$1,phone_verified_at=now() WHERE id=$2",["+15555550123",f.members[0].id]);
     scopes=[...SQUARE_SCOPES];merchant="merchant-synthetic";failPath="";failStatus=500;renewCalls=0;revokeCalls=0;appId="synthetic-sandbox-app";ambiguousPhone=false;squareBalance=420;
     vi.stubEnv("TENVO_SQUARE_DASHBOARD_URL",origin+"/admin/");
@@ -838,6 +869,239 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
       expect(state.status).toBe("connected");
       const row=(await pool.query("SELECT status,access_ciphertext IS NOT NULL AS has_token,last_error FROM tenant_square_connections WHERE tenant_id=$1 AND environment='production'",[f.tenant])).rows[0];
       expect(row).toEqual({status:"connected",has_token:true,last_error:"rate_limited"});
+    });
+
+    describe("in-app enrollment",()=>{
+      const enroll=(token:string,body:unknown={confirmEnrollment:true})=>request(app).post("/api/me/square-loyalty/enrollment")
+        .set("Authorization",`Bearer ${token}`).send(body as any);
+      const enrollmentState=(token:string)=>me(token,"/enrollment");
+      const pointWrites=()=>mockFetch.mock.calls.filter(([input,init])=>init?.method==="POST"&&
+        /\/v2\/loyalty\/(accounts\/[^/]+\/(accumulate|adjust)|rewards(\/[^/]+\/redeem)?$)/.test(new URL(String(input)).pathname));
+      const enrollmentRow=async(memberId:string)=>(await pool.query("SELECT * FROM square_loyalty_enrollments WHERE member_id=$1",[memberId])).rows[0];
+      async function listed(index:number,phone?:string){
+        const memberId=f.members[index].id;
+        if(phone)await pool.query("UPDATE members SET phone=$1,phone_verified_at=now(),status='active' WHERE id=$2",[phone,memberId]);
+        await owner.post(pilotRoute+"/testers").set("Origin",origin).send({memberId}).expect(201);
+        return {memberId,token:await memberToken(memberId)};
+      }
+      async function pilotOn(){await owner.put(pilotRoute).set("Origin",origin).send({enabled:true}).expect(200);}
+      afterEach(()=>{expect(pointWrites()).toEqual([]);});
+
+      it("links an existing account without creating or changing points, and stays linked on retry",async()=>{
+        await readyProduction();
+        const {memberId,token}=await listed(0);await pilotOn();
+        expect((await enrollmentState(token).expect(200)).body).toMatchObject({status:"not_started",outcome:null});
+        const first=await enroll(token).expect(200);
+        expect(first.body).toMatchObject({status:"linked",outcome:"existing_account",retryAfterSeconds:null,eligibility:{status:"eligible"}});
+        expect(JSON.stringify(first.body)).not.toContain("account-one");
+        expect(createBodies).toEqual([]);
+        const again=await enroll(token).expect(200);
+        expect(again.body).toMatchObject({status:"linked",outcome:"existing_account"});
+        expect(createBodies).toEqual([]);
+        expect(await enrollmentRow(memberId)).toMatchObject({state:"linked",loyalty_account_id:"account-one",merchant_id:"merchant-synthetic",
+          program_id:"synthetic-program",phone:"+15555550123",environment:"production",create_attempts:0});
+        expect((await enrollmentState(token).expect(200)).body).toMatchObject({status:"linked",outcome:"existing_account"});
+        expect((await me(token).expect(200)).body.account).toMatchObject({balance:420,lifetimePoints:800});
+      });
+
+      it("creates a new account only after a complete search finds none, sending only the program and phone",async()=>{
+        await readyProduction();
+        const {memberId,token}=await listed(1,"+15555550199");await pilotOn();
+        await me(token).expect(404);
+        const created=await enroll(token).expect(200);
+        expect(created.body).toMatchObject({status:"created",outcome:"new_account"});
+        expect(createBodies).toHaveLength(1);
+        const row=await enrollmentRow(memberId);
+        expect(createBodies[0]).toEqual({loyalty_account:{program_id:"synthetic-program",mapping:{phone_number:"+15555550199"}},
+          idempotency_key:`tenvo-sqle-${row.operation_id}`});
+        expect(row).toMatchObject({state:"created",create_attempts:1});
+        // The snapshot cache was cleared; the new account shows Square's own zero balance.
+        expect((await me(token).expect(200)).body).toMatchObject({freshness:"live",account:{balance:0}});
+        expect((await enroll(token).expect(200)).body).toMatchObject({status:"created",outcome:"new_account"});
+        expect(createBodies).toHaveLength(1);
+        // An incomplete search never counts as "no account".
+        await pool.query("DELETE FROM square_loyalty_enrollments");createdAccounts.clear();
+        const original=mockFetch.getMockImplementation()!;
+        mockFetch.mockImplementation(async(input:any,init:any)=>new URL(String(input)).pathname==="/v2/loyalty/accounts/search"
+          ?new Response(JSON.stringify({cursor:"more"})):original(input,init));
+        await enroll(token).expect(502);
+        mockFetch.mockImplementation(original);
+        expect(createBodies).toHaveLength(1);
+      });
+
+      it("creates exactly one account under concurrent retries from several devices",async()=>{
+        await readyProduction();
+        const {memberId,token}=await listed(1,"+15555550199");await pilotOn();
+        const second=await memberToken(memberId);
+        createMode="slow";
+        const results=await Promise.all([token,second,token,second,token].map(t=>enroll(t)));
+        for(const r of results)expect([200,202]).toContain(r.status);
+        expect(results.filter(r=>r.status===202).every(r=>r.body.status==="pending"&&Number(r.headers["retry-after"])>0)).toBe(true);
+        expect(createBodies).toHaveLength(1);
+        createMode="ok";
+        expect((await enroll(second).expect(200)).body.status).toBe("created");
+        expect(createBodies).toHaveLength(1);
+        expect((await pool.query("SELECT count(*)::int n FROM square_loyalty_enrollments")).rows[0].n).toBe(1);
+      });
+
+      it("recovers from uncertain create outcomes with the same operation identity",async()=>{
+        await readyProduction();
+        const {memberId,token}=await listed(1,"+15555550199");await pilotOn();
+        // Square never received/applied the create: pending, then the retry reuses the same key.
+        createMode="error_no_create";
+        const first=await enroll(token).expect(202);
+        expect(first.body).toMatchObject({status:"pending",outcome:null,retryAfterSeconds:expect.any(Number)});
+        expect((await enrollmentState(token).expect(200)).body.status).toBe("pending");
+        createMode="ok";
+        expect((await enroll(token).expect(200)).body.status).toBe("created");
+        expect(createBodies).toHaveLength(2);
+        expect(createBodies[1].idempotency_key).toBe(createBodies[0].idempotency_key);
+        expect((await enrollmentRow(memberId)).create_attempts).toBe(2);
+        // Square applied the create but the response was lost: the follow-up search links it, no second create.
+        await pool.query("DELETE FROM square_loyalty_enrollments");createdAccounts.clear();createBodies=[];
+        createMode="error_after_create";
+        expect((await enroll(token).expect(200)).body).toMatchObject({status:"linked",outcome:"existing_account"});
+        expect(createBodies).toHaveLength(1);
+        createMode="ok";
+        expect((await enroll(token).expect(200)).body.status).toBe("linked");
+        expect(createBodies).toHaveLength(1);
+      });
+
+      it("links the cashier's account when the register enrolls the same phone first",async()=>{
+        await readyProduction();
+        const {memberId,token}=await listed(1,"+15555550199");await pilotOn();
+        createMode="cashier_race";
+        expect((await enroll(token).expect(200)).body).toMatchObject({status:"linked",outcome:"existing_account"});
+        expect(await enrollmentRow(memberId)).toMatchObject({state:"linked",loyalty_account_id:"cashier-0199"});
+        expect(createBodies).toHaveLength(1);
+      });
+
+      it("never creates after a rate limit, ambiguous match or revoked authorization",async()=>{
+        await readyProduction();
+        const {token}=await listed(1,"+15555550199");await pilotOn();
+        rateLimitPath="/v2/loyalty/accounts/search";
+        const limited=await enroll(token).expect(503);
+        expect(limited.body).toMatchObject({error:"SQUARE_RATE_LIMITED",retryAfterSeconds:12});
+        rateLimitPath="";resetSquareRateLimitsForTests();
+        const zero=await listed(0);ambiguousPhone=true;
+        expect((await enroll(zero.token).expect(409)).body).toMatchObject({error:"SQUARE_ACCOUNT_AMBIGUOUS",accountMatch:"ambiguous"});
+        ambiguousPhone=false;
+        failPath="/oauth2/token/status";failStatus=401;
+        expect((await enroll(token).expect(503)).body.error).toBe("SQUARE_LOYALTY_UNAVAILABLE");
+        failPath="";
+        // Missing LOYALTY_WRITE: linking is still possible, creating is not.
+        await pool.query("UPDATE tenant_square_connections SET permissions=permissions-'LOYALTY_WRITE' WHERE environment='production'");
+        scopes=SQUARE_SCOPES.filter(s=>s!=="LOYALTY_WRITE");
+        expect((await enroll(token).expect(503)).body.error).toBe("SQUARE_LOYALTY_UNAVAILABLE");
+        expect((await enroll(zero.token).expect(200)).body.status).toBe("linked");
+        expect(createBodies).toEqual([]);
+      });
+
+      it("rejects mismatched provider responses and other sellers or environments",async()=>{
+        await readyProduction();
+        const {memberId,token}=await listed(1,"+15555550199");await pilotOn();
+        // Square answers the create for another program: nothing is linked.
+        createMode="mismatch";
+        expect((await enroll(token).expect(502)).body.error).toBe("SQUARE_PROVIDER_UNAVAILABLE");
+        expect(await enrollmentRow(memberId)).toMatchObject({state:"creating",loyalty_account_id:null,last_error:"mismatched_response"});
+        // A search row from another program is rejected, not linked and not treated as "none".
+        createMode="ok";searchProgramOverride="another-restaurant-program";
+        const before=createBodies.length;
+        expect((await enroll(token).expect(202)).body.status).toBe("pending");
+        expect(createBodies).toHaveLength(before);
+        const zero=await listed(0);
+        expect((await enroll(zero.token).expect(502)).body.error).toBe("SQUARE_PROVIDER_UNAVAILABLE");
+        await me(zero.token).expect(502);
+        searchProgramOverride=null;
+        // The token now belongs to another merchant: fail closed.
+        merchant="merchant-intruder";
+        expect((await enroll(zero.token).expect(503)).body.error).toBe("SQUARE_LOYALTY_UNAVAILABLE");
+        merchant="merchant-synthetic";
+        // Only a sandbox connection would remain: the production pilot is unavailable and nothing is called.
+        await pool.query(`INSERT INTO tenant_square_connections(tenant_id,environment,status,merchant_id)
+          VALUES($1,'sandbox','connected','merchant-synthetic') ON CONFLICT (tenant_id,environment) DO NOTHING`,[f.tenant]);
+        await pool.query("UPDATE tenant_square_connections SET status='disconnected' WHERE environment='production'");
+        mockFetch.mockClear();
+        expect((await enroll(zero.token).expect(503)).body.error).toBe("SQUARE_LOYALTY_UNAVAILABLE");
+        expect(mockFetch.mock.calls.length).toBe(0);
+      });
+
+      it("rejects client-supplied identity and members outside the pilot",async()=>{
+        await readyProduction();
+        const {token}=await listed(0);
+        const unlisted=await memberToken(f.members[2].id);
+        await pool.query("UPDATE members SET phone=$1,phone_verified_at=now() WHERE id=$2",["+15555550177",f.members[2].id]);
+        mockFetch.mockClear();
+        await enroll(token).expect(403);
+        await pilotOn();
+        for(const body of [{},{confirmEnrollment:"true"},{confirmEnrollment:false},{confirmEnrollment:true,phone:"+15555550199"},
+          {confirmEnrollment:true,merchantId:"merchant-other"},{confirmEnrollment:true,memberId:f.members[1].id},[true]]){
+          expect((await enroll(token,body).expect(400)).body.error).toBe("ENROLLMENT_CONFIRMATION_REQUIRED");
+        }
+        await request(app).post("/api/me/square-loyalty/enrollment").send({confirmEnrollment:true}).expect(401);
+        expect((await enroll(unlisted).expect(403)).body.error).toBe("SQUARE_LOYALTY_NOT_ENABLED");
+        // Same phone at another restaurant: its own pilot is off and it never reaches this seller.
+        const foreign=(await pool.query("INSERT INTO members(tenant_id,name,email,phone,phone_verified_at,status) VALUES($1,'Other diner','enroll-foreign@example.test','+15555550123',now(),'active') RETURNING id",[otherTenant])).rows[0].id;
+        expect((await enroll(await memberToken(foreign,otherTenant)).expect(403)).body.error).toBe("SQUARE_LOYALTY_NOT_ENABLED");
+        await pool.query("DELETE FROM members WHERE id=$1",[foreign]);
+        // Unverified phone after listing.
+        await pool.query("UPDATE members SET phone_verified_at=NULL WHERE id=$1",[f.members[0].id]);
+        expect((await enroll(token).expect(409)).body.error).toBe("VERIFIED_PHONE_REQUIRED");
+        expect(mockFetch.mock.calls.length).toBe(0);
+        expect(createBodies).toEqual([]);
+      });
+
+      it("starts a new operation when the verified phone changes and drops the old channel",async()=>{
+        await readyProduction();
+        const {memberId,token}=await listed(1,"+15555550199");await pilotOn();
+        createMode="error_no_create";
+        await enroll(token).expect(202);
+        const oldRow=await enrollmentRow(memberId);
+        createMode="ok";
+        await pool.query("UPDATE members SET phone=$1,phone_verified_at=now() WHERE id=$2",["+15555550188",memberId]);
+        expect((await enrollmentState(token).expect(200)).body.status).toBe("not_started");
+        expect((await enroll(token).expect(200)).body.status).toBe("created");
+        const newRow=await enrollmentRow(memberId);
+        expect(newRow.operation_id).not.toBe(oldRow.operation_id);
+        expect(newRow).toMatchObject({phone:"+15555550188",create_attempts:1});
+        expect(createBodies.at(-1)).toMatchObject({loyalty_account:{mapping:{phone_number:"+15555550188"}},idempotency_key:`tenvo-sqle-${newRow.operation_id}`});
+        // A channel issued for the old phone is refused after the change.
+        await pool.query("UPDATE members SET phone=$1,phone_verified_at=now() WHERE id=$2",["+15555550123",f.members[0].id]);
+        const kevinLike=await listed(0);
+        const snapshot=await me(kevinLike.token).expect(200);
+        await pool.query("UPDATE members SET phone=$1,phone_verified_at=now() WHERE id=$2",["+15555550166",f.members[0].id]);
+        expect((await me(kevinLike.token,`/events?channel=${encodeURIComponent(snapshot.body.channelToken)}`).expect(401)).body.error)
+          .toBe("SQUARE_LOYALTY_CHANNEL_INVALID");
+        // The cached snapshot for the old phone is never served for the new one.
+        await me(kevinLike.token).expect(404);
+      });
+
+      it("isolates cache and live updates to the current merchant connection",async()=>{
+        await readyProduction();
+        const {token}=await listed(0);await pilotOn();
+        const first=await me(token).expect(200);
+        // A notification from another merchant is unmatched; an old-merchant row for this restaurant is never streamed.
+        await signedNotification({...loyaltyEvent("foreign-merchant",new Date().toISOString()),merchant_id:"merchant-elsewhere"},"production").expect(200);
+        await pool.query(`INSERT INTO square_webhook_events(tenant_id,environment,merchant_id,event_id,event_type,event_created_at,loyalty_account_id,scope)
+          VALUES($1,'production','merchant-previous','old-merchant-event','loyalty.event.created',now(),'account-one','account')`,[f.tenant]);
+        await signedNotification(loyaltyEvent("own-merchant",new Date().toISOString()),"production").expect(200);
+        const updates=await readSquareLoyaltyUpdates(f.tenant,"production","account-one",first.body.eventCursor,"merchant-synthetic");
+        expect(updates.rows.map((r:any)=>r.event_type)).toEqual(["loyalty.event.created"]);
+        const events=await pool.query("SELECT event_id FROM square_webhook_events WHERE id=$1::bigint",[updates.rows[0].id]);
+        expect(events.rows[0].event_id).toBe("own-merchant");
+        // Cached within the window, but a reconnect (new authorization generation) forces a fresh read.
+        const cached=await me(token).expect(200);
+        expect(cached.body.freshness).toBe("live");
+        expect((await me(token).expect(200)).body.freshness).toBe("cached");
+        await readyProduction();
+        await owner.put(pilotRoute).set("Origin",origin).send({enabled:true}).expect(200);
+        expect((await me(token).expect(200)).body.freshness).toBe("live");
+        // The old channel was bound to the previous authorization's merchant; same merchant reconnect keeps working.
+        const channel=(await me(token).expect(200)).body.channelToken;
+        merchant="merchant-replacement";await readyProduction();
+        await owner.put(pilotRoute).set("Origin",origin).send({enabled:true}).expect(200);
+        expect((await me(token,`/events?channel=${encodeURIComponent(channel)}`).expect(401)).body.error).toBe("SQUARE_LOYALTY_CHANNEL_INVALID");
+      });
     });
 
     it("leaves Kevin-style seller state, balances and rewards-test tables untouched",async()=>{

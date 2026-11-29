@@ -100,10 +100,18 @@ export async function memberPilotEligibility(tenantId: string, member: PilotMemb
   return result("eligible");
 }
 
-/** Cheap re-check used while a member update stream stays open. */
-export async function memberStillInPilot(tenantId: string, memberId: string): Promise<boolean> {
+/**
+ * Cheap re-check used while a member update stream stays open. With a binding,
+ * the stream also closes when the member's verified phone changes or the
+ * restaurant's Square connection moves to another merchant.
+ */
+export async function memberStillInPilot(
+  tenantId: string,
+  memberId: string,
+  binding?: { merchantId: string; phone: string },
+): Promise<boolean> {
   const result = await pool.query(
-    `SELECT 1 FROM square_loyalty_pilots p
+    `SELECT m.phone,c.merchant_id FROM square_loyalty_pilots p
        JOIN square_loyalty_pilot_members pm ON pm.tenant_id=p.tenant_id AND pm.member_id=$2
        JOIN members m ON m.id=pm.member_id AND m.tenant_id=p.tenant_id
                      AND m.status='active' AND m.phone_verified_at IS NOT NULL
@@ -111,7 +119,20 @@ export async function memberStillInPilot(tenantId: string, memberId: string): Pr
       WHERE p.tenant_id=$1 AND p.enabled=true`,
     [tenantId, memberId, PILOT_ENVIRONMENT],
   );
-  return (result.rowCount ?? 0) > 0;
+  const row = result.rows[0];
+  if (!row) return false;
+  if (!binding) return true;
+  return row.merchant_id === binding.merchantId && normalizeMemberPhone(row.phone ?? "") === binding.phone;
+}
+
+/** The restaurant's currently connected pilot seller, read from Tenvo's records only. */
+export async function pilotSellerBinding(tenantId: string): Promise<{ merchantId: string; generation: number } | null> {
+  const row = (await pool.query(
+    `SELECT merchant_id,generation FROM tenant_square_connections
+      WHERE tenant_id=$1 AND environment=$2 AND status='connected' AND merchant_id IS NOT NULL`,
+    [tenantId, PILOT_ENVIRONMENT],
+  )).rows[0];
+  return row ? { merchantId: row.merchant_id, generation: Number(row.generation) } : null;
 }
 
 export class PilotError extends Error {

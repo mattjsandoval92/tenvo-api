@@ -163,17 +163,60 @@ Not returned to members: Square customer name/ID, loyalty account ID, purchases,
 
 ## 3. `GET /api/me/square-loyalty/events?channel=<channelToken>&after=<eventCursor>`
 Server-sent events. `Last-Event-ID` header overrides `after`.
-- `401 SQUARE_LOYALTY_CHANNEL_INVALID`: token expired, forged or from another member, so reload the snapshot.
+- `401 SQUARE_LOYALTY_CHANNEL_INVALID`: token expired, forged, from another member, issued for a
+  previous verified phone, or the restaurant's Square connection moved to another seller. Reload the snapshot.
 - `400 INVALID_EVENT_CURSOR`.
 - Same eligibility errors as the snapshot (re-checked at connect time).
 - Stream: `retry: 3000`, then `event: square.loyalty.changed` with
   `id: <cursor>` and `data: {"cursor","eventType","createdAt","scope":"account"|"program"|"tenant"}`.
   Only this member's account events plus program/restaurant-wide events are sent.
   Heartbeat comment every 15 s. The server closes the stream after 55 s, or as soon as
-  the member is removed, the pilot is turned off, or the member becomes inactive or unverified.
+  the member is removed, the pilot is turned off, the member becomes inactive or unverified,
+  the verified phone changes, or the restaurant reconnects a different Square seller.
 - Events are invalidations only: on each event, re-fetch `GET /api/me/square-loyalty`.
   Never add points from an event.
 
 Suggested client flow: eligibility → snapshot → stream with `after=eventCursor` →
 on event refetch snapshot → on close reconnect with the last `id`; on 401/403 refetch
 eligibility.
+
+## 4. Joining Square Loyalty from the app (pilot testers only)
+
+Use when the snapshot returns `404 SQUARE_ACCOUNT_NOT_FOUND`, or whenever a tester
+chooses to join. Eligibility rules are identical to the snapshot; there is no
+separate switch.
+
+### `POST /api/me/square-loyalty/enrollment`
+Body must be exactly `{"confirmEnrollment": true}` and sent only after the member
+taps an explicit "Join <restaurant> rewards" confirmation. Any other key (phone,
+merchant, member) is rejected with `400 ENROLLMENT_CONFIRMATION_REQUIRED`.
+No idempotency header is needed: the server keeps one durable operation per member,
+so repeating the request from any device is always safe.
+
+The server uses only the member's SMS-verified phone and this restaurant's
+connected Square seller and active program. It searches first and links an
+existing account unchanged. It creates an account only when a complete search
+finds none, sending Square only the program and phone. It never changes points,
+rules, marketing preferences or customer profiles, and confirmation is not
+Square SMS/marketing consent.
+
+| Status | Body `status` / `error` | App behavior |
+|---|---|---|
+| `200` | `status:"linked"`, `outcome:"existing_account"` | Show "Linked your existing rewards", then load the snapshot. |
+| `200` | `status:"created"`, `outcome:"new_account"` | Show "You've joined", then load the snapshot. |
+| `202` | `status:"pending"` + `Retry-After` | Square's answer is not confirmed yet (busy, timeout, or another device is enrolling). Repeat the same POST after `Retry-After`. Never show failure. |
+| `409` | `SQUARE_ACCOUNT_AMBIGUOUS` | Several accounts use this phone; show `message` (ask staff). |
+| `409` | `SQUARE_ENROLLMENT_CONFLICT` | Phone or account already linked to another member here; show `message`. |
+| `409` | `VERIFIED_PHONE_REQUIRED` | Send the member to phone verification. |
+| `503` | `SQUARE_RATE_LIMITED` | Retry after `retryAfterSeconds`. |
+| `503` | `SQUARE_LOYALTY_UNAVAILABLE` / `SQUARE_ENROLLMENT_FAILED` | Show `message` (join at the register). |
+| `502` | `SQUARE_PROVIDER_UNAVAILABLE` | Try again later. |
+| `403` | `SQUARE_LOYALTY_NOT_ENABLED` / `MEMBER_INACTIVE` | Hide the feature. |
+
+All responses include `eligibility`. Square account IDs are never returned.
+
+### `GET /api/me/square-loyalty/enrollment`
+Reads Tenvo's record only (no Square call): `{status, outcome, updatedAt, eligibility}`
+where `status` is `not_started | pending | linked | created | ambiguous | failed`.
+A record for a previous phone or seller reports `not_started`. Use it to resume a
+pending join after the app restarts.

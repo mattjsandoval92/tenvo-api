@@ -3,7 +3,7 @@ import { SquareError } from "./provider";
 /**
  * Short-lived, process-local cache for member Square Loyalty snapshots.
  *
- * - A snapshot is reused only for the same restaurant, member and verified phone,
+ * - A snapshot is reused only for the same restaurant, member, seller and verified phone,
  *   and only while the restaurant's webhook cursor is unchanged, so any signed
  *   Square notification forces a fresh read on the next request.
  * - Concurrent requests for the same member share one Square read.
@@ -30,8 +30,25 @@ export type CachedSnapshot<T> = { snapshot: T; cursor: string; freshness: Freshn
 
 const entries = new Map<string, Entry<any>>();
 
-export function memberSnapshotKey(environment: string, tenantId: string, memberId: string, phone: string) {
-  return `${environment}:${tenantId}:${memberId}:${phone}`;
+/**
+ * Keys bind the snapshot to the environment, restaurant, member, the connected
+ * merchant and its authorization generation, and the verified phone. A
+ * reconnect, a different seller or a phone change can never reuse an entry.
+ */
+export function memberSnapshotKey(
+  environment: string,
+  tenantId: string,
+  memberId: string,
+  seller: { merchantId: string; generation: number },
+  phone: string,
+) {
+  return `${environment}:${tenantId}:${memberId}:${seller.merchantId}:${seller.generation}:${phone}`;
+}
+
+/** Drops every cached snapshot for one member (e.g. after enrollment). */
+export function forgetMemberSnapshots(environment: string, tenantId: string, memberId: string) {
+  const prefix = `${environment}:${tenantId}:${memberId}:`;
+  for (const key of [...entries.keys()]) if (key.startsWith(prefix)) entries.delete(key);
 }
 
 export function clearMemberSnapshotCacheForTests() {

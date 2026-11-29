@@ -64,6 +64,103 @@ async function pagedSearch(
   return { rows, hasMore: Boolean(cursor) };
 }
 
+/**
+ * Complete search of the seller's loyalty accounts mapped to one phone number.
+ * Square scopes the search to the merchant that owns the access token. Every
+ * returned row must belong to the expected program and carry the exact phone
+ * mapping; any other row is treated as a mismatched provider response rather
+ * than silently ignored. `complete` is false when Square still reports more
+ * pages after the page limit, which never counts as proof of "no account".
+ */
+export async function searchLoyaltyAccountsByPhone(
+  config: SquareConfig,
+  token: string,
+  programId: string,
+  phone: string,
+) {
+  const rows: ProviderRow[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 5; page++) {
+    const result = await squareJson(config, "/v2/loyalty/accounts/search", token, {
+      query: { mappings: [{ phone_number: phone }] },
+      limit: 200,
+      ...(cursor ? { cursor } : {}),
+    });
+    for (const row of squareList(result, "loyalty_accounts")) {
+      if (!row || typeof row !== "object") throw new SquareError("provider");
+      const account = row as ProviderRow;
+      if (typeof account.id !== "string" || !account.id || account.id.length > 191
+        || account.program_id !== programId || account.mapping?.phone_number !== phone)
+        throw new SquareError("provider");
+      if (!rows.some((existing) => existing.id === account.id)) rows.push(account);
+    }
+    cursor = typeof result.cursor === "string" && result.cursor ? result.cursor : undefined;
+    if (!cursor) return { matches: rows, complete: true };
+  }
+  return { matches: rows, complete: false };
+}
+
+/** Confirms one loyalty account by ID against the expected program and phone. */
+export async function confirmLoyaltyAccount(
+  config: SquareConfig,
+  token: string,
+  accountId: string,
+  programId: string,
+  phone: string,
+) {
+  const result = await squareJson(config, `/v2/loyalty/accounts/${encodeURIComponent(accountId)}`, token);
+  const account = result?.loyalty_account;
+  if (!account || account.id !== accountId || account.program_id !== programId
+    || account.mapping?.phone_number !== phone) throw new SquareError("provider");
+  return account as ProviderRow;
+}
+
+export type SquareSellerBinding = { merchantId: string; generation: number };
+
+/**
+ * Loads the restaurant's connected seller for one environment and verifies the
+ * live token still belongs to that merchant and app. When `expected` is given,
+ * a reconnect to another merchant (or a new authorization generation) between
+ * the caller's checks and this read fails closed.
+ */
+export async function connectedSeller(
+  tenantId: string,
+  environment: SquareEnvironment,
+  expected?: SquareSellerBinding,
+) {
+  const connection = (await pool.query(`SELECT status,merchant_id,application_id,access_ciphertext,expires_at,
+      permissions,locations,selected_location_ids,generation
+    FROM tenant_square_connections WHERE tenant_id=$1 AND environment=$2`,
+    [tenantId, environment])).rows[0];
+  if (!connection?.merchant_id || connection.status !== "connected" || !connection.access_ciphertext)
+    throw new SquareError("authorization");
+  if (!connection.expires_at || new Date(connection.expires_at).getTime() <= Date.now())
+    throw new SquareError("authorization");
+  if (expected && (connection.merchant_id !== expected.merchantId || connection.generation !== expected.generation))
+    throw new SquareError("authorization");
+  const config = configured(environment);
+  if (connection.application_id !== config.appId) throw new SquareError("authorization");
+  const permissions: string[] = Array.isArray(connection.permissions) ? connection.permissions : [];
+  if (!permissions.includes("LOYALTY_READ")) throw new SquareError("permissions");
+  const selectedLocationIds: string[] = Array.isArray(connection.selected_location_ids)
+    ? connection.selected_location_ids.filter((id: unknown) => typeof id === "string")
+    : [];
+  if (!selectedLocationIds.length) throw new SquareError("invalid_selection");
+  const merchantId: string = connection.merchant_id;
+  const token = decrypt(connection.access_ciphertext, config, tenantId, merchantId, "access");
+  const verified = await snapshot(config, token, merchantId);
+  if (verified.loyalty.status === "permission_missing") throw new SquareError("permissions");
+  if (!verified.loyalty.programId || !["available", "inactive"].includes(verified.loyalty.status))
+    throw new SquareError("program_unavailable");
+  if (selectedLocationIds.some((id) => !verified.locations.some((location) =>
+    location.id === id && location.status === "ACTIVE") || !verified.loyalty.locationIds.includes(id)))
+    throw new SquareError("invalid_selection");
+  return {
+    config, token, merchantId, generation: Number(connection.generation),
+    permissions, selectedLocationIds, verified, programId: verified.loyalty.programId,
+  };
+}
+
 async function readPromotions(config: SquareConfig, token: string, programId: string) {
   const results = await Promise.all(["ACTIVE", "SCHEDULED"].map((status) =>
     squareJson(config, `/v2/loyalty/programs/${encodeURIComponent(programId)}/promotions?status=${status}&limit=30`, token)));
@@ -207,40 +304,14 @@ export async function readSquareLoyaltyDashboard(
   tenantId: string,
   environment: SquareEnvironment,
   rawPhone: string,
-  options: { audience?: SquareReadAudience } = {},
+  options: { audience?: SquareReadAudience; seller?: SquareSellerBinding } = {},
 ) {
   const audience = options.audience ?? "owner";
   const phone = normalizeMemberPhone(rawPhone);
   if (!phone) throw new SquareError("invalid_selection");
 
-  const connection = (await pool.query(`SELECT status,merchant_id,application_id,access_ciphertext,expires_at,
-      permissions,locations,selected_location_ids
-    FROM tenant_square_connections WHERE tenant_id=$1 AND environment=$2`,
-    [tenantId, environment])).rows[0];
-  if (!connection?.merchant_id || connection.status !== "connected" || !connection.access_ciphertext)
-    throw new SquareError("authorization");
-  if (!connection.expires_at || new Date(connection.expires_at).getTime() <= Date.now())
-    throw new SquareError("authorization");
-
-  const config = configured(environment);
-  if (connection.application_id !== config.appId) throw new SquareError("authorization");
-  const permissions: string[] = Array.isArray(connection.permissions) ? connection.permissions : [];
-  if (!permissions.includes("LOYALTY_READ")) throw new SquareError("permissions");
-  const selectedLocationIds: string[] = Array.isArray(connection.selected_location_ids)
-    ? connection.selected_location_ids.filter((id: unknown) => typeof id === "string")
-    : [];
-  if (!selectedLocationIds.length) throw new SquareError("invalid_selection");
-
-  const token = decrypt(connection.access_ciphertext, config, tenantId, connection.merchant_id, "access");
-  const verified = await snapshot(config, token, connection.merchant_id);
-  if (verified.loyalty.status === "permission_missing") throw new SquareError("permissions");
-  if (!verified.loyalty.programId || !["available", "inactive"].includes(verified.loyalty.status))
-    throw new SquareError("program_unavailable");
-  if (selectedLocationIds.some((id) => !verified.locations.some((location) =>
-    location.id === id && location.status === "ACTIVE") || !verified.loyalty.locationIds.includes(id)))
-    throw new SquareError("invalid_selection");
-
-  const programId = verified.loyalty.programId;
+  const { config, token, permissions, selectedLocationIds, verified, programId, merchantId, generation } =
+    await connectedSeller(tenantId, environment, options.seller);
   const tierRows = verified.loyalty.rewardTiers as ProviderRow[];
   const accrualRules = verified.loyalty.accrualRules as ProviderRow[];
   const accrualTargetIds = [...new Set(accrualRules.flatMap((rule) => {
@@ -265,35 +336,15 @@ export async function readSquareLoyaltyDashboard(
           ? "permission_missing" : "temporarily_unavailable",
         retryAfterSeconds: error instanceof SquareError && error.reason === "rate_limited" ? error.retryAfterSeconds : null,
       })),
-    (async () => {
-      const rows: ProviderRow[] = [];
-      let cursor: string | undefined;
-      for (let page = 0; page < 5; page++) {
-        const result = await squareJson(config, "/v2/loyalty/accounts/search", token, {
-          query: { mappings: [{ phone_number: phone }] },
-          limit: 200,
-          ...(cursor ? { cursor } : {}),
-        });
-        rows.push(...squareList(result, "loyalty_accounts").filter((row): row is ProviderRow =>
-          !!row && typeof row === "object"));
-        cursor = typeof result.cursor === "string" && result.cursor ? result.cursor : undefined;
-        if (!cursor) return { rows, incomplete: false };
-      }
-      return { rows, incomplete: Boolean(cursor) };
-    })(),
+    searchLoyaltyAccountsByPhone(config, token, programId, phone),
   ]);
-  if (searchedAccounts.incomplete) throw new SquareError("provider");
-  const matchingAccounts = searchedAccounts.rows.filter((account) =>
-    account.program_id === programId && account.mapping?.phone_number === phone);
+  // A partial search never counts as "not found".
+  if (!searchedAccounts.complete) throw new SquareError("provider");
+  const matchingAccounts = searchedAccounts.matches;
   if (!matchingAccounts.length) throw new SquareError("not_found");
   if (matchingAccounts.length > 1) throw new SquareError("ambiguous_customer");
 
-  const match = matchingAccounts[0];
-  if (typeof match.id !== "string") throw new SquareError("provider");
-  const accountResult = await squareJson(config, `/v2/loyalty/accounts/${encodeURIComponent(match.id)}`, token);
-  const account = accountResult.loyalty_account;
-  if (!account || account.id !== match.id || account.program_id !== programId
-    || account.mapping?.phone_number !== phone) throw new SquareError("provider");
+  const account = await confirmLoyaltyAccount(config, token, matchingAccounts[0].id, programId, phone);
 
   // Balance and account identity are confirmed at this point. History reads are
   // secondary: a rate limit marks them unavailable instead of hiding the balance.
@@ -423,6 +474,8 @@ export async function readSquareLoyaltyDashboard(
   return {
     source: "square",
     loyaltyAccountId: account.id,
+    // Seller identity the snapshot was read from; never sent to members.
+    seller: { merchantId, generation, programId },
     syncedAt: new Date().toISOString(),
     customer: {
       name: customer.name,

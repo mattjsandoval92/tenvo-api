@@ -58,4 +58,37 @@ export const squareLoyaltyPilotMembers=pgTable("square_loyalty_pilot_members",{
   addedBy:uuid("added_by"),
   createdAt:timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
 },t=>[primaryKey({columns:[t.tenantId,t.memberId]}),index("square_loyalty_pilot_members_member").on(t.memberId)]);
+/*
+ * In-app Square Loyalty enrollment for pilot testers. One durable operation per
+ * restaurant, environment and member, bound to the connected merchant, its
+ * loyalty program and the member's SMS-verified phone. `operation_id` is the
+ * stable Square idempotency identity; it changes only when the binding changes.
+ * `confirmed_at` records the member's in-app confirmation only; it is not
+ * Square SMS or marketing consent.
+ */
+export const squareLoyaltyEnrollments=pgTable("square_loyalty_enrollments",{
+  tenantId:uuid("tenant_id").notNull().references(()=>tenants.id,{onDelete:"cascade"}),
+  environment:text("environment").notNull(),
+  memberId:uuid("member_id").notNull().references(()=>members.id,{onDelete:"cascade"}),
+  merchantId:text("merchant_id").notNull(),
+  programId:text("program_id").notNull(),
+  phone:text("phone").notNull(),
+  operationId:uuid("operation_id").notNull().defaultRandom(),
+  state:text("state").notNull().default("searching"),
+  loyaltyAccountId:text("loyalty_account_id"),
+  createAttempts:integer("create_attempts").notNull().default(0),
+  lastError:text("last_error"),
+  confirmedAt:timestamp("confirmed_at",{withTimezone:true}).notNull().defaultNow(),
+  createdAt:timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
+  updatedAt:timestamp("updated_at",{withTimezone:true}).notNull().defaultNow(),
+  completedAt:timestamp("completed_at",{withTimezone:true}),
+},t=>[
+  primaryKey({columns:[t.tenantId,t.environment,t.memberId]}),
+  check("square_loyalty_enrollments_environment_check",sql`${t.environment} IN ('sandbox','production')`),
+  check("square_loyalty_enrollments_state_check",sql`${t.state} IN ('searching','creating','linked','created','ambiguous','failed')`),
+  check("square_loyalty_enrollments_account_check",sql`(${t.state} IN ('linked','created')) = (${t.loyaltyAccountId} IS NOT NULL)`),
+  uniqueIndex("square_loyalty_enrollments_merchant_phone").on(t.environment,t.merchantId,t.phone),
+  uniqueIndex("square_loyalty_enrollments_merchant_account").on(t.environment,t.merchantId,t.loyaltyAccountId).where(sql`${t.loyaltyAccountId} IS NOT NULL`),
+  index("square_loyalty_enrollments_member").on(t.memberId),
+]);
 export type SquareConnectionRow=typeof tenantSquareConnections.$inferSelect;
