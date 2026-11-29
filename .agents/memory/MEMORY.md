@@ -18,3 +18,4 @@
 - [Square seller boundary](square-seller-boundary.md) — seller authorization is separate from Stripe memberships and member rewards; Square retains program settings.
 - [Rewards test release boundary](rewards-test-release-boundary.md) — beta testing stays in existing app listings; public memberships and live sellers remain untouched.
 - [Square omits empty arrays](square-empty-response-shape.md) — zero-result searches return `{}`; treat missing array as empty, unreadable body as uncertain; mocks must match.
+- [Live Square Loyalty pilot gate](square-loyalty-pilot-gate.md) — members see live Square only if pilot on and listed; default off; never self-enable or add testers.

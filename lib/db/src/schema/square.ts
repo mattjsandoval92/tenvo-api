@@ -1,6 +1,6 @@
-import {pgTable,uuid,text,integer,timestamp,jsonb,primaryKey,uniqueIndex,index,check,bigserial} from "drizzle-orm/pg-core";
+import {pgTable,uuid,text,integer,boolean,timestamp,jsonb,primaryKey,uniqueIndex,index,check,bigserial} from "drizzle-orm/pg-core";
 import {sql} from "drizzle-orm";
-import {tenants} from "./membership";
+import {members,tenants} from "./membership";
 
 export const tenantSquareConnections=pgTable("tenant_square_connections",{
   tenantId:uuid("tenant_id").notNull().references(()=>tenants.id,{onDelete:"cascade"}),
@@ -45,4 +45,17 @@ export const squareWebhookEvents=pgTable("square_webhook_events",{
   index("square_webhook_events_tenant_cursor").on(t.tenantId,t.environment,t.id),
   index("square_webhook_events_account_cursor").on(t.tenantId,t.environment,t.loyaltyAccountId,t.id),
 ]);
+// Live Square Loyalty pilot: off by default; only listed members of the tenant may read their Square account.
+export const squareLoyaltyPilots=pgTable("square_loyalty_pilots",{
+  tenantId:uuid("tenant_id").primaryKey().references(()=>tenants.id,{onDelete:"cascade"}),
+  enabled:boolean("enabled").notNull().default(false),
+  updatedBy:uuid("updated_by"),
+  updatedAt:timestamp("updated_at",{withTimezone:true}).notNull().defaultNow(),
+});
+export const squareLoyaltyPilotMembers=pgTable("square_loyalty_pilot_members",{
+  tenantId:uuid("tenant_id").notNull().references(()=>tenants.id,{onDelete:"cascade"}),
+  memberId:uuid("member_id").notNull().references(()=>members.id,{onDelete:"cascade"}),
+  addedBy:uuid("added_by"),
+  createdAt:timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
+},t=>[primaryKey({columns:[t.tenantId,t.memberId]}),index("square_loyalty_pilot_members_member").on(t.memberId)]);
 export type SquareConnectionRow=typeof tenantSquareConnections.$inferSelect;

@@ -139,7 +139,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
       await agent.post("/api/staff/login").send({email,password:"Synthetic-Cold-Beer-Only-2026"}).expect(200);
   });
   beforeEach(async()=>{
-    await pool.query("TRUNCATE square_webhook_events,square_oauth_states,tenant_square_connections");
+    await pool.query("TRUNCATE square_loyalty_pilot_members,square_loyalty_pilots,square_webhook_events,square_oauth_states,tenant_square_connections");
     await pool.query("UPDATE members SET phone=$1,phone_verified_at=now() WHERE id=$2",["+15555550123",f.members[0].id]);
     scopes=[...SQUARE_SCOPES];merchant="merchant-synthetic";failPath="";failStatus=500;renewCalls=0;revokeCalls=0;appId="synthetic-sandbox-app";ambiguousPhone=false;squareBalance=420;
     vi.stubEnv("TENVO_SQUARE_DASHBOARD_URL",origin+"/admin/");
@@ -579,6 +579,8 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
         [f.tenant,memberId,tokenHash(token)]);
 
     await request(app).get("/api/me/square-loyalty").expect(401);
+    await pool.query("INSERT INTO square_loyalty_pilots(tenant_id,enabled) VALUES($1,true)",[f.tenant]);
+    await pool.query("INSERT INTO square_loyalty_pilot_members(tenant_id,member_id) VALUES($1,$2),($1,$3)",[f.tenant,firstMemberId,secondMemberId]);
     const result=await request(app).get("/api/me/square-loyalty").set("Authorization",`Bearer ${firstToken}`).expect(200);
     expect(result.body).toMatchObject({
       environment:"production",
@@ -590,9 +592,166 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
     expect(result.body).not.toHaveProperty("loyaltyAccountId");
     expect(verifySquareLoyaltyChannelToken(result.body.channelToken,f.tenant,"production",{type:"member",id:firstMemberId})).toBe("account-one");
     expect(verifySquareLoyaltyChannelToken(result.body.channelToken,f.tenant,"production",{type:"member",id:secondMemberId})).toBeNull();
-    await request(app).get("/api/me/square-loyalty").set("Authorization",`Bearer ${secondToken}`).expect(404);
+    const missing=await request(app).get("/api/me/square-loyalty").set("Authorization",`Bearer ${secondToken}`).expect(404);
+    expect(missing.body).toMatchObject({error:"SQUARE_ACCOUNT_NOT_FOUND",accountMatch:"not_found"});
     await request(app).get("/api/me/square-loyalty/events")
       .set("Authorization",`Bearer ${secondToken}`).query({channel:result.body.channelToken}).expect(401);
+  });
+  describe("live Square Loyalty pilot",()=>{
+    const pilotRoute="/api/admin/integrations/square/production/pilot";
+    async function memberToken(memberId:string,tenantId=f.tenant){
+      const token=randomBytes(32).toString("base64url");
+      await pool.query("INSERT INTO member_sessions(tenant_id,member_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '1 day')",[tenantId,memberId,tokenHash(token)]);
+      return token;
+    }
+    async function readyProduction(){
+      const state=await connectProduction();
+      await selectSquareLocations(f.tenant,"production",merchant,["active-a"],state.generation);
+    }
+    const me=(token:string,path="")=>request(app).get("/api/me/square-loyalty"+path).set("Authorization",`Bearer ${token}`);
+    const squareCalls=()=>mockFetch.mock.calls.filter(([input])=>new URL(String(input)).pathname.startsWith("/v2/loyalty/accounts")).length;
+
+    it("is disabled with an empty tester list by default and never calls Square for ineligible members",async()=>{
+      await readyProduction();
+      const token=await memberToken(f.members[0].id);
+      mockFetch.mockClear();
+      const state=await owner.get(pilotRoute).expect(200);
+      expect(state.body).toMatchObject({enabled:false,testers:[],readiness:{ready:true,squareConnected:true,loyaltyReadGranted:true,locationSelected:true}});
+      const eligibility=await me(token,"/eligibility").expect(200);
+      expect(eligibility.body).toEqual({eligible:false,status:"not_enabled",environment:"production",restaurantName:expect.any(String),phoneLastFour:null,
+        message:expect.any(String),guidance:null});
+      const read=await me(token).expect(403);
+      expect(read.body).toMatchObject({error:"SQUARE_LOYALTY_NOT_ENABLED",eligibility:{status:"not_enabled"}});
+      expect(read.body).not.toHaveProperty("account");
+      // Enabled pilot but member not listed: still not enabled, still no Square call.
+      await owner.put(pilotRoute).set("Origin",origin).send({enabled:true}).expect(200);
+      await me(token).expect(403);
+      expect(squareCalls()).toBe(0);
+    });
+
+    it("lets only owners and selected-tenant platform admins manage the pilot, with origin checks",async()=>{
+      await readyProduction();
+      await request(app).get(pilotRoute).expect(401);
+      for(const agent of [worker,manager]){
+        await agent.get(pilotRoute).expect(403);
+        await agent.put(pilotRoute).set("Origin",origin).send({enabled:true}).expect(403);
+        await agent.post(pilotRoute+"/testers").set("Origin",origin).send({memberId:f.members[0].id}).expect(403);
+      }
+      await owner.put(pilotRoute).send({enabled:true}).expect(403);
+      await owner.put(pilotRoute).set("Origin","https://evil.example").send({enabled:true}).expect(403);
+      await owner.get("/api/admin/integrations/square/sandbox/pilot").expect(404);
+      await owner.put(pilotRoute).set("Origin",origin).send({enabled:"yes"}).expect(400);
+      expect((await pool.query("SELECT count(*)::int n FROM square_loyalty_pilots")).rows[0].n).toBe(0);
+      await platform.post("/api/staff/switch-tenant").send({tenantId:f.tenant}).expect(204);
+      await platform.post(pilotRoute+"/testers").set("Origin",origin).send({memberId:f.members[0].id}).expect(201);
+      await platform.put(pilotRoute).set("Origin",origin).send({enabled:true}).expect(200);
+      expect((await owner.get(pilotRoute).expect(200)).body).toMatchObject({enabled:true,testers:[expect.objectContaining({memberId:f.members[0].id})]});
+      await platform.post("/api/staff/switch-tenant").send({tenantId:otherTenant}).expect(204);
+      expect((await platform.get(pilotRoute).expect(200)).body).toMatchObject({enabled:false,testers:[]});
+    });
+
+    it("rejects testers from another restaurant and keeps each restaurant's list separate",async()=>{
+      await readyProduction();
+      const foreign=(await pool.query("INSERT INTO members(tenant_id,name,email,phone,phone_verified_at,status) VALUES($1,'Other diner','other-diner@example.test','+15555550123',now(),'active') RETURNING id",[otherTenant])).rows[0].id;
+      await owner.post(pilotRoute+"/testers").set("Origin",origin).send({memberId:foreign}).expect(404);
+      await otherOwner.post(pilotRoute+"/testers").set("Origin",origin).send({memberId:f.members[0].id}).expect(404);
+      await owner.post(pilotRoute+"/testers").set("Origin",origin).send({memberId:f.members[0].id}).expect(201);
+      await owner.put(pilotRoute).set("Origin",origin).send({enabled:true}).expect(200);
+      const other=await otherOwner.get(pilotRoute).expect(200);
+      expect(other.body).toMatchObject({enabled:false,testers:[]});
+      // The foreign member shares the phone number but belongs to another restaurant without Square.
+      const foreignToken=await memberToken(foreign,otherTenant);
+      await me(foreignToken).expect(403);
+      await pool.query("DELETE FROM members WHERE id=$1",[foreign]);
+    });
+
+    it("serves a listed member's own Square snapshot with register guidance and no write actions",async()=>{
+      await readyProduction();
+      const memberId=f.members[0].id;
+      await owner.post(pilotRoute+"/testers").set("Origin",origin).send({memberId}).expect(201);
+      const listed=await owner.put(pilotRoute).set("Origin",origin).send({enabled:true}).expect(200);
+      expect(listed.body.testers).toEqual([expect.objectContaining({memberId,phoneLastFour:"0123",phoneVerified:true,eligibility:"eligible"})]);
+      const token=await memberToken(memberId);
+      const eligibility=await me(token,"/eligibility").expect(200);
+      expect(eligibility.body).toMatchObject({eligible:true,status:"eligible",phoneLastFour:"0123",message:null,
+        guidance:{earn:expect.stringContaining("0123"),redeem:expect.stringContaining("cashier")}});
+      const snapshot=await me(token).expect(200);
+      expect(snapshot.body).toMatchObject({source:"square",environment:"production",account:{balance:420,lifetimePoints:800},
+        program:{rewardTiers:[expect.objectContaining({id:"tier-100",points:100})]},guidance:eligibility.body.guidance});
+      expect(snapshot.body.activity.map((a:any)=>a.id)).toEqual(["event-earn"]);
+      for(const key of ["customer","purchases","notes","loyaltyAccountId"])expect(snapshot.body).not.toHaveProperty(key);
+      const writes=mockFetch.mock.calls.filter(([input])=>/\/v2\/loyalty\/(accounts\/[^/]+\/accumulate|accounts\/[^/]+\/adjust|rewards$|rewards\/[^/]+\/redeem)/.test(new URL(String(input)).pathname));
+      expect(writes).toHaveLength(0);
+      await request(app).post("/api/me/square-loyalty").set("Authorization",`Bearer ${token}`).send({}).expect(404);
+    });
+
+    it("handles a missing Square account (Square returns {}) and ambiguous matches without exposing an account",async()=>{
+      await readyProduction();
+      const memberId=f.members[1].id;
+      await pool.query("UPDATE members SET phone=$1,phone_verified_at=now() WHERE id=$2",["+15555550199",memberId]);
+      await owner.post(pilotRoute+"/testers").set("Origin",origin).send({memberId}).expect(201);
+      await owner.post(pilotRoute+"/testers").set("Origin",origin).send({memberId:f.members[0].id}).expect(201);
+      await owner.put(pilotRoute).set("Origin",origin).send({enabled:true}).expect(200);
+      const original=mockFetch.getMockImplementation()!;
+      mockFetch.mockImplementation(async(input:any,init:any)=>new URL(String(input)).pathname==="/v2/loyalty/accounts/search"
+        &&JSON.parse(init.body).query.mappings[0].phone_number==="+15555550199"?new Response("{}"):original(input,init));
+      const missing=await me(await memberToken(memberId)).expect(404);
+      expect(missing.body).toMatchObject({error:"SQUARE_ACCOUNT_NOT_FOUND",accountMatch:"not_found",message:expect.stringContaining("0199")});
+      expect(missing.body).not.toHaveProperty("account");
+      mockFetch.mockImplementation(original);
+      ambiguousPhone=true;
+      const ambiguous=await me(await memberToken(f.members[0].id)).expect(409);
+      expect(ambiguous.body).toMatchObject({error:"SQUARE_ACCOUNT_AMBIGUOUS",accountMatch:"ambiguous"});
+      expect(JSON.stringify(ambiguous.body)).not.toContain("account-one");
+    });
+
+    it("requires a verified phone and an active member even when listed",async()=>{
+      await readyProduction();
+      const memberId=f.members[0].id;
+      await owner.post(pilotRoute+"/testers").set("Origin",origin).send({memberId}).expect(201);
+      await owner.put(pilotRoute).set("Origin",origin).send({enabled:true}).expect(200);
+      const token=await memberToken(memberId);
+      await pool.query("UPDATE members SET phone_verified_at=NULL WHERE id=$1",[memberId]);
+      expect((await me(token).expect(409)).body).toMatchObject({error:"VERIFIED_PHONE_REQUIRED",eligibility:{status:"phone_verification_required"}});
+      await pool.query("UPDATE members SET phone_verified_at=now(),status='paused' WHERE id=$1",[memberId]);
+      expect((await me(token,"/eligibility").expect(200)).body.status).toBe("member_inactive");
+      await pool.query("UPDATE members SET status='active' WHERE id=$1",[memberId]);
+    });
+
+    it("streams only the member's webhook invalidations and closes after removal from the pilot",async()=>{
+      await readyProduction();
+      const memberId=f.members[0].id;
+      await owner.post(pilotRoute+"/testers").set("Origin",origin).send({memberId}).expect(201);
+      await owner.put(pilotRoute).set("Origin",origin).send({enabled:true}).expect(200);
+      const token=await memberToken(memberId);
+      const snapshot=await me(token).expect(200);
+      await signedNotification(loyaltyEvent("pilot-own",new Date().toISOString()),"production").expect(200);
+      await signedNotification(loyaltyEvent("pilot-other",new Date().toISOString(),"ACCUMULATE_POINTS","account-two"),"production").expect(200);
+      const stream=await me(token,`/events?channel=${encodeURIComponent(snapshot.body.channelToken)}&after=${snapshot.body.eventCursor}`)
+        .buffer(true).parse((res,cb)=>{let text="";res.on("data",(c:Buffer)=>{text+=c.toString();if(text.includes("square.loyalty.changed"))(res as any).destroy();});res.on("close",()=>cb(null,text));res.on("end",()=>cb(null,text));})
+        .catch((e:any)=>e.response??{body:String(e)});
+      const body=String((stream as any).body??"");
+      expect(body).toContain("event: square.loyalty.changed");
+      expect(body.match(/^id: /gm)?.length).toBe(1);
+      await owner.delete(pilotRoute+"/testers/"+memberId).set("Origin",origin).expect(200);
+      const blocked=await me(token,`/events?channel=${encodeURIComponent(snapshot.body.channelToken)}`).expect(403);
+      expect(blocked.body.error).toBe("SQUARE_LOYALTY_NOT_ENABLED");
+      await me(token).expect(403);
+    });
+
+    it("leaves Kevin-style seller state, balances and rewards-test tables untouched",async()=>{
+      await readyProduction();
+      const before=(await pool.query("SELECT generation,status,merchant_id,access_ciphertext,selected_location_ids FROM tenant_square_connections WHERE tenant_id=$1 AND environment='production'",[f.tenant])).rows[0];
+      const memberId=f.members[0].id;
+      await owner.post(pilotRoute+"/testers").set("Origin",origin).send({memberId}).expect(201);
+      await owner.put(pilotRoute).set("Origin",origin).send({enabled:true}).expect(200);
+      await me(await memberToken(memberId)).expect(200);
+      await owner.put(pilotRoute).set("Origin",origin).send({enabled:false}).expect(200);
+      const after=(await pool.query("SELECT generation,status,merchant_id,access_ciphertext,selected_location_ids FROM tenant_square_connections WHERE tenant_id=$1 AND environment='production'",[f.tenant])).rows[0];
+      expect(after).toEqual(before);
+      const posts=mockFetch.mock.calls.filter(([,init])=>init?.method==="POST").map(([input])=>new URL(String(input)).pathname);
+      expect(posts.filter(p=>!["/oauth2/token","/oauth2/token/status","/v2/loyalty/accounts/search","/v2/loyalty/events/search","/v2/loyalty/rewards/search"].includes(p))).toEqual([]);
+    });
   });
   it("requires explicit disconnect confirmation and current generation",async()=>{
     const status=await connect();

@@ -1,8 +1,8 @@
 import { Router, type Response } from "express";
 import { requireMember, type AuthenticatedMemberRequest } from "../middlewares/auth";
-import { normalizeMemberPhone } from "../server/member-auth";
 import { SquareError, type SquareEnvironment } from "../server/square/provider";
 import { readSquareLoyaltyDashboard } from "../server/square/loyalty";
+import { memberPilotEligibility, memberStillInPilot, type PilotEligibility } from "../server/square/pilot";
 import {
   createSquareLoyaltyChannelToken,
   latestSquareWebhookCursor,
@@ -19,46 +19,74 @@ router.use("/me/square-loyalty", (_req, res, next) => {
   next();
 });
 
-function fail(res: Response, error: unknown): void {
+function fail(res: Response, error: unknown, eligibility: PilotEligibility): void {
   const reason = error instanceof SquareError ? error.reason : "storage";
-  const status = reason === "permissions" ? 403
+  const status = reason === "permissions" ? 503
     : reason === "provider" ? 502
-      : reason === "storage" || reason === "setup_needed" ? 503
+      : reason === "storage" || reason === "setup_needed" || reason === "authorization"
+        || reason === "invalid_selection" || reason === "program_unavailable" ? 503
         : reason === "not_found" ? 404
           : 409;
+  const lastFour = eligibility.phoneLastFour ?? "";
+  const accountMatch = reason === "not_found" ? "not_found" : reason === "ambiguous_customer" ? "ambiguous" : null;
   const message = reason === "not_found"
-    ? "No Square Loyalty account is linked to this verified member phone."
-    : reason === "permissions"
-      ? "The restaurant's Square connection needs the Loyalty read permission."
-      : reason === "program_unavailable"
-        ? "Square Loyalty is not available for this restaurant."
-        : "Square Loyalty could not be loaded. Try again shortly.";
-  res.status(status).json({ error: `SQUARE_${reason.toUpperCase()}`, message });
+    ? `No Square Loyalty account uses your phone number ending in ${lastFour}. Give this number at the register to join, or ask staff to check the number on your Square Loyalty account.`
+    : reason === "ambiguous_customer"
+      ? `More than one Square Loyalty account uses your phone number ending in ${lastFour}. Ask restaurant staff to fix this in Square.`
+      : reason === "provider"
+        ? "Square Loyalty could not be loaded. Try again shortly."
+        : "Square Loyalty is temporarily unavailable for this restaurant. Try again later.";
+  const error_ = reason === "not_found" ? "SQUARE_ACCOUNT_NOT_FOUND"
+    : reason === "ambiguous_customer" ? "SQUARE_ACCOUNT_AMBIGUOUS"
+      : reason === "provider" ? "SQUARE_PROVIDER_UNAVAILABLE" : "SQUARE_LOYALTY_UNAVAILABLE";
+  res.status(status).json({ error: error_, message, accountMatch, eligibility });
 }
 
-function memberPhone(req: AuthenticatedMemberRequest): string | null {
-  if (!req.member.phoneVerifiedAt || !req.member.phone) return null;
-  return normalizeMemberPhone(req.member.phone) ?? null;
+function notEligible(res: Response, eligibility: PilotEligibility): void {
+  const [status, error] = eligibility.status === "phone_verification_required" ? [409, "VERIFIED_PHONE_REQUIRED"]
+    : eligibility.status === "member_inactive" ? [403, "MEMBER_INACTIVE"]
+      : eligibility.status === "square_unavailable" ? [503, "SQUARE_LOYALTY_UNAVAILABLE"]
+        : [403, "SQUARE_LOYALTY_NOT_ENABLED"];
+  res.status(status as number).json({ error, message: eligibility.message, eligibility });
 }
+
+async function eligibilityFor(req: AuthenticatedMemberRequest) {
+  return memberPilotEligibility(req.tenantId!, {
+    id: req.memberId,
+    status: req.member.status,
+    phone: req.member.phone,
+    phoneVerifiedAt: req.member.phoneVerifiedAt,
+  });
+}
+
+router.get("/me/square-loyalty/eligibility", requireMember, async (req, res): Promise<void> => {
+  const member = req as AuthenticatedMemberRequest;
+  try {
+    res.json(await eligibilityFor(member));
+  } catch (error) {
+    req.log.warn({ operation: "square_member_pilot_eligibility", tenantId: member.tenantId,
+      errorType: error instanceof Error ? error.name : typeof error }, "Square pilot eligibility check failed");
+    res.status(503).json({ error: "SQUARE_LOYALTY_UNAVAILABLE", message: "Square Loyalty could not be checked. Try again shortly." });
+  }
+});
 
 router.get("/me/square-loyalty", requireMember, async (req, res): Promise<void> => {
   const member = req as AuthenticatedMemberRequest;
-  if (member.member.status !== "active") {
-    res.status(403).json({ error: "MEMBER_INACTIVE", message: "This member account cannot access Square Loyalty." });
+  let eligibility: PilotEligibility;
+  try {
+    eligibility = await eligibilityFor(member);
+  } catch {
+    res.status(503).json({ error: "SQUARE_LOYALTY_UNAVAILABLE", message: "Square Loyalty could not be checked. Try again shortly." });
     return;
   }
-  const phone = memberPhone(member);
-  if (!phone) {
-    res.status(409).json({
-      error: "VERIFIED_PHONE_REQUIRED",
-      message: "Verify the phone number used for your Square Loyalty account first.",
-    });
+  if (!eligibility.eligible) {
+    notEligible(res, eligibility);
     return;
   }
   try {
     const tenantId = member.tenantId!;
     const eventCursor = await latestSquareWebhookCursor(tenantId, environment);
-    const result = await readSquareLoyaltyDashboard(tenantId, environment, phone);
+    const result = await readSquareLoyaltyDashboard(tenantId, environment, member.member.phone!);
     const { loyaltyAccountId, customer: _customer, purchases: _purchases, notes: _notes, ...snapshot } = result;
     const channelToken = createSquareLoyaltyChannelToken(
       tenantId,
@@ -66,23 +94,19 @@ router.get("/me/square-loyalty", requireMember, async (req, res): Promise<void> 
       loyaltyAccountId,
       { type: "member", id: member.memberId },
     );
-    res.json({ ...snapshot, environment, eventCursor, channelToken });
+    res.json({ ...snapshot, environment, eventCursor, channelToken, guidance: eligibility.guidance, eligibility });
   } catch (error) {
     req.log.warn({
       operation: "square_member_loyalty_read",
       tenantId: member.tenantId,
-      errorType: error instanceof Error ? error.name : typeof error,
+      reason: error instanceof SquareError ? error.reason : "storage",
     }, "Member Square Loyalty read did not complete");
-    fail(res, error);
+    fail(res, error, eligibility);
   }
 });
 
-router.get("/me/square-loyalty/events", requireMember, (req, res): void => {
+router.get("/me/square-loyalty/events", requireMember, async (req, res): Promise<void> => {
   const member = req as AuthenticatedMemberRequest;
-  if (member.member.status !== "active") {
-    res.status(403).json({ error: "MEMBER_INACTIVE", message: "This member account cannot access Square Loyalty." });
-    return;
-  }
   const channel = typeof req.query.channel === "string" ? req.query.channel : "";
   const accountId = verifySquareLoyaltyChannelToken(
     channel,
@@ -103,11 +127,25 @@ router.get("/me/square-loyalty/events", requireMember, (req, res): void => {
     res.status(400).json({ error: "INVALID_EVENT_CURSOR" });
     return;
   }
+  let eligibility: PilotEligibility;
+  try {
+    eligibility = await eligibilityFor(member);
+  } catch {
+    res.status(503).json({ error: "SQUARE_LOYALTY_UNAVAILABLE", message: "Square Loyalty could not be checked. Try again shortly." });
+    return;
+  }
+  if (!eligibility.eligible) {
+    notEligible(res, eligibility);
+    return;
+  }
+  const tenantId = member.tenantId!, memberId = member.memberId;
   streamSquareLoyaltyUpdates(req, res, {
-    tenantId: member.tenantId!,
+    tenantId,
     environment,
     loyaltyAccountId: accountId,
     after: rawCursor,
+    // Removing a tester, disabling the pilot or deactivating the member closes open streams.
+    stillAuthorized: () => memberStillInPilot(tenantId, memberId),
   });
 });
 

@@ -319,6 +319,8 @@ export function streamSquareLoyaltyUpdates(
     environment: SquareEnvironment;
     loyaltyAccountId: string;
     after: string;
+    /** Re-checked on every poll; the stream closes once it resolves false. */
+    stillAuthorized?: () => Promise<boolean>;
   },
 ): void {
   let cursor = input.after;
@@ -349,6 +351,11 @@ export function streamSquareLoyaltyUpdates(
       return;
     }
     try {
+      if (input.stillAuthorized && !(await input.stillAuthorized())) {
+        res.end();
+        return;
+      }
+      if (stopped || res.writableEnded) return;
       const events = await readSquareLoyaltyUpdates(
         input.tenantId,input.environment,input.loyaltyAccountId,cursor,
       );

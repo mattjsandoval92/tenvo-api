@@ -7,6 +7,7 @@ import {beginSquare,completeSquare,consumeSquareState,disconnectSquare,refreshSq
 import {configuration,environmentSchema,SquareError,type SquareEnvironment} from "../server/square/provider";
 import {readSquareLoyaltyDashboard} from "../server/square/loyalty";
 import {normalizeMemberPhone} from "../server/member-auth";
+import {addPilotTester,PilotError,pilotState,removePilotTester,setPilotEnabled} from "../server/square/pilot";
 import {
   createSquareLoyaltyChannelToken,
   latestSquareWebhookCursor,
@@ -187,6 +188,50 @@ router.get(base+"/loyalty/events",(req:TenantRequest,res)=>{
     res.status(400).json({error:"INVALID_EVENT_CURSOR"});return;
   }
   streamSquareLoyaltyUpdates(req,res,{tenantId,environment,loyaltyAccountId:accountId,after:rawCursor});
+});
+// Live Square Loyalty pilot: production only, owner or selected-tenant platform admin.
+function pilotEnv(req:TenantRequest,res:Response){
+  if(env(req)!=="production"){res.status(404).json({error:"NOT_FOUND"});return false;}
+  return true;
+}
+async function pilotCall(req:TenantRequest,res:Response,fn:()=>Promise<void>){
+  try{await fn();}
+  catch(e){
+    if(e instanceof PilotError){res.status(e.status).json({error:e.code,message:e.message});return;}
+    req.log.warn({operation:"square_pilot",tenantId:req.tenantId,errorType:e instanceof Error?e.name:typeof e},"Square pilot operation did not complete");
+    res.status(503).json({error:"SQUARE_PILOT_UNAVAILABLE",message:"The pilot settings could not be loaded. Try again shortly."});
+  }
+}
+router.get(base+"/pilot",(req:TenantRequest,res)=>{if(!pilotEnv(req,res))return;void pilotCall(req,res,async()=>{res.json(await pilotState(req.tenantId!));});});
+router.put(base+"/pilot",(req:TenantRequest,res)=>{
+  if(!pilotEnv(req,res))return;
+  const body=z.object({enabled:z.boolean()}).strict().safeParse(req.body);
+  if(!body.success){res.status(400).json({error:"INVALID_PILOT_SETTING",message:"Choose whether the pilot is on or off."});return;}
+  void pilotCall(req,res,async()=>{
+    await setPilotEnabled(req.tenantId!,req.session.staffUserId!,body.data.enabled);
+    req.log.info({operation:"square_pilot_toggle",tenantId:req.tenantId,staffUserId:req.session.staffUserId,enabled:body.data.enabled},"Square Loyalty pilot setting changed");
+    res.json(await pilotState(req.tenantId!));
+  });
+});
+router.post(base+"/pilot/testers",(req:TenantRequest,res)=>{
+  if(!pilotEnv(req,res))return;
+  const body=z.object({memberId:z.string().uuid()}).strict().safeParse(req.body);
+  if(!body.success){res.status(400).json({error:"INVALID_MEMBER",message:"Select a Tenvo member to add to the pilot."});return;}
+  void pilotCall(req,res,async()=>{
+    await addPilotTester(req.tenantId!,req.session.staffUserId!,body.data.memberId);
+    req.log.info({operation:"square_pilot_tester_added",tenantId:req.tenantId,staffUserId:req.session.staffUserId},"Square Loyalty pilot tester added");
+    res.status(201).json(await pilotState(req.tenantId!));
+  });
+});
+router.delete(base+"/pilot/testers/:memberId",(req:TenantRequest,res)=>{
+  if(!pilotEnv(req,res))return;
+  const memberId=z.string().uuid().safeParse(req.params.memberId);
+  if(!memberId.success){res.status(404).json({error:"MEMBER_NOT_FOUND",message:"This member is not on the pilot list."});return;}
+  void pilotCall(req,res,async()=>{
+    await removePilotTester(req.tenantId!,memberId.data);
+    req.log.info({operation:"square_pilot_tester_removed",tenantId:req.tenantId,staffUserId:req.session.staffUserId},"Square Loyalty pilot tester removed");
+    res.json(await pilotState(req.tenantId!));
+  });
 });
 const selection=z.object({merchantId:z.string().min(1).max(191),locationIds:z.array(z.string().min(1).max(191)).max(200),generation:z.number().int().nonnegative()}).strict();
 router.put(base+"/selection",async(req:TenantRequest,res)=>{

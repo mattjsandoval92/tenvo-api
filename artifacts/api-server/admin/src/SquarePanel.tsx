@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { SquareLoyaltyView } from "./SquareLoyaltyView";
+import { SquarePilotPanel } from "./SquarePilotPanel";
 import "./SquarePanel.css";
 
 type Env = "sandbox" | "production";
@@ -294,7 +295,7 @@ export function SquarePanel() {
               <h3>Loyalty readiness <small>(read-only)</small></h3>
               <p><b data-testid="text-loyalty">{state.loyalty.status.replaceAll("_", " ")}</b></p>
               <p className="muted">Program: {state.loyalty.programId ?? "None found"} · Locations: {state.loyalty.locationIds.length}</p>
-              <p className="muted">Member rewards: not active.</p>
+              <p className="muted">{env === "production" ? "Member app access: controlled by the live pilot below." : "Member rewards: not active."}</p>
             </div>
             <div className="sq-box">
               <h3>Granted permissions</h3>
@@ -320,6 +321,8 @@ export function SquarePanel() {
             )}
             <p className="muted">Last successful seller status refresh: {fmt(state.lastCheckedAt)}. A stored signed notification confirms the receiver accepted an event; it does not confirm the Square Developer Console subscription is currently enabled. Register the URL and event types there. Notifications only trigger a fresh Square read; Tenvo never applies points from an event.</p>
           </div>
+
+          {env === "production" && connected && <SquarePilotPanel key={`pilot-${state.generation}`} />}
 
           {connected && state.merchant && state.selectedLocationIds.length > 0
             && ["available", "inactive"].includes(state.loyalty.status) && (

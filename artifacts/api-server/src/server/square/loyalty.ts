@@ -33,6 +33,16 @@ function orderIdFor(event: ProviderRow): string | null {
   return typeof value === "string" && value.length <= 192 ? value : null;
 }
 
+// Square omits empty arrays (a zero-result search returns `{}`). A missing
+// collection is empty; a present non-array or unreadable body is a provider error.
+function squareList(result: unknown, collection: string): unknown[] {
+  if (!result || typeof result !== "object" || Array.isArray(result)) throw new SquareError("provider");
+  const value = (result as Record<string, unknown>)[collection];
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new SquareError("provider");
+  return value;
+}
+
 async function pagedSearch(
   config: SquareConfig,
   token: string,
@@ -45,8 +55,8 @@ async function pagedSearch(
   let cursor: string | undefined;
   for (let page = 0; page < maxPages; page++) {
     const result = await squareJson(config, path, token, { query, limit: 30, ...(cursor ? { cursor } : {}) });
-    if (!Array.isArray(result[collection])) throw new SquareError("provider");
-    rows.push(...result[collection].filter((row: unknown): row is ProviderRow =>
+    const list = squareList(result, collection);
+    rows.push(...list.filter((row: unknown): row is ProviderRow =>
       !!row && typeof row === "object"));
     cursor = typeof result.cursor === "string" && result.cursor ? result.cursor : undefined;
     if (!cursor) return { rows, hasMore: false };
@@ -239,8 +249,8 @@ export async function readSquareLoyaltyDashboard(
           limit: 200,
           ...(cursor ? { cursor } : {}),
         });
-        if (!Array.isArray(result.loyalty_accounts)) throw new SquareError("provider");
-        rows.push(...result.loyalty_accounts);
+        rows.push(...squareList(result, "loyalty_accounts").filter((row): row is ProviderRow =>
+          !!row && typeof row === "object"));
         cursor = typeof result.cursor === "string" && result.cursor ? result.cursor : undefined;
         if (!cursor) return { rows, incomplete: false };
       }
