@@ -9,7 +9,9 @@ import {seedSynthetic} from "../src/cbt/synthetic";
 import {baseUrls} from "../src/config/base-urls";
 import {beginSquare,completeSquare,consumeSquareState,disconnectSquare,refreshSquare,renewSquareConnections,selectSquareLocations,squareState} from "../src/server/square/connections";
 import {resetSellerVerificationsForTests,resetSquareRateLimitsForTests,SELLER_VERIFICATION_TTL_MS,SQUARE_SCOPES} from "../src/server/square/provider";
-import {clearMemberSnapshotCacheForTests} from "../src/server/square/member-snapshot-cache";
+import {clearBalanceSnapshotsForTests} from "../src/server/square/balance-store";
+import {clearSquareReadCachesForTests} from "../src/server/square/read-cache";
+const clearMemberSnapshotCacheForTests=async()=>{clearSquareReadCachesForTests();await clearBalanceSnapshotsForTests();};
 import {tokenHash} from "../src/server/member-auth";
 import {
   latestSquareWebhookCursor,
@@ -21,7 +23,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
   let f:Awaited<ReturnType<typeof seedSynthetic>>,otherTenant:string;
   let owner:ReturnType<typeof request.agent>,worker:ReturnType<typeof request.agent>,manager:ReturnType<typeof request.agent>,otherOwner:ReturnType<typeof request.agent>,platform:ReturnType<typeof request.agent>;
   const origin=new URL(baseUrls.admin).origin,route="/api/admin/integrations/square/sandbox";
-  let rateLimitPath="",rateLimitRetryAfter:string|null="12",unavailablePath="";
+  let rateLimitPath="",rateLimitRetryAfter:string|null="12",unavailablePath="",rateLimitOnce=false,searchDelayMs=0;
   // Synthetic Square Loyalty enrollment state (never a real seller).
   type CreateMode="ok"|"error_no_create"|"error_after_create"|"cashier_race"|"mismatch"|"slow";
   let createMode:CreateMode="ok",createBodies:any[]=[],createdAccounts=new Map<string,any>(),searchProgramOverride:string|null=null;
@@ -30,8 +32,12 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
   const expiry=()=>new Date(Date.now()+30*86400000).toISOString();
   const mockFetch=vi.fn(async(input:any,init:any)=>{
     const url=new URL(String(input));
-    if(url.pathname===rateLimitPath)return new Response(JSON.stringify({errors:[{category:"RATE_LIMIT_ERROR",code:"RATE_LIMITED",detail:"DO_NOT_EXPOSE_PROVIDER_DETAIL"}]}),
-      {status:429,headers:rateLimitRetryAfter===null?{}:{"Retry-After":rateLimitRetryAfter}});
+    if(url.pathname===rateLimitPath){
+      if(rateLimitOnce){rateLimitPath="";rateLimitOnce=false;}
+      return new Response(JSON.stringify({errors:[{category:"RATE_LIMIT_ERROR",code:"RATE_LIMITED",detail:"DO_NOT_EXPOSE_PROVIDER_DETAIL"}]}),
+        {status:429,headers:rateLimitRetryAfter===null?{}:{"Retry-After":rateLimitRetryAfter}});
+    }
+    if(url.pathname==="/v2/loyalty/accounts/search"&&searchDelayMs)await new Promise(r=>setTimeout(r,searchDelayMs));
     if(url.pathname===unavailablePath)return new Response(JSON.stringify({errors:[{category:"API_ERROR",code:"SERVICE_UNAVAILABLE",detail:"DO_NOT_EXPOSE +15555550123"}]}),
       {status:503,headers:{"Retry-After":"20"}});
     if(url.pathname===failPath)return new Response(JSON.stringify({errors:[{code:failStatus===401?"ACCESS_TOKEN_REVOKED":"INTERNAL_SERVER_ERROR",detail:"DO_NOT_EXPOSE_PROVIDER_DETAIL"}]}),{status:failStatus});
@@ -55,8 +61,9 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
     else if(url.pathname==="/v2/loyalty/accounts/search"){
       const phone=JSON.parse(init.body).query.mappings[0].phone_number;
       const matches=phone==="+15555550123"?[
-        {id:"account-one",program_id:searchProgramOverride??"synthetic-program",mapping:{phone_number:phone}},
-        ...(ambiguousPhone?[{id:"account-two",program_id:"synthetic-program",mapping:{phone_number:phone}}]:[]),
+        {id:"account-one",program_id:searchProgramOverride??"synthetic-program",customer_id:"customer-one",mapping:{phone_number:phone},
+          balance:squareBalance,lifetime_points:800,expiring_point_deadlines:[{expires_at:"2027-01-01T00:00:00Z",points:25}]},
+        ...(ambiguousPhone?[{id:"account-two",program_id:"synthetic-program",mapping:{phone_number:phone},balance:5}]:[]),
       ]:createdAccounts.has(phone)?[{...createdAccounts.get(phone),program_id:searchProgramOverride??"synthetic-program"}]:[];
       // Square omits empty arrays.
       data=matches.length?{loyalty_accounts:matches}:{};
@@ -188,7 +195,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
       vi.stubEnv(`TENVO_SQUARE_${env}_WEBHOOK_SIGNATURE_KEY`,`synthetic-${env.toLowerCase()}-webhook-key`);
       vi.stubEnv(`TENVO_SQUARE_${env}_WEBHOOK_NOTIFICATION_URL`,origin+`/api/webhooks/square/${env.toLowerCase()}`);
     }
-    rateLimitPath="";rateLimitRetryAfter="12";unavailablePath="";resetSquareRateLimitsForTests();resetSellerVerificationsForTests();clearMemberSnapshotCacheForTests();
+    rateLimitPath="";rateLimitRetryAfter="12";unavailablePath="";rateLimitOnce=false;searchDelayMs=0;await resetSquareRateLimitsForTests();resetSellerVerificationsForTests();await clearMemberSnapshotCacheForTests();
     mockFetch.mockClear();vi.stubGlobal("fetch",mockFetch);
   });
   afterEach(()=>{vi.unstubAllEnvs();vi.unstubAllGlobals();});
@@ -485,6 +492,12 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
     expect(result.body.account.balance).toBe(420);
     expect(result.body.program.promotionsStatus).toBe("temporarily_unavailable");
     failPath="/v2/orders/order-one";
+    // Within 30 seconds and with no new notification, history and orders are reused, not re-read.
+    mockFetch.mockClear();
+    result=await lookup().expect(200);
+    expect(result.body.freshness).toBe("cached");
+    expect(mockFetch.mock.calls.some(([url])=>new URL(String(url)).pathname.startsWith("/v2/orders/"))).toBe(false);
+    await clearMemberSnapshotCacheForTests();
     result=await lookup().expect(200);
     expect(result.body.account.balance).toBe(420);
     expect(result.body.purchases.status).toBe("partial");
@@ -806,9 +819,11 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
       const again=await me(token).expect(200);
       expect(squareReads()).toBe(before);
       expect(again.body).toMatchObject({freshness:"cached",activityStatus:"temporarily_unavailable",account:{balance:420}});
-      // The owner lookup shares the seller's back-off and does not call Square while it lasts.
-      const ownerRead=await owner.post("/api/admin/integrations/square/production/loyalty/lookup").set("Origin",origin).send({memberId:f.members[0].id}).expect(503);
-      expect(ownerRead.body).toMatchObject({error:"SQUARE_RATE_LIMITED",retryAfterSeconds:expect.any(Number)});
+      // The owner lookup shares the member's confirmed balance and the seller's back-off:
+      // it shows the balance, marks its own history pending, and does not call Square.
+      const ownerRead=await owner.post("/api/admin/integrations/square/production/loyalty/lookup").set("Origin",origin).send({memberId:f.members[0].id}).expect(200);
+      expect(ownerRead.body).toMatchObject({freshness:"cached",syncedAt:partial.body.syncedAt,account:{balance:420},
+        activityStatus:"temporarily_unavailable",dataStatus:"partial",retryAfterSeconds:expect.any(Number)});
       expect(Number(ownerRead.headers["retry-after"])).toBeGreaterThan(0);
       expect(squareReads()).toBe(before);
       expect((await squareState(f.tenant,"production")).status).toBe("connected");
@@ -818,8 +833,9 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
       const token=await eligibleMember();
       rateLimitPath="/v2/loyalty/rewards/search";rateLimitRetryAfter=null;
       const partial=await me(token).expect(200);
+      // History is not read during the back-off either; both sections say so instead of reporting none.
       expect(partial.body).toMatchObject({account:{balance:420},availableRewards:[],rewardHistory:[],rewardsStatus:"temporarily_unavailable",
-        activityStatus:"available",activity:[expect.objectContaining({id:"event-earn"})],dataStatus:"partial",retryAfterSeconds:30});
+        activityStatus:"temporarily_unavailable",activity:[],dataStatus:"partial",retryAfterSeconds:30});
     });
 
     it("reuses a fresh snapshot until a signed Square notification arrives",async()=>{
@@ -848,6 +864,172 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
       await me(token).expect(403);
     });
 
+    describe("shared balance reads under Square rate limits",{timeout:20000},()=>{
+      const callsTo=(path:string,method?:string)=>mockFetch.mock.calls.filter(([input,init])=>
+        new URL(String(input)).pathname===path&&(!method||(init?.method??"GET")===method)).length;
+      const searches=()=>callsTo("/v2/loyalty/accounts/search");
+      const ownerLookup=()=>owner.post("/api/admin/integrations/square/production/loyalty/lookup").set("Origin",origin).send({memberId:f.members[0].id});
+      const storedRows=async()=>(await pool.query("SELECT count(*)::int AS n FROM square_loyalty_snapshots")).rows[0].n;
+      const programEvent=(eventId:string)=>({merchant_id:merchant,event_id:eventId,type:"loyalty.program.updated",
+        created_at:new Date().toISOString(),data:{type:"loyalty_program",id:"synthetic-program"}});
+      // Simulates a second API instance: no process-local state, only the shared database.
+      const asOtherInstance=async()=>{clearSquareReadCachesForTests();resetSellerVerificationsForTests();await resetSquareRateLimitsForTests({localOnly:true});};
+
+      it("reads the balance with one account search and no follow-up account read",async()=>{
+        const token=await eligibleMember();
+        mockFetch.mockClear();
+        const first=await me(token).expect(200);
+        expect(first.body).toMatchObject({freshness:"live",account:{balance:420,lifetimePoints:800}});
+        expect(searches()).toBe(1);
+        expect(mockFetch.mock.calls.some(([input])=>new URL(String(input)).pathname==="/v2/loyalty/accounts/account-one")).toBe(false);
+        // The stored row holds no phone number in clear.
+        const row=(await pool.query("SELECT * FROM square_loyalty_snapshots")).rows[0];
+        expect(JSON.stringify(row)).not.toContain("5555550123");
+        expect(row).toMatchObject({balance:420,loyalty_account_id:"account-one",merchant_id:merchant});
+      });
+
+      it("serves simultaneous app and dashboard reads, on any instance, from one Square read",async()=>{
+        const token=await eligibleMember();
+        mockFetch.mockClear();searchDelayMs=300;
+        const [a,b,c,d,e]=await Promise.all([me(token),me(token),ownerLookup(),me(token),ownerLookup()]);
+        searchDelayMs=0;
+        for(const res of [a,b,c,d,e]){expect(res.status).toBe(200);expect(res.body.account.balance).toBe(420);}
+        expect(searches()).toBe(1);
+        expect([a,b,c,d,e].filter(res=>res.body.freshness==="live")).toHaveLength(1);
+        expect(new Set([a,b,c,d,e].map(res=>res.body.syncedAt)).size).toBe(1);
+        // Another instance reuses the shared confirmation instead of reading Square again.
+        await asOtherInstance();
+        const before=searches();
+        const elsewhere=await me(token).expect(200);
+        expect(elsewhere.body).toMatchObject({freshness:"cached",syncedAt:a.body.syncedAt,account:{balance:420}});
+        expect(searches()).toBe(before);
+      });
+
+      it("refreshes after earning and redemption notifications, and not for duplicates or other accounts",async()=>{
+        const token=await eligibleMember();
+        const first=await me(token).expect(200);
+        expect(first.body.freshness).toBe("live");
+        mockFetch.mockClear();
+        // Another member's activity at the same restaurant does not invalidate this balance.
+        await signedNotification(loyaltyEvent("other-account-earn",new Date().toISOString(),"ACCUMULATE_POINTS","account-two"),"production").expect(200);
+        expect((await me(token).expect(200)).body.freshness).toBe("cached");
+        expect(searches()).toBe(0);
+        // Earning.
+        await signedNotification(loyaltyEvent("earn-1",new Date().toISOString()),"production").expect(200);
+        squareBalance=445;
+        const earned=await me(token).expect(200);
+        expect(earned.body).toMatchObject({freshness:"live",account:{balance:445}});
+        expect(BigInt(earned.body.eventCursor)).toBeGreaterThan(BigInt(first.body.eventCursor));
+        expect(searches()).toBe(1);
+        // A duplicate delivery of the same notification changes nothing.
+        await signedNotification(loyaltyEvent("earn-1",new Date().toISOString()),"production").expect(200);
+        expect((await me(token).expect(200)).body).toMatchObject({freshness:"cached",account:{balance:445}});
+        expect(searches()).toBe(1);
+        // Redemption, delivered out of order (created before the earn), still invalidates.
+        await signedNotification(loyaltyEvent("redeem-1",new Date(Date.now()-3600_000).toISOString(),"REDEEM_REWARD"),"production").expect(200);
+        squareBalance=345;
+        const redeemed=await ownerLookup().expect(200);
+        expect(redeemed.body).toMatchObject({freshness:"live",account:{balance:345}});
+        expect(searches()).toBe(2);
+        // The app sees the dashboard's confirmation without another Square read.
+        expect((await me(token).expect(200)).body).toMatchObject({freshness:"cached",account:{balance:345},syncedAt:redeemed.body.syncedAt});
+        expect(searches()).toBe(2);
+        // Program changes invalidate every member's balance and the cached program details.
+        const catalogBefore=callsTo("/v2/catalog/object/pricing-1");
+        await signedNotification(programEvent("program-1"),"production").expect(200);
+        expect((await me(token).expect(200)).body.freshness).toBe("live");
+        expect(searches()).toBe(3);
+        expect(callsTo("/v2/catalog/object/pricing-1")).toBe(catalogBefore+1);
+      });
+
+      it("coalesces a burst of notifications into spaced refreshes",async()=>{
+        const token=await eligibleMember();
+        await me(token).expect(200);
+        mockFetch.mockClear();
+        for(const id of ["burst-1","burst-2","burst-3","burst-4"])
+          await signedNotification(loyaltyEvent(id,new Date().toISOString()),"production").expect(200);
+        squareBalance=520;
+        const started=Date.now();
+        const reads=await Promise.all([me(token),me(token),ownerLookup(),me(token)]);
+        for(const res of reads){expect(res.status).toBe(200);expect(res.body.account.balance).toBe(520);}
+        expect(searches()).toBe(1);
+        // The refresh waited out the 2-second spacing since the previous confirmation.
+        expect(Date.now()-started).toBeLessThan(8000);
+      });
+
+      it("recovers from a short Square rate limit with one bounded retry",async()=>{
+        const token=await eligibleMember();
+        mockFetch.mockClear();
+        rateLimitPath="/v2/loyalty/accounts/search";rateLimitRetryAfter="1";rateLimitOnce=true;
+        const read=await me(token).expect(200);
+        expect(read.body).toMatchObject({freshness:"live",account:{balance:420}});
+        expect(searches()).toBe(2);
+      });
+
+      it("shares a longer back-off across instances, serves the confirmed balance as stale, then recovers",async()=>{
+        const token=await eligibleMember();
+        const first=await me(token).expect(200);
+        await signedNotification(loyaltyEvent("throttled-earn",new Date().toISOString()),"production").expect(200);
+        squareBalance=470;rateLimitPath="/v2/loyalty/accounts/search";rateLimitRetryAfter="20";
+        await new Promise(r=>setTimeout(r,2100));
+        mockFetch.mockClear();
+        const stale=await me(token).expect(200);
+        expect(stale.headers["retry-after"]).toBe("20");
+        expect(stale.body).toMatchObject({freshness:"stale",account:{balance:420},syncedAt:first.body.syncedAt,
+          eventCursor:first.body.eventCursor,retryAfterSeconds:20});
+        expect(searches()).toBe(1);
+        // History is not requested while the back-off lasts.
+        expect(callsTo("/v2/loyalty/events/search")+callsTo("/v2/loyalty/rewards/search")).toBe(0);
+        // Another instance honors the shared back-off: no Square call, same honest stale balance.
+        await asOtherInstance();
+        const owners=await ownerLookup().expect(200);
+        expect(owners.body).toMatchObject({freshness:"stale",account:{balance:420},syncedAt:first.body.syncedAt});
+        expect(Number(owners.headers["retry-after"])).toBeGreaterThan(0);
+        expect(mockFetch.mock.calls.length).toBe(1);
+        // A phone with no confirmed balance gets an explicit rate-limit error, never a number.
+        await pool.query("UPDATE square_loyalty_snapshots SET confirmed_at=now()-interval '16 minutes'");
+        const limited=await me(token).expect(503);
+        expect(limited.body).toMatchObject({error:"SQUARE_RATE_LIMITED",retryAfterSeconds:expect.any(Number)});
+        expect(JSON.stringify(limited.body)).not.toContain("420");
+        expect(mockFetch.mock.calls.length).toBe(1);
+        // When the back-off ends, the next read confirms the new balance.
+        rateLimitPath="";
+        await pool.query("UPDATE square_rate_limits SET until=now()-interval '1 second'");
+        await resetSquareRateLimitsForTests({localOnly:true});
+        expect((await me(token).expect(200)).body).toMatchObject({freshness:"live",account:{balance:470}});
+      });
+
+      it("stops serving stored balances when the connection is revoked or disconnected",async()=>{
+        const token=await eligibleMember();
+        await me(token).expect(200);
+        await ownerLookup().expect(200);
+        expect(await storedRows()).toBe(1);
+        // Square reports the token revoked during a refresh: rows are dropped and nothing stale is served.
+        await signedNotification(loyaltyEvent("revoked-earn",new Date().toISOString()),"production").expect(200);
+        failPath="/v2/loyalty/accounts/search";failStatus=401;
+        await new Promise(r=>setTimeout(r,2100));
+        const revoked=await me(token);
+        expect(revoked.status).toBeGreaterThanOrEqual(500);
+        expect(revoked.body).not.toHaveProperty("account");
+        expect(await storedRows()).toBe(0);
+        failPath="";
+        // A fresh read stores a new row; disconnecting removes it and blocks reads without calling Square.
+        resetSellerVerificationsForTests();
+        await me(token).expect(200);
+        expect(await storedRows()).toBe(1);
+        const state=await squareState(f.tenant,"production");
+        await disconnectSquare(f.tenant,"production",state.generation);
+        expect(await storedRows()).toBe(0);
+        mockFetch.mockClear();
+        const after=await me(token);
+        expect(after.status).not.toBe(200);
+        expect(after.body).not.toHaveProperty("account");
+        const ownerAfter=await ownerLookup();
+        expect(ownerAfter.status).not.toBe(200);
+        expect(searches()).toBe(0);
+      });
+    });
+
     it("serves the last confirmed snapshot as stale, or a rate-limit error, when the account read is rate-limited",async()=>{
       const token=await eligibleMember();
       const first=await me(token).expect(200);
@@ -856,7 +1038,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
       const stale=await me(token).expect(200);
       expect(stale.headers["retry-after"]).toBe("20");
       expect(stale.body).toMatchObject({freshness:"stale",retryAfterSeconds:20,account:{balance:420},syncedAt:first.body.syncedAt,eventCursor:first.body.eventCursor});
-      clearMemberSnapshotCacheForTests();
+      await clearMemberSnapshotCacheForTests();
       const limited=await me(token).expect(503);
       expect(limited.headers["retry-after"]).toMatch(/^\d+$/);
       expect(limited.body).toMatchObject({error:"SQUARE_RATE_LIMITED",retryAfterSeconds:expect.any(Number),accountMatch:null,eligibility:{status:"eligible"}});
@@ -885,7 +1067,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
           tokens.push(await memberToken(f.members[i].id));
         }
         await owner.put(pilotRoute).set("Origin",origin).send({enabled:true}).expect(200);
-        resetSellerVerificationsForTests();clearMemberSnapshotCacheForTests();mockFetch.mockClear();
+        resetSellerVerificationsForTests();await clearMemberSnapshotCacheForTests();mockFetch.mockClear();
         return tokens;
       }
 
@@ -893,7 +1075,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
         const [kevinLike,newcomer]=await testers(0,1);
         await me(kevinLike).expect(200);
         expect(statusChecks()).toBe(1);
-        clearMemberSnapshotCacheForTests();
+        await clearMemberSnapshotCacheForTests();
         await me(kevinLike).expect(200);
         expect((await request(app).post("/api/me/square-loyalty/enrollment").set("Authorization",`Bearer ${newcomer}`)
           .send({confirmEnrollment:true}).expect(200)).body.status).toBe("created");
@@ -901,7 +1083,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
         // Expired after the TTL: the next read verifies again.
         const realNow=Date.now;
         const spy=vi.spyOn(Date,"now").mockImplementation(()=>realNow()+SELLER_VERIFICATION_TTL_MS+1000);
-        try{clearMemberSnapshotCacheForTests();await me(kevinLike).expect(200);}finally{spy.mockRestore();}
+        try{await clearMemberSnapshotCacheForTests();await me(kevinLike).expect(200);}finally{spy.mockRestore();}
         expect(statusChecks()).toBe(2);
         // Eligibility is still enforced on every request despite a recent verification.
         await owner.delete(pilotRoute+"/testers/"+f.members[0].id).set("Origin",origin).expect(200);
@@ -923,15 +1105,15 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
         const [kevinLike]=await testers(0);
         await me(kevinLike).expect(200);
         // Square revokes the token: the read fails and the verification is discarded.
-        failPath="/v2/loyalty/accounts/search";failStatus=401;clearMemberSnapshotCacheForTests();
+        failPath="/v2/loyalty/accounts/search";failStatus=401;await clearMemberSnapshotCacheForTests();
         expect((await me(kevinLike).expect(503)).body).toMatchObject({error:"SQUARE_LOYALTY_UNAVAILABLE",temporary:false});
-        failPath="";clearMemberSnapshotCacheForTests();
+        failPath="";await clearMemberSnapshotCacheForTests();
         const oldChannel=(await me(kevinLike).expect(200)).body.channelToken;
         expect(statusChecks()).toBe(2);
         // Owner reconnects another merchant: the old verification can never be reused for it.
         merchant="merchant-replacement";await readyProduction();
         const before=statusChecks();
-        clearMemberSnapshotCacheForTests();
+        await clearMemberSnapshotCacheForTests();
         const swapped=await me(kevinLike);
         expect(statusChecks()).toBe(before+1);
         expect(swapped.status).toBe(200);
@@ -972,10 +1154,10 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
         expect(search).toBeGreaterThan(-1);
         expect(firstPromotion).toBeGreaterThan(search);
         // A rate-limited lookup makes no further Square calls for that read.
-        rateLimitPath="/v2/loyalty/accounts/search";clearMemberSnapshotCacheForTests();mockFetch.mockClear();
+        rateLimitPath="/v2/loyalty/accounts/search";await clearMemberSnapshotCacheForTests();mockFetch.mockClear();
         await me(kevinLike).expect(503);
         expect(paths().some(p=>p.endsWith("/promotions"))).toBe(false);
-        rateLimitPath="";resetSquareRateLimitsForTests();
+        rateLimitPath="";await resetSquareRateLimitsForTests();
       });
 
       it("treats a Square 503 as a temporary service failure, not a rate limit, and logs safe response facts",async()=>{
@@ -997,18 +1179,18 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
           expect(logged.some(l=>l.includes('"reason":"rate_limited"'))).toBe(false);
           for(const line of logged)expect(line).not.toMatch(/DO_NOT_EXPOSE|555555|synthetic-access|Bearer/);
           // No rate-limit backoff was started: the next read reaches Square and succeeds.
-          unavailablePath="";clearMemberSnapshotCacheForTests();mockFetch.mockClear();
+          unavailablePath="";await clearMemberSnapshotCacheForTests();mockFetch.mockClear();
           await me(kevinLike).expect(200);
           expect(mockFetch.mock.calls.length).toBeGreaterThan(0);
           // A genuine 429 records its status, Square's code and the Retry-After header.
-          rateLimitPath="/v2/loyalty/accounts/search";clearMemberSnapshotCacheForTests();warn.mockClear();
+          rateLimitPath="/v2/loyalty/accounts/search";await clearMemberSnapshotCacheForTests();warn.mockClear();
           await me(kevinLike).expect(503);
           const limited=warn.mock.calls.map(c=>JSON.stringify(c)).find(l=>l.includes("Square rate limited a call"));
           expect(limited).toContain('"httpStatus":429');
           expect(limited).toContain('"errorCodes":["RATE_LIMITED"]');
           expect(limited).toContain('"retryAfterHeader":true');
           expect(limited).not.toMatch(/DO_NOT_EXPOSE/);
-        }finally{warn.mockRestore();rateLimitPath="";resetSquareRateLimitsForTests();}
+        }finally{warn.mockRestore();rateLimitPath="";await resetSquareRateLimitsForTests();}
       });
 
       it("reports Square rate limits as temporary, honors Retry-After and logs only the operation category",async()=>{
@@ -1038,7 +1220,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
             expect(line).not.toMatch(/555555|synthetic-access|Bearer/);
           }
         }finally{warn.mockRestore();}
-        resetSquareRateLimitsForTests();
+        await resetSquareRateLimitsForTests();
         await me(kevinLike).expect(200);
       });
     });
@@ -1154,7 +1336,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
         rateLimitPath="/v2/loyalty/accounts/search";
         const limited=await enroll(token).expect(503);
         expect(limited.body).toMatchObject({error:"SQUARE_RATE_LIMITED",retryAfterSeconds:12});
-        rateLimitPath="";resetSquareRateLimitsForTests();
+        rateLimitPath="";await resetSquareRateLimitsForTests();
         const zero=await listed(0);ambiguousPhone=true;
         expect((await enroll(zero.token).expect(409)).body).toMatchObject({error:"SQUARE_ACCOUNT_AMBIGUOUS",accountMatch:"ambiguous"});
         ambiguousPhone=false;

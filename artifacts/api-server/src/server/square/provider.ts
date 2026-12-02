@@ -1,5 +1,6 @@
 import {createCipheriv,createDecipheriv,createHash,randomBytes} from "node:crypto";
 import {z} from "zod";
+import {pool} from "@workspace/db";
 import {logger} from "../../lib/logger";
 
 export const environmentSchema=z.enum(["sandbox","production"]);
@@ -37,8 +38,8 @@ export function squareOperationCategory(path:string,method:"GET"|"POST"):SquareO
 /*
  * Square rate limits are per seller authorization. After a 429 every caller using
  * the same access token waits for Square's Retry-After (or a conservative default)
- * instead of issuing more reads. Process-local by design; each instance backs off
- * on its own first 429.
+ * instead of issuing more reads. The back-off is also stored in square_rate_limits
+ * so every API instance honors it, not only the one that received the 429.
  */
 export const SQUARE_DEFAULT_RETRY_AFTER_SECONDS=30;
 const SQUARE_MAX_RETRY_AFTER_SECONDS=300;
@@ -51,7 +52,37 @@ export function parseRetryAfter(value:string|null|undefined,now=Date.now()):numb
   }
   return SQUARE_DEFAULT_RETRY_AFTER_SECONDS;
 }
-export function resetSquareRateLimitsForTests(){rateLimitedUntil.clear();}
+/** `localOnly` simulates another API instance that has not seen this instance's 429. */
+export async function resetSquareRateLimitsForTests(options:{localOnly?:boolean}={}){
+  rateLimitedUntil.clear();
+  if(!options.localOnly)await pool.query("DELETE FROM square_rate_limits").catch(()=>undefined);
+}
+/*
+ * The back-off is shared across API instances through square_rate_limits, keyed
+ * the same way as the local map (environment + one-way token digest). Storage
+ * problems never block a Square call; the local back-off still applies.
+ */
+async function sharedCooldownUntil(key:string):Promise<number|undefined>{
+  try{
+    const row=(await pool.query("SELECT until FROM square_rate_limits WHERE authorization_key=$1 AND until>now()",[key])).rows[0];
+    return row?new Date(row.until).getTime():undefined;
+  }catch{return undefined;}
+}
+async function shareCooldown(key:string,environment:SquareEnvironment,until:number){
+  await pool.query(`INSERT INTO square_rate_limits(authorization_key,environment,until,updated_at) VALUES($1,$2,$3,now())
+    ON CONFLICT(authorization_key) DO UPDATE SET until=GREATEST(square_rate_limits.until,EXCLUDED.until),updated_at=now()`,
+    [key,environment,new Date(until)]).catch(()=>undefined);
+}
+/** Seconds left on this authorization's Square back-off (local or from another instance), or 0. */
+export async function squareCooldownSeconds(c:SquareConfig,token:string):Promise<number>{
+  const key=cooldownKey(c,token)!;
+  let until=rateLimitedUntil.get(key);
+  if(until===undefined||until<=Date.now()){
+    until=await sharedCooldownUntil(key);
+    if(until!==undefined)rateLimitedUntil.set(key,until);
+  }
+  return until!==undefined&&until>Date.now()?Math.max(1,Math.ceil((until-Date.now())/1000)):0;
+}
 export function configuration(environment:SquareEnvironment){
   const prefix=`TENVO_SQUARE_${environment.toUpperCase()}`;
   const names={appId:`${prefix}_APPLICATION_ID`,secret:`${prefix}_APPLICATION_SECRET`,key:`${prefix}_TOKEN_ENCRYPTION_KEY`,redirectUri:`${prefix}_REDIRECT_URI`,dashboard:"TENVO_SQUARE_DASHBOARD_URL"};
@@ -92,9 +123,12 @@ export async function squareJson(c:SquareConfig,path:string,token:string|undefin
   const method=body===undefined?"GET":"POST";
   const category=squareOperationCategory(path,method);
   const key=cooldownKey(c,token);
-  const until=key?rateLimitedUntil.get(key):undefined;
-  if(key&&until!==undefined){
-    if(until>Date.now())throw new SquareError("rate_limited",Math.max(1,Math.ceil((until-Date.now())/1000)),category);
+  if(key){
+    // App-credential (OAuth) back-offs stay local; seller-token back-offs are shared.
+    const until=clientAuth?rateLimitedUntil.get(key):undefined;
+    const remaining=clientAuth?(until!==undefined&&until>Date.now()?Math.max(1,Math.ceil((until-Date.now())/1000)):0)
+      :await squareCooldownSeconds(c,token!);
+    if(remaining>0)throw new SquareError("rate_limited",remaining,category);
     rateLimitedUntil.delete(key);
   }
   const fail=(reason:SquareError["reason"],retryAfter:number|null=null)=>{
@@ -115,8 +149,10 @@ export async function squareJson(c:SquareConfig,path:string,token:string|undefin
     if(response.status===429||codes.includes("RATE_LIMITED")){
       const retryAfter=parseRetryAfter(response.headers.get("retry-after"));
       if(key){
-        rateLimitedUntil.set(key,Date.now()+retryAfter*1000);
+        const until=Date.now()+retryAfter*1000;
+        rateLimitedUntil.set(key,until);
         if(rateLimitedUntil.size>1000)rateLimitedUntil.delete(rateLimitedUntil.keys().next().value!);
+        if(!clientAuth)await shareCooldown(key,c.environment,until);
       }
       logger.warn({operation:"square_provider_call",environment:c.environment,category,reason:"rate_limited",
         retryAfterSeconds:retryAfter,...outcome},"Square rate limited a call; backing off for this seller authorization");

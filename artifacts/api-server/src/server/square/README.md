@@ -156,7 +156,8 @@ duplicate notifications receive 2xx to stop retries. Event IDs are unique within
 environment. Stored data is limited to tenant/environment/merchant, event ID/type/time,
 scope and (when present) Square Loyalty account ID. Raw webhook payloads, phone numbers,
 balances and point deltas are not stored. A successful delivery is a cache invalidation
-only: owners and members always re-read current account balance and history from Square.
+only: the next owner or member read after it confirms the balance with Square again
+(shared balance store, `square_loyalty_snapshots`; see `balance-store.ts`).
 Delayed or duplicated webhooks cannot add/subtract points or overwrite a balance.
 
 `webhook.status=receiving` means a signed event from a connected seller was durably saved;

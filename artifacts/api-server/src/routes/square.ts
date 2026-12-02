@@ -11,7 +11,6 @@ import {addPilotTester,PilotError,pilotState,removePilotTester,setPilotEnabled} 
 import {phoneDigest} from "../server/square/enrollment";
 import {
   createSquareLoyaltyChannelToken,
-  latestSquareWebhookCursor,
   streamSquareLoyaltyUpdates,
   readSquareLoyaltyChannelToken,
 } from "../server/square/webhooks";
@@ -176,13 +175,14 @@ router.post(base+"/loyalty/lookup",async(req:TenantRequest,res)=>{
   if(!phone){res.status(409).json({error:"VERIFIED_PHONE_REQUIRED",message:"Verify this member's North American phone number before reading Square loyalty."});return;}
   try{
     const environment=env(req),tenantId=req.tenantId!,ownerId=req.session.staffUserId!;
-    const eventCursor=await latestSquareWebhookCursor(tenantId,environment);
     const result=await readSquareLoyaltyDashboard(tenantId,environment,phone);
     const {loyaltyAccountId,seller,...snapshot}=result;
+    if(snapshot.retryAfterSeconds!==null&&(snapshot.freshness==="stale"||snapshot.dataStatus==="partial"))
+      res.setHeader("Retry-After",String(snapshot.retryAfterSeconds));
     // Bind the owner channel to the seller the account was read from.
     const channelToken=createSquareLoyaltyChannelToken(tenantId,environment,loyaltyAccountId,{type:"owner",id:ownerId},
       {merchantId:seller.merchantId,programId:seller.programId,phoneDigest:phoneDigest(tenantId,phone)});
-    res.json({...snapshot,eventCursor,channelToken});
+    res.json({...snapshot,channelToken});
   }
   catch(e){failure(req,res,e);}
 });

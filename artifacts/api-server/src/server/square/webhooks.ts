@@ -221,6 +221,56 @@ export async function latestSquareWebhookCursor(tenantId: string, environment: S
   }
 }
 
+async function cursorQuery(sql: string, params: unknown[]): Promise<bigint> {
+  try {
+    const result = await pool.query(sql, params);
+    return BigInt(result.rows[0]?.cursor ?? "0");
+  } catch (error) {
+    if ((error as { code?: string })?.code === "42P01") return 0n;
+    throw error;
+  }
+}
+
+/** Newest notification row id for one restaurant's connected merchant (any scope). */
+export function merchantWebhookCursor(tenantId: string, environment: SquareEnvironment, merchantId: string) {
+  return cursorQuery(
+    `SELECT COALESCE(max(id),0)::text AS cursor FROM square_webhook_events
+      WHERE tenant_id=$1 AND environment=$2 AND merchant_id=$3`,
+    [tenantId, environment, merchantId],
+  );
+}
+
+/**
+ * Newest notification row id that can change one loyalty account: its own
+ * account/event notifications plus program- and restaurant-wide ones, from the
+ * same merchant only. Row ids follow arrival order, so a late or out-of-order
+ * notification still moves the cursor; a duplicate delivery inserts no row.
+ */
+export function accountWebhookCursor(
+  tenantId: string,
+  environment: SquareEnvironment,
+  merchantId: string,
+  loyaltyAccountId: string,
+  upTo?: bigint,
+) {
+  return cursorQuery(
+    `SELECT COALESCE(max(id),0)::text AS cursor FROM square_webhook_events
+      WHERE tenant_id=$1 AND environment=$2 AND merchant_id=$3
+        AND (loyalty_account_id=$4 OR scope IN ('program','tenant'))
+        AND ($5::bigint IS NULL OR id<=$5::bigint)`,
+    [tenantId, environment, merchantId, loyaltyAccountId, upTo === undefined ? null : upTo.toString()],
+  );
+}
+
+/** Newest program- or restaurant-scope notification row id for one merchant. */
+export function programWebhookCursor(tenantId: string, environment: SquareEnvironment, merchantId: string) {
+  return cursorQuery(
+    `SELECT COALESCE(max(id),0)::text AS cursor FROM square_webhook_events
+      WHERE tenant_id=$1 AND environment=$2 AND merchant_id=$3 AND scope IN ('program','tenant')`,
+    [tenantId, environment, merchantId],
+  );
+}
+
 export async function readSquareLoyaltyUpdates(
   tenantId: string,
   environment: SquareEnvironment,

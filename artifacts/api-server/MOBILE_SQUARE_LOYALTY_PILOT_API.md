@@ -74,9 +74,9 @@ type SquareLoyaltySnapshot = {
   };
   program: {
     id: string;
-    status: "available" | "inactive";
+    status: "available" | "inactive" | null; // null only when detailsStatus is "temporarily_unavailable"
     locationIds: string[];
-    selectedLocations: { id: string; name: string }[];
+    selectedLocations: { id: string; name: string | null }[]; // name null only when detailsStatus is "temporarily_unavailable"
     accrualRules: {
       accrualType: "SPEND" | "VISIT" | "ITEM_VARIATION" | "CATEGORY" | null;
       points: number | null;
@@ -118,6 +118,11 @@ type SquareLoyaltySnapshot = {
     promotionsStatus: "available" | "permission_missing" | "temporarily_unavailable";
     terminology: { one: string | null; other: string | null } | null;
     expirationPolicy: string | null;
+    // Added (non-breaking). "stale": program details from an earlier read are shown while
+    // Square is busy. "temporarily_unavailable": rules, tiers and promotions are empty and
+    // mean "unknown", not "none"; status/terminology/expirationPolicy are null.
+    detailsStatus: "available" | "stale" | "temporarily_unavailable";
+    detailsSyncedAt: string | null; // ISO time program details were read from Square
   };
   rewardsStatus: SectionStatus;     // when "temporarily_unavailable", the two arrays below are empty and mean "unknown", not "none"
   availableRewards: Reward[];       // rewardHistory filtered to status "ISSUED"
@@ -132,7 +137,8 @@ type SquareLoyaltySnapshot = {
     orderId: string | null;
   }[];                              // newest first, max 30, selected location only
   activityHasMore: boolean;         // always false when activityStatus is "temporarily_unavailable"
-  eventCursor: string;              // digits; pass as `after` to the stream
+  eventCursor: string;              // digits; pass as `after` to the stream. When stale, it is the cursor
+                                    // of the stored balance, so the stream replays notifications since then
   channelToken: string;             // opaque, bound to this member, valid 1 hour
   guidance: Guidance;
   eligibility: Eligibility;
@@ -145,7 +151,9 @@ Not returned to members: Square customer name/ID, loyalty account ID, purchases,
 
 ### Display rules
 - Always show `account.balance` from a `200`. Show "updated <syncedAt>" when
-  `freshness` is `"stale"`.
+  `freshness` is `"stale"`; do not label a stale balance as current.
+- If `program.detailsStatus` is `"temporarily_unavailable"`, show "Reward details
+  temporarily unavailable" rather than "No rewards available".
 - If `activityStatus` or `rewardsStatus` is `"temporarily_unavailable"`, show
   "History temporarily unavailable" (or "Rewards temporarily unavailable") rather
   than an empty-state such as "No activity" or "No rewards". Never compute or
@@ -154,13 +162,30 @@ Not returned to members: Square customer name/ID, loyalty account ID, purchases,
   after a partial, stale or `SQUARE_RATE_LIMITED` response.
 
 ### Server read behavior
-- A snapshot is reused for the same member for up to 30 seconds (`freshness: "cached"`)
-  while no new signed Square notification has arrived for the restaurant; any new
-  notification makes the next request read Square again.
-- Concurrent requests for the same member share one Square read.
-- After Square returns 429, the server stops calling Square for that seller until
-  Square's `Retry-After` (default 30 s, capped at 300 s) has passed.
-- Eligibility is checked on every request before any cached data is returned.
+- The balance comes from one Square account search. It is stored once for all API
+  instances and shared by the member app and the owner dashboard, keyed by
+  environment, restaurant, merchant, authorization, program and a keyed digest of
+  the verified phone (no phone number is stored in clear).
+- A stored balance is returned as `freshness: "cached"` for up to 30 seconds, and
+  only while no newer signed Square notification has arrived for that loyalty
+  account, the program or the restaurant. Notifications for other members do not
+  invalidate it; duplicate deliveries change nothing.
+- Only one request at a time (on any instance) reads Square for the same member;
+  concurrent requests wait up to 6 seconds and reuse that result. Refreshes for one
+  member are at least 2 seconds apart, so a burst of notifications causes one read.
+- If Square asks for a wait of 3 seconds or less, the server retries once. Longer
+  rate limits are shared by all instances: no instance calls Square for that seller
+  until Square's `Retry-After` (default 30 s, capped at 300 s) has passed.
+- History, rewards and program details are read only after the balance, one call at
+  a time, and never while the balance is stale. They cannot delay or replace the
+  balance; if missing they are marked `temporarily_unavailable` (or `stale` for
+  program details) and the response is `dataStatus: "partial"`.
+- Program details are reused for up to 10 minutes per instance unless a program or
+  restaurant notification arrives. History and rewards are reused for up to 30
+  seconds per instance for the same balance confirmation.
+- Eligibility and the stored Square connection are checked on every request before
+  any stored data is returned. Disconnecting, reconnecting or a revoked authorization
+  deletes the stored balances for the restaurant.
 - A successful seller verification with Square is reused for up to 60 seconds for the
   same restaurant, merchant, environment and exact authorization; reconnects,
   disconnects, refreshes and any authorization failure end that reuse immediately.

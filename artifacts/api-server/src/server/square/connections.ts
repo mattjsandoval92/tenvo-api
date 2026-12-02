@@ -3,6 +3,15 @@ import {pool,type PoolClient} from "@workspace/db";
 import {logger} from "../../lib/logger";
 import {configuration,configured,decrypt,encrypt,exchange,forgetSellerVerifications,renew,snapshot,squareJson,SquareError,SQUARE_SCOPES,type SquareEnvironment} from "./provider";
 import {squareWebhookStatus} from "./webhooks";
+import {forgetBalanceSnapshots} from "./balance-store";
+import {forgetSquareReadCaches} from "./read-cache";
+
+/** A reconnect, refresh or disconnect ends every reuse of earlier Square reads for the restaurant. */
+async function forgetSquareReads(environment:SquareEnvironment,tenant:string){
+  forgetSellerVerifications(environment,tenant);
+  forgetSquareReadCaches(environment,tenant);
+  await forgetBalanceSnapshots(environment,tenant).catch(()=>undefined);
+}
 
 const hash=(value:string)=>createHash("sha256").update(value).digest("hex");
 type Row=Record<string,any>;
@@ -88,7 +97,7 @@ export async function completeSquare(tenant:string,owner:string,environment:Squa
         encrypt(tokens.refresh_token,c,tenant,tokens.merchant_id,"refresh"),tokens.expires_at]);
     await persistSnapshot(client,tenant,environment,data,row.merchant_id===tokens.merchant_id?row.selected_location_ids:[]);
   });
-  forgetSellerVerifications(environment,tenant);
+  await forgetSquareReads(environment,tenant);
 }
 export async function refreshSquare(tenant:string,environment:SquareEnvironment){
   const c=configured(environment);
@@ -151,7 +160,7 @@ export async function disconnectSquare(tenant:string,environment:SquareEnvironme
       last_error=NULL,last_checked_at=now(),updated_at=now() WHERE tenant_id=$1 AND environment=$2`,[tenant,environment]);
     await client.query("DELETE FROM square_oauth_states WHERE tenant_id=$1 AND environment=$2",[tenant,environment]);
   });
-  forgetSellerVerifications(environment,tenant);
+  await forgetSquareReads(environment,tenant);
   return squareState(tenant,environment);
 }
 let renewing=false;

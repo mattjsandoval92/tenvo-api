@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { pool, type PoolClient } from "@workspace/db";
 import { normalizeMemberPhone } from "../member-auth";
 import { confirmLoyaltyAccount, connectedSeller, searchLoyaltyAccountsByPhone } from "./loyalty";
-import { forgetMemberSnapshots } from "./member-snapshot-cache";
+import { forgetPhoneBalanceSnapshots } from "./balance-store";
 import { PILOT_ENVIRONMENT, pilotSellerBinding } from "./pilot";
 import { squareJson, SquareError } from "./provider";
 
@@ -248,7 +248,7 @@ export async function enrollMemberInSquareLoyalty(tenantId: string, memberId: st
   } finally {
     for (const key of held.reverse()) await unlock(client, key).catch(() => undefined);
     client.release();
-    forgetMemberSnapshots(environment, tenantId, memberId);
+    await forgetPhoneBalanceSnapshots(environment, tenantId, phone).catch(() => undefined);
   }
 }
 

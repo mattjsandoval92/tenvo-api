@@ -2,7 +2,6 @@ import { Router, type Response } from "express";
 import { requireMember, type AuthenticatedMemberRequest } from "../middlewares/auth";
 import { SquareError, type SquareEnvironment } from "../server/square/provider";
 import { readSquareLoyaltyDashboard } from "../server/square/loyalty";
-import { memberSnapshotKey, readMemberSnapshot } from "../server/square/member-snapshot-cache";
 import { normalizeMemberPhone } from "../server/member-auth";
 import { memberPilotEligibility, memberStillInPilot, pilotSellerBinding, type PilotEligibility } from "../server/square/pilot";
 import {
@@ -13,7 +12,6 @@ import {
 } from "../server/square/enrollment";
 import {
   createSquareLoyaltyChannelToken,
-  latestSquareWebhookCursor,
   readSquareLoyaltyChannelToken,
   streamSquareLoyaltyUpdates,
 } from "../server/square/webhooks";
@@ -113,15 +111,10 @@ router.get("/me/square-loyalty", requireMember, async (req, res): Promise<void> 
     if (!phone) throw new SquareError("invalid_selection");
     const seller = await pilotSellerBinding(tenantId);
     if (!seller) throw new SquareError("authorization");
-    const latestCursor = await latestSquareWebhookCursor(tenantId, environment);
-    const read = await readMemberSnapshot(
-      memberSnapshotKey(environment, tenantId, member.memberId, seller, phone),
-      latestCursor,
-      () => readSquareLoyaltyDashboard(tenantId, environment, phone, { audience: "member", seller }),
-    );
+    const result = await readSquareLoyaltyDashboard(tenantId, environment, phone, { audience: "member", seller });
     const {
       loyaltyAccountId, seller: readFrom, customer: _customer, purchases: _purchases, notes: _notes, ...snapshot
-    } = read.snapshot;
+    } = result;
     // Defense in depth: never serve a snapshot read from another seller binding.
     if (readFrom.merchantId !== seller.merchantId || readFrom.generation !== seller.generation)
       throw new SquareError("authorization");
@@ -132,16 +125,12 @@ router.get("/me/square-loyalty", requireMember, async (req, res): Promise<void> 
       { type: "member", id: member.memberId },
       { merchantId: readFrom.merchantId, programId: readFrom.programId, phoneDigest: phoneDigest(tenantId, phone) },
     );
-    const retryAfterSeconds = read.freshness === "stale" ? read.staleRetryAfterSeconds : snapshot.retryAfterSeconds;
-    if (retryAfterSeconds !== null && (read.freshness === "stale" || snapshot.dataStatus === "partial"))
-      res.setHeader("Retry-After", String(retryAfterSeconds));
+    if (snapshot.retryAfterSeconds !== null && (snapshot.freshness === "stale" || snapshot.dataStatus === "partial"))
+      res.setHeader("Retry-After", String(snapshot.retryAfterSeconds));
     res.json({
       ...snapshot,
       environment,
-      freshness: read.freshness,
-      retryAfterSeconds,
       // A stale snapshot keeps its own cursor so the stream replays newer changes.
-      eventCursor: read.cursor,
       channelToken,
       guidance: eligibility.guidance,
       eligibility,

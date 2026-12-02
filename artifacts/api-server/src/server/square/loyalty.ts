@@ -1,6 +1,9 @@
 import { pool } from "@workspace/db";
 import { normalizeMemberPhone } from "../member-auth";
 import { configured, decrypt, squareJson, verifiedSeller, SquareError, SQUARE_DEFAULT_RETRY_AFTER_SECONDS, type SquareConfig, type SquareEnvironment } from "./provider";
+import { readConfirmedBalance, type ConfirmedBalance } from "./balance-store";
+import { VersionedCache } from "./read-cache";
+import { programWebhookCursor } from "./webhooks";
 
 type ProviderRow = Record<string, any>;
 
@@ -301,92 +304,213 @@ function activityDto(event: ProviderRow) {
   };
 }
 
-export async function readSquareLoyaltyDashboard(
-  tenantId: string,
-  environment: SquareEnvironment,
-  rawPhone: string,
-  options: { audience?: SquareReadAudience; seller?: SquareSellerBinding } = {},
-) {
-  const audience = options.audience ?? "owner";
-  const phone = normalizeMemberPhone(rawPhone);
-  if (!phone) throw new SquareError("invalid_selection");
 
-  const { config, token, permissions, selectedLocationIds, verified, programId, merchantId, generation } =
-    await connectedSeller(tenantId, environment, options.seller);
+/** Runs `work` over `items` with at most `limit` Square calls in flight. */
+async function mapLimit<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await work(items[index]);
+    }
+  }));
+  return results;
+}
+
+const isTransient = (error: unknown) =>
+  error instanceof SquareError && (error.reason === "rate_limited" || error.reason === "provider");
+const retryHint = (error: unknown) =>
+  error instanceof SquareError && error.reason === "rate_limited" ? error.retryAfterSeconds : null;
+
+export const PROGRAM_DETAILS_TTL_MS = 10 * 60_000;
+export const ACCOUNT_DETAILS_TTL_MS = 30_000;
+const ACCOUNT_ORDER_LIMIT = 5;
+
+type ProgramDetails = {
+  program: Record<string, any>;
+  locationNames: [string, string][];
+  syncedAt: string;
+  degraded: boolean;
+  retryAfterSeconds: number | null;
+};
+const programCache = new VersionedCache<ProgramDetails>(100);
+
+/**
+ * Program configuration (rules, reward tiers and definitions, promotions,
+ * location names). Shared by every member of the seller and reused for up to
+ * 10 minutes, or until a program- or restaurant-scope notification arrives.
+ */
+async function loadProgramDetails(tenantId: string, environment: SquareEnvironment, core: ConfirmedBalance): Promise<ProgramDetails> {
+  const { config, token, permissions, selectedLocationIds, verified, programId } =
+    await connectedSeller(tenantId, environment, { merchantId: core.seller.merchantId, generation: core.seller.generation });
+  if (programId !== core.seller.programId) throw new SquareError("program_unavailable");
   const tierRows = verified.loyalty.rewardTiers as ProviderRow[];
   const accrualRules = verified.loyalty.accrualRules as ProviderRow[];
+  const targetIdFor = (rule: ProviderRow) => rule.accrualType === "ITEM_VARIATION" ? rule.itemVariationData?.itemVariationId
+    : rule.accrualType === "CATEGORY" ? rule.categoryData?.categoryId : null;
   const accrualTargetIds = [...new Set(accrualRules.flatMap((rule) => {
-    const id = rule.accrualType === "ITEM_VARIATION" ? rule.itemVariationData?.itemVariationId
-      : rule.accrualType === "CATEGORY" ? rule.categoryData?.categoryId : null;
+    const id = targetIdFor(rule);
     return typeof id === "string" ? [id] : [];
   }))];
   const accrualTargetNames = permissions.includes("ITEMS_READ")
-    ? new Map(await Promise.all(accrualTargetIds.map(async (id) => [id, await readAccrualTargetName(config, token, id)] as const)))
+    ? new Map(await mapLimit(accrualTargetIds, 2, async (id) => [id, await readAccrualTargetName(config, token, id)] as const))
     : new Map<string, string | null>();
-  const rulesWithTargetNames = accrualRules.map((rule) => {
-    const id = rule.accrualType === "ITEM_VARIATION" ? rule.itemVariationData?.itemVariationId
-      : rule.accrualType === "CATEGORY" ? rule.categoryData?.categoryId : null;
-    return { ...rule, targetName: typeof id === "string" ? accrualTargetNames.get(id) ?? null : null };
-  });
-  // The member's account lookup goes first and alone; optional promotions follow.
-  const searchedAccounts = await searchLoyaltyAccountsByPhone(config, token, programId, phone);
-  // A partial search never counts as "not found".
-  if (!searchedAccounts.complete) throw new SquareError("provider");
-  const matchingAccounts = searchedAccounts.matches;
-  if (!matchingAccounts.length) throw new SquareError("not_found");
-  if (matchingAccounts.length > 1) throw new SquareError("ambiguous_customer");
-
-  const [promotionRead, account] = await Promise.all([
-    readPromotions(config, token, programId)
-      .then((rows) => ({ rows, status: "available" }))
-      .catch((error) => ({
-        rows: [] as ProviderRow[],
-        status: error instanceof SquareError && error.reason === "permissions"
-          ? "permission_missing" : "temporarily_unavailable",
-        retryAfterSeconds: error instanceof SquareError && error.reason === "rate_limited" ? error.retryAfterSeconds : null,
-      })),
-    confirmLoyaltyAccount(config, token, matchingAccounts[0].id, programId, phone),
-  ]);
-
-  // Balance and account identity are confirmed at this point. History reads are
-  // secondary: a rate limit marks them unavailable instead of hiding the balance.
-  const emptyPage = { rows: [] as ProviderRow[], hasMore: false };
-  const [eventRead, rewardRead] = await Promise.all([
-    optionalSection(() => pagedSearch(config, token, "/v2/loyalty/events/search", {
-      filter: { loyalty_account_filter: { loyalty_account_id: account.id } },
-    }, "events", audience === "member" ? 2 : 4), emptyPage),
-    optionalSection(() => pagedSearch(config, token, "/v2/loyalty/rewards/search", {
-      loyalty_account_id: account.id,
-    }, "rewards", 3), emptyPage),
-  ]);
-  const eventSearch = eventRead.value, rewardSearch = rewardRead.value;
-
-  const seenEventIds = new Set<string>();
-  const filteredActivity = eventSearch.rows
-    .filter((event) => event.loyalty_account_id === account.id && typeof event.id === "string")
-    .filter((event) => !seenEventIds.has(event.id) && !!seenEventIds.add(event.id))
-    .map(activityDto)
-    .filter((event) => !event.locationId || selectedLocationIds.includes(event.locationId))
-    .sort((a, b) => Date.parse(b.createdAt ?? "") - Date.parse(a.createdAt ?? ""));
-  const activityHasMore = eventRead.status === "available" && (eventSearch.hasMore || filteredActivity.length > 30);
-  const activity = filteredActivity.slice(0, 30);
-
-  const rewardsById = new Map<string, ProviderRow>();
-  for (const reward of rewardSearch.rows) {
-    if (typeof reward?.id === "string" && reward.loyalty_account_id === account.id)
-      rewardsById.set(reward.id, reward);
+  const rewardDefinitions = permissions.includes("ITEMS_READ")
+    ? await mapLimit(tierRows, 2, (tier) => readRewardDefinition(config, token, tier))
+    : tierRows.map(() => ({ status: "permission_missing", detail: null }));
+  let promotionsStatus = "available";
+  let promotionsRetry: number | null = null;
+  let promotions: ProviderRow[] = [];
+  try {
+    promotions = await readPromotions(config, token, programId);
+  } catch (error) {
+    if (!(error instanceof SquareError) || error.reason === "authorization") throw error;
+    promotionsStatus = error.reason === "permissions" ? "permission_missing" : "temporarily_unavailable";
+    promotionsRetry = retryHint(error);
   }
-  const rewards = [...rewardsById.values()].map((reward) => ({
-    id: reward.id,
-    tierId: safeText(reward.reward_tier_id, 192),
-    points: Number.isSafeInteger(reward.points) ? reward.points : null,
-    status: safeText(reward.status, 30) ?? "UNKNOWN",
-    createdAt: safeText(reward.created_at, 40),
-    redeemedAt: safeText(reward.redeemed_at, 40),
-    orderId: safeText(reward.order_id, 192),
+  const rewardTiers = tierRows.map((tier, index) => ({
+    id: safeText(tier.id, 192) ?? "",
+    name: safeText(tier.name) ?? "Square reward",
+    points: Number.isSafeInteger(tier.points) ? tier.points : null,
+    definitionStatus: rewardDefinitions[index]?.status ?? "unavailable",
+    definition: rewardDefinitions[index]?.detail ?? null,
+    legacyDefinition: tier.legacyDefinition ?? null,
   }));
+  const locationNames = verified.locations.map((location) => [location.id, safeText(location.name) ?? location.id] as [string, string]);
+  const names = new Map(locationNames);
+  const degraded = promotionsStatus === "temporarily_unavailable"
+    || rewardTiers.some((tier) => tier.definitionStatus === "temporarily_unavailable");
+  const syncedAt = new Date().toISOString();
+  return {
+    program: {
+      id: programId,
+      status: verified.loyalty.status,
+      locationIds: verified.loyalty.locationIds,
+      selectedLocations: selectedLocationIds.map((id) => ({ id, name: names.get(id) ?? id })),
+      accrualRules: accrualRules.map((rule) => {
+        const id = targetIdFor(rule);
+        return { ...rule, targetName: typeof id === "string" ? accrualTargetNames.get(id) ?? null : null };
+      }),
+      rewardTiers,
+      promotions,
+      promotionsStatus,
+      terminology: verified.loyalty.terminology,
+      expirationPolicy: verified.loyalty.expirationPolicy,
+      detailsStatus: "available",
+      detailsSyncedAt: syncedAt,
+    },
+    locationNames,
+    syncedAt,
+    degraded,
+    retryAfterSeconds: promotionsRetry,
+  };
+}
 
-  const customerId = typeof account.customer_id === "string" ? account.customer_id : null;
+async function programDetails(tenantId: string, environment: SquareEnvironment, core: ConfirmedBalance): Promise<ProgramDetails> {
+  const key = `${environment}|${tenantId}|${core.seller.merchantId}|${core.seller.generation}|${core.seller.programId}|${core.selectedLocationIds.join(",")}`;
+  const version = (await programWebhookCursor(tenantId, environment, core.seller.merchantId)).toString();
+  const prior = programCache.peek(key);
+  // While the balance itself is stale (Square throttled), do not start new program reads.
+  if (core.freshness === "stale" && prior) return withDetailsStatus(prior.value, prior.version === version ? "available" : "stale");
+  if (core.freshness !== "stale") {
+    try {
+      return (await programCache.read(key, version, () => loadProgramDetails(tenantId, environment, core),
+        (value) => value.degraded ? Math.max(5, value.retryAfterSeconds ?? SQUARE_DEFAULT_RETRY_AFTER_SECONDS) * 1000
+          : PROGRAM_DETAILS_TTL_MS)).value;
+    } catch (error) {
+      if (!isTransient(error)) throw error;
+      if (prior) return withDetailsStatus(prior.value, "stale", retryHint(error));
+      return unavailableProgram(core, retryHint(error));
+    }
+  }
+  return unavailableProgram(core, core.retryAfterSeconds);
+}
+
+function withDetailsStatus(details: ProgramDetails, status: "available" | "stale", retryAfterSeconds?: number | null): ProgramDetails {
+  if (status === "available") return details;
+  return {
+    ...details,
+    program: { ...details.program, detailsStatus: "stale" },
+    degraded: true,
+    retryAfterSeconds: retryAfterSeconds ?? details.retryAfterSeconds,
+  };
+}
+
+function unavailableProgram(core: ConfirmedBalance, retryAfterSeconds: number | null): ProgramDetails {
+  return {
+    program: {
+      id: core.seller.programId,
+      status: null,
+      locationIds: [],
+      selectedLocations: core.selectedLocationIds.map((id) => ({ id, name: null })),
+      accrualRules: [],
+      rewardTiers: [],
+      promotions: [],
+      promotionsStatus: "temporarily_unavailable",
+      terminology: null,
+      expirationPolicy: null,
+      detailsStatus: "temporarily_unavailable",
+      detailsSyncedAt: null,
+    },
+    locationNames: [],
+    syncedAt: "",
+    degraded: true,
+    retryAfterSeconds,
+  };
+}
+
+type AccountDetails = {
+  events: { rows: ProviderRow[]; hasMore: boolean };
+  eventsStatus: SquareSectionStatus;
+  rewards: ProviderRow[];
+  rewardsStatus: SquareSectionStatus;
+  customer: { name: string | null; profileStatus: string };
+  purchasesStatus: string;
+  orders: ProviderRow[];
+  retryAfterSeconds: number | null;
+  degraded: boolean;
+};
+const accountCache = new VersionedCache<AccountDetails>(500);
+
+function pendingAccountDetails(audience: SquareReadAudience, retryAfterSeconds: number | null): AccountDetails {
+  return {
+    events: { rows: [], hasMore: false },
+    eventsStatus: "temporarily_unavailable",
+    rewards: [],
+    rewardsStatus: "temporarily_unavailable",
+    customer: { name: null, profileStatus: audience === "member" ? "not_requested" : "temporarily_unavailable" },
+    purchasesStatus: audience === "member" ? "not_requested" : "temporarily_unavailable",
+    orders: [],
+    retryAfterSeconds,
+    degraded: true,
+  };
+}
+
+/**
+ * History, rewards and (for owners) the customer profile and linked orders.
+ * Read only after the balance is confirmed, one Square call at a time (orders:
+ * two at a time, at most five), and never while the balance itself is stale.
+ */
+async function loadAccountDetails(
+  tenantId: string,
+  environment: SquareEnvironment,
+  audience: SquareReadAudience,
+  core: ConfirmedBalance,
+): Promise<AccountDetails> {
+  const { config, token, permissions } =
+    await connectedSeller(tenantId, environment, { merchantId: core.seller.merchantId, generation: core.seller.generation });
+  const accountId = core.account.id;
+  const emptyPage = { rows: [] as ProviderRow[], hasMore: false };
+  // Issued rewards matter more to the member than history, so they are read first.
+  const rewardRead = await optionalSection(() => pagedSearch(config, token, "/v2/loyalty/rewards/search", {
+    loyalty_account_id: accountId,
+  }, "rewards", 3), emptyPage);
+  const eventRead = await optionalSection(() => pagedSearch(config, token, "/v2/loyalty/events/search", {
+    filter: { loyalty_account_filter: { loyalty_account_id: accountId } },
+  }, "events", audience === "member" ? 2 : 4), emptyPage);
+
+  const customerId = core.account.customerId;
   let customer: { name: string | null; profileStatus: string } = { name: null, profileStatus: "unavailable" };
   if (audience === "member") {
     // Members never receive the Square customer profile; do not read it.
@@ -404,118 +528,169 @@ export async function readSquareLoyaltyDashboard(
         customer = { name: name || null, profileStatus: "available" };
       }
     } catch (error) {
+      if (error instanceof SquareError && error.reason === "authorization") throw error;
       customer.profileStatus = error instanceof SquareError && error.reason === "permissions"
         ? "permission_missing"
         : error instanceof SquareError && error.reason === "not_found" ? "not_found" : "temporarily_unavailable";
     }
   }
 
-  const rewardDefinitions = permissions.includes("ITEMS_READ")
-    ? await Promise.all(tierRows.map((tier) => readRewardDefinition(config, token, tier)))
-    : tierRows.map(() => ({ status: "permission_missing", detail: null }));
-  const availableRewardTiers = tierRows.map((tier, index) => ({
-    id: safeText(tier.id, 192) ?? "",
-    name: safeText(tier.name) ?? "Square reward",
-    points: Number.isSafeInteger(tier.points) ? tier.points : null,
-    definitionStatus: rewardDefinitions[index]?.status ?? "unavailable",
-    definition: rewardDefinitions[index]?.detail ?? null,
-    legacyDefinition: tier.legacyDefinition ?? null,
-  }));
-
-  const locationName = new Map<string, string>(
-    verified.locations.map((location) => [location.id, safeText(location.name) ?? location.id]),
-  );
-  const linkedOrderIds = [...new Set([
-    ...activity.map((event) => event.orderId),
-    ...rewards.filter((reward) => reward.status === "ISSUED").map((reward) => reward.orderId),
-  ].filter((id): id is string => !!id))].slice(0, 8);
-
   let purchasesStatus = audience === "member" ? "not_requested"
     : permissions.includes("ORDERS_READ") ? "available" : "permission_missing";
-  const purchaseResults: ProviderRow[] = [];
+  const orders: ProviderRow[] = [];
   if (audience === "owner" && permissions.includes("ORDERS_READ")) {
-    const results = await Promise.allSettled(linkedOrderIds.map((id) =>
-      squareJson(config, `/v2/orders/${encodeURIComponent(id)}`, token)));
-    if (results.some((result) => result.status === "rejected"
-      && (!(result.reason instanceof SquareError) || !["not_found", "permissions"].includes(result.reason.reason))))
-      purchasesStatus = "partial";
-    if (results.some((result) => result.status === "rejected"
-      && result.reason instanceof SquareError && result.reason.reason === "permissions"))
-      purchasesStatus = "permission_missing";
+    const linkedOrderIds = [...new Set([
+      ...eventRead.value.rows.map(orderIdFor),
+      ...rewardRead.value.rows.filter((reward) => reward?.status === "ISSUED")
+        .map((reward) => safeText(reward.order_id, 192)),
+    ].filter((id): id is string => !!id))].slice(0, ACCOUNT_ORDER_LIMIT);
+    const results = await mapLimit(linkedOrderIds, 2, (id) =>
+      squareJson(config, `/v2/orders/${encodeURIComponent(id)}`, token)
+        .then((value) => ({ ok: true as const, value }), (reason) => ({ ok: false as const, reason })));
     for (const result of results) {
-      if (result.status !== "fulfilled") continue;
-      const order = result.value.order;
-      if (!order || typeof order.id !== "string" || !linkedOrderIds.includes(order.id)
-        || !selectedLocationIds.includes(order.location_id)
-        || (order.customer_id && customerId && order.customer_id !== customerId)) continue;
-      purchaseResults.push({
-        id: order.id,
-        createdAt: safeText(order.created_at, 40),
-        state: safeText(order.state, 30) ?? "UNKNOWN",
-        locationId: order.location_id,
-        locationName: locationName.get(order.location_id) ?? null,
-        totalMoney: money(order.total_money),
-        items: Array.isArray(order.line_items) ? order.line_items.slice(0, 10).map((item: any) => ({
-          name: safeText(item.name) ?? "Square item",
-          quantity: safeText(item.quantity, 24),
-          totalMoney: money(item.total_money),
-        })) : [],
-      });
+      if (result.ok) { orders.push(result.value.order); continue; }
+      const reason = result.reason instanceof SquareError ? result.reason.reason : null;
+      if (reason === "authorization") throw result.reason;
+      if (reason === "permissions") purchasesStatus = "permission_missing";
+      else if (reason !== "not_found" && purchasesStatus !== "permission_missing") purchasesStatus = "partial";
     }
   }
-
-  const accountBalance = Number.isSafeInteger(account.balance) ? account.balance : null;
-  const lifetimePoints = Number.isSafeInteger(account.lifetime_points) ? account.lifetime_points : null;
-  if (accountBalance === null) throw new SquareError("provider");
-  const retryHints = [eventRead.retryAfterSeconds, rewardRead.retryAfterSeconds,
-    "retryAfterSeconds" in promotionRead ? promotionRead.retryAfterSeconds : null]
+  const hints = [eventRead.retryAfterSeconds, rewardRead.retryAfterSeconds]
     .filter((value): value is number => typeof value === "number");
   const degraded = eventRead.status !== "available" || rewardRead.status !== "available"
-    || promotionRead.status === "temporarily_unavailable"
-    || availableRewardTiers.some((tier) => tier.definitionStatus === "temporarily_unavailable");
+    || customer.profileStatus === "temporarily_unavailable" || purchasesStatus === "partial";
+  return {
+    events: eventRead.value,
+    eventsStatus: eventRead.status,
+    rewards: rewardRead.value.rows,
+    rewardsStatus: rewardRead.status,
+    customer,
+    purchasesStatus,
+    orders,
+    retryAfterSeconds: hints.length ? Math.max(...hints) : null,
+    degraded,
+  };
+}
+
+async function accountDetails(
+  tenantId: string,
+  environment: SquareEnvironment,
+  audience: SquareReadAudience,
+  core: ConfirmedBalance,
+): Promise<AccountDetails> {
+  const key = `${environment}|${tenantId}|${core.seller.merchantId}|${core.seller.generation}|${core.seller.programId}|${core.account.id}|${audience}|${core.selectedLocationIds.join(",")}`;
+  const version = core.cursor.toString();
+  const prior = accountCache.peek(key);
+  if (core.freshness === "stale") {
+    // Square is throttled: reuse details that match the balance shown, otherwise mark them pending.
+    return prior && prior.version === version ? prior.value : pendingAccountDetails(audience, core.retryAfterSeconds);
+  }
+  try {
+    return (await accountCache.read(key, version, () => loadAccountDetails(tenantId, environment, audience, core),
+      (value) => value.degraded ? Math.max(5, value.retryAfterSeconds ?? SQUARE_DEFAULT_RETRY_AFTER_SECONDS) * 1000
+        : ACCOUNT_DETAILS_TTL_MS)).value;
+  } catch (error) {
+    if (!isTransient(error)) throw error;
+    return prior && prior.version === version ? prior.value : pendingAccountDetails(audience, retryHint(error));
+  }
+}
+
+export async function readSquareLoyaltyDashboard(
+  tenantId: string,
+  environment: SquareEnvironment,
+  rawPhone: string,
+  options: { audience?: SquareReadAudience; seller?: SquareSellerBinding } = {},
+) {
+  const audience = options.audience ?? "owner";
+  const phone = normalizeMemberPhone(rawPhone);
+  if (!phone) throw new SquareError("invalid_selection");
+
+  // 1. The confirmed balance first, alone; optional data can never block or replace it.
+  const core = await readConfirmedBalance(tenantId, environment, phone, options.seller);
+  // 2. Program configuration (usually reused). 3. Account history and extras.
+  const programRead = await programDetails(tenantId, environment, core);
+  const details = await accountDetails(tenantId, environment, audience, core);
+  const { selectedLocationIds, account } = core;
+  const locationName = new Map(programRead.locationNames);
+
+  const seenEventIds = new Set<string>();
+  const filteredActivity = details.events.rows
+    .filter((event) => event.loyalty_account_id === account.id && typeof event.id === "string")
+    .filter((event) => !seenEventIds.has(event.id) && !!seenEventIds.add(event.id))
+    .map(activityDto)
+    .filter((event) => !event.locationId || selectedLocationIds.includes(event.locationId))
+    .sort((a, b) => Date.parse(b.createdAt ?? "") - Date.parse(a.createdAt ?? ""));
+  const activityHasMore = details.eventsStatus === "available" && (details.events.hasMore || filteredActivity.length > 30);
+  const activity = filteredActivity.slice(0, 30);
+
+  const rewardsById = new Map<string, ProviderRow>();
+  for (const reward of details.rewards) {
+    if (typeof reward?.id === "string" && reward.loyalty_account_id === account.id)
+      rewardsById.set(reward.id, reward);
+  }
+  const rewards = [...rewardsById.values()].map((reward) => ({
+    id: reward.id,
+    tierId: safeText(reward.reward_tier_id, 192),
+    points: Number.isSafeInteger(reward.points) ? reward.points : null,
+    status: safeText(reward.status, 30) ?? "UNKNOWN",
+    createdAt: safeText(reward.created_at, 40),
+    redeemedAt: safeText(reward.redeemed_at, 40),
+    orderId: safeText(reward.order_id, 192),
+  }));
+
+  const purchaseResults: ProviderRow[] = [];
+  for (const order of details.orders) {
+    if (!order || typeof order.id !== "string" || !selectedLocationIds.includes(order.location_id)
+      || (order.customer_id && account.customerId && order.customer_id !== account.customerId)) continue;
+    purchaseResults.push({
+      id: order.id,
+      createdAt: safeText(order.created_at, 40),
+      state: safeText(order.state, 30) ?? "UNKNOWN",
+      locationId: order.location_id,
+      locationName: locationName.get(order.location_id) ?? null,
+      totalMoney: money(order.total_money),
+      items: Array.isArray(order.line_items) ? order.line_items.slice(0, 10).map((item: any) => ({
+        name: safeText(item.name) ?? "Square item",
+        quantity: safeText(item.quantity, 24),
+        totalMoney: money(item.total_money),
+      })) : [],
+    });
+  }
+
+  const retryHints = [core.retryAfterSeconds, details.retryAfterSeconds, programRead.retryAfterSeconds]
+    .filter((value): value is number => typeof value === "number");
+  const degraded = details.degraded || programRead.degraded;
   return {
     source: "square",
     loyaltyAccountId: account.id,
     // Seller identity the snapshot was read from; never sent to members.
-    seller: { merchantId, generation, programId },
-    syncedAt: new Date().toISOString(),
+    seller: core.seller,
+    // When Square last confirmed this balance (older than now when cached or stale).
+    syncedAt: core.confirmedAt.toISOString(),
+    freshness: core.freshness,
+    eventCursor: core.cursor.toString(),
     customer: {
-      name: customer.name,
-      profileStatus: customer.profileStatus,
+      name: details.customer.name,
+      profileStatus: details.customer.profileStatus,
       phoneLastFour: phone.slice(-4),
     },
     account: {
-      balance: accountBalance,
-      lifetimePoints,
-      expiringPointDeadlines: Array.isArray(account.expiring_point_deadlines)
-        ? account.expiring_point_deadlines.map((deadline: any) => ({
-          expiresAt: safeText(deadline.expires_at, 40),
-          points: Number.isSafeInteger(deadline.points) ? deadline.points : null,
-        }))
-        : [],
+      balance: account.balance,
+      lifetimePoints: account.lifetimePoints,
+      expiringPointDeadlines: account.expiringPointDeadlines,
     },
-    program: {
-      id: programId,
-      status: verified.loyalty.status,
-      locationIds: verified.loyalty.locationIds,
-      selectedLocations: selectedLocationIds.map((id) => ({ id, name: locationName.get(id) ?? id })),
-      accrualRules: rulesWithTargetNames,
-      rewardTiers: availableRewardTiers,
-      promotions: promotionRead.rows,
-      promotionsStatus: promotionRead.status,
-      terminology: verified.loyalty.terminology,
-      expirationPolicy: verified.loyalty.expirationPolicy,
-    },
+    program: programRead.program,
     availableRewards: rewards.filter((reward) => reward.status === "ISSUED"),
     rewardHistory: rewards,
-    rewardsStatus: rewardRead.status,
+    rewardsStatus: details.rewardsStatus,
     activity,
     activityHasMore,
-    activityStatus: eventRead.status,
+    activityStatus: details.eventsStatus,
     dataStatus: degraded ? "partial" as const : "complete" as const,
-    retryAfterSeconds: retryHints.length ? Math.max(...retryHints) : degraded ? SQUARE_DEFAULT_RETRY_AFTER_SECONDS : null,
+    retryAfterSeconds: retryHints.length ? Math.max(...retryHints)
+      : degraded || core.freshness === "stale" ? SQUARE_DEFAULT_RETRY_AFTER_SECONDS : null,
     purchases: {
-      status: purchasesStatus,
+      status: details.purchasesStatus,
       orders: purchaseResults.sort((a, b) =>
         Date.parse(String(b.createdAt ?? "")) - Date.parse(String(a.createdAt ?? ""))),
     },

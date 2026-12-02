@@ -18,14 +18,18 @@ type MemberSearchResponse = { results: LoyaltyMember[]; truncated: boolean };
 
 type SquareLoyaltySnapshot = {
   syncedAt: string;
+  freshness?: "live" | "cached" | "stale";
+  dataStatus?: "complete" | "partial";
   eventCursor: string;
   channelToken: string;
   customer: { name: string | null; profileStatus: string; phoneLastFour: string };
   account: { balance: number; lifetimePoints: number | null; expiringPointDeadlines: Array<{ expiresAt: string | null; points: number | null }> };
   program: {
-    status: string;
+    status: string | null;
     locationIds: string[];
-    selectedLocations: Array<{ id: string; name: string }>;
+    selectedLocations: Array<{ id: string; name: string | null }>;
+    detailsStatus?: "available" | "stale" | "temporarily_unavailable";
+    detailsSyncedAt?: string | null;
     accrualRules: Array<Record<string, any>>;
     rewardTiers: Array<{ id: string; name: string; points: number | null; definitionStatus: string; definition: Record<string, any> | null; legacyDefinition: Record<string, any> | null }>;
     promotions: Array<{ id: string; name: string; status: string; incentive: Record<string, any> | null; availableTime: { startAt: string | null; startDate: string | null; endAt: string | null; endDate: string | null; timePeriods: string[] } | null; minimumSpendAmountMoney: { amount: number; currency: string } | null }>;
@@ -302,7 +306,8 @@ export function SquareLoyaltyView({ env, state }: Props) {
     void load(selectedMember.id);
   }
 
-  const selectedLocationText = snapshot?.program.selectedLocations.map((location) => location.name).join(", ");
+  const selectedLocationText = snapshot?.program.selectedLocations.map((location) => location.name).filter(Boolean).join(", ");
+  const programDetailsMissing = snapshot?.program.detailsStatus === "temporarily_unavailable";
   const issuedTierName = (tierId: string | null) =>
     snapshot?.program.rewardTiers.find((tier) => tier.id === tierId)?.name ?? "Square reward";
   const orders = new Map(snapshot?.purchases.orders.map((order) => [order.id, order]) ?? []);
@@ -451,7 +456,11 @@ export function SquareLoyaltyView({ env, state }: Props) {
       {snapshot && (
         <>
           <div className="sq-live-sync" data-testid="text-square-loyalty-sync">
-            <span><Clock3 size={15} aria-hidden="true" /> Last successful Square refresh: <strong>{dateLabel(lastSuccessfulRefreshAt ?? snapshot.syncedAt)}</strong></span>
+            <span><Clock3 size={15} aria-hidden="true" /> Balance confirmed by Square: <strong>{dateLabel(lastSuccessfulRefreshAt ?? snapshot.syncedAt)}</strong>
+              {snapshot.freshness === "stale" && (
+                <small className="sq-stale-note" data-testid="text-square-loyalty-stale"> · Square is busy; this is the last confirmed balance, not a new read{snapshot.retryAfterSeconds ? `. Retrying is possible in about ${snapshot.retryAfterSeconds}s` : ""}.</small>
+              )}
+            </span>
             <span>Selected location: <strong>{selectedLocationText || "Not available"}</strong></span>
           </div>
           <div className="sq-live-connection" role="status" data-testid="text-square-loyalty-live-status">
@@ -503,7 +512,7 @@ export function SquareLoyaltyView({ env, state }: Props) {
             </div>
             <div className="sq-live-stat">
               <span>Program status</span>
-              <strong data-testid="text-square-loyalty-program-status">{snapshot.program.status.replaceAll("_", " ")}</strong>
+              <strong data-testid="text-square-loyalty-program-status">{snapshot.program.status ? snapshot.program.status.replaceAll("_", " ") : "Details temporarily unavailable"}</strong>
               <small>Square program · {snapshot.program.locationIds.length} participating location(s)</small>
             </div>
           </div>
@@ -540,7 +549,9 @@ export function SquareLoyaltyView({ env, state }: Props) {
           <div className="sq-live-grid">
             <div className="sq-live-section" data-testid="section-square-earning-rules">
               <h3>Square earning rules</h3>
-              {snapshot.program.accrualRules.length ? (
+              {programDetailsMissing ? (
+                <p className="muted" data-testid="text-square-program-details-unavailable">Square program details are temporarily unavailable. The balance above is confirmed.</p>
+              ) : snapshot.program.accrualRules.length ? (
                 <ul className="sq-live-list">{snapshot.program.accrualRules.map((rule, index) => <li key={`${rule.accrualType}-${index}`}>{ruleLabel(rule)}</li>)}</ul>
               ) : <p className="muted">No base earning rules were returned.</p>}
               <h4>Active and scheduled promotions</h4>
@@ -561,7 +572,9 @@ export function SquareLoyaltyView({ env, state }: Props) {
 
             <div className="sq-live-section" data-testid="section-square-reward-choices">
               <h3>Square reward choices</h3>
-              {snapshot.program.rewardTiers.length ? (
+              {programDetailsMissing ? (
+                <p className="muted">Square reward choices are temporarily unavailable.</p>
+              ) : snapshot.program.rewardTiers.length ? (
                 <ul className="sq-live-list">{snapshot.program.rewardTiers.map((tier) => (
                   <li key={tier.id} data-testid={`row-square-reward-tier-${tier.id}`}>
                     <span><strong>{tier.name}</strong><small>{rewardLabel(tier)}</small></span>
