@@ -14,8 +14,9 @@ const CODE_LIFETIME_MS = 10 * 60 * 1000;
 const RESEND_COOLDOWN_MS = 60 * 1000;
 const SESSION_LIFETIME_MS = 90 * 24 * 60 * 60 * 1000;
 const MAX_CODE_ATTEMPTS = 5;
-const TENVO_TWILIO_ACCOUNT_SID = "AC7dd6c45c0d0f4fcdc163eb9119311af8";
-const TENVO_TWILIO_VERIFY_SERVICE_SID = "VA69a67ae11c9b8994a2dc9ca161ea1b86";
+// Account and Verify service identifiers come from the environment (Replit Secrets), not the source.
+const tenvoTwilioAccountSid = (): string => process.env.TENVO_TWILIO_ACCOUNT_SID ?? "";
+const tenvoTwilioVerifyServiceSid = (): string => process.env.TENVO_TWILIO_VERIFY_SERVICE_SID ?? "";
 const TWILIO_VERIFY_API = "https://verify.twilio.com/v2";
 
 export type SmsPurpose = "login" | "link";
@@ -38,6 +39,8 @@ export function isMemberSmsConfigured(): boolean {
       (
         process.env.TENVO_TWILIO_API_KEY_SID &&
         process.env.TENVO_TWILIO_API_KEY_SECRET &&
+        tenvoTwilioAccountSid() &&
+        tenvoTwilioVerifyServiceSid() &&
         process.env.TWILIO_SMS_READY === "true"
       ),
   );
@@ -84,18 +87,20 @@ export type TenvoTwilioReadiness =
 export async function checkTenvoTwilioVerifyReadiness(): Promise<TenvoTwilioReadiness> {
   if (
     !process.env.TENVO_TWILIO_API_KEY_SID ||
-    !process.env.TENVO_TWILIO_API_KEY_SECRET
+    !process.env.TENVO_TWILIO_API_KEY_SECRET ||
+    !tenvoTwilioAccountSid() ||
+    !tenvoTwilioVerifyServiceSid()
   ) {
     return { ready: false, reason: "credentials_missing" };
   }
   try {
     const service = await tenvoTwilioRequest(
-      `/Services/${TENVO_TWILIO_VERIFY_SERVICE_SID}`,
+      `/Services/${tenvoTwilioVerifyServiceSid()}`,
     );
-    if (service.sid !== TENVO_TWILIO_VERIFY_SERVICE_SID) {
+    if (service.sid !== tenvoTwilioVerifyServiceSid()) {
       return { ready: false, reason: "service_mismatch" };
     }
-    if (service.account_sid !== TENVO_TWILIO_ACCOUNT_SID) {
+    if (service.account_sid !== tenvoTwilioAccountSid()) {
       return { ready: false, reason: "account_mismatch" };
     }
     return { ready: true, accountMatches: true, serviceMatches: true };
@@ -116,14 +121,14 @@ export function createTenvoTwilioVerifier(): MemberSmsVerifier {
   return {
     async start(phone, friendlyName) {
       const result = await request(
-        `/Services/${TENVO_TWILIO_VERIFY_SERVICE_SID}/Verifications`,
+        `/Services/${tenvoTwilioVerifyServiceSid()}/Verifications`,
         new URLSearchParams({ To: phone, Channel: "sms" }),
       );
       return { sid: typeof result.sid === "string" ? result.sid : undefined };
     },
     async check(phone, code) {
       const result = await request(
-        `/Services/${TENVO_TWILIO_VERIFY_SERVICE_SID}/VerificationCheck`,
+        `/Services/${tenvoTwilioVerifyServiceSid()}/VerificationCheck`,
         new URLSearchParams({ To: phone, Code: code }),
       );
       return result.status === "approved" ? "approved" : "invalid";

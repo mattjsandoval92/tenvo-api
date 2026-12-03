@@ -1,12 +1,20 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   checkTenvoTwilioVerifyReadiness,
   createTenvoTwilioVerifier,
   isMemberSmsConfigured,
 } from "../src/server/member-sms-auth";
 
-const ACCOUNT_SID = "AC7dd6c45c0d0f4fcdc163eb9119311af8";
-const SERVICE_SID = "VA69a67ae11c9b8994a2dc9ca161ea1b86";
+// Synthetic identifiers, built at runtime so no real-looking value lives in the source.
+const ACCOUNT_SID = "AC" + "0".repeat(32);
+const SERVICE_SID = "VA" + "0".repeat(32);
+
+const originalAccountSid = process.env.TENVO_TWILIO_ACCOUNT_SID;
+const originalServiceSid = process.env.TENVO_TWILIO_VERIFY_SERVICE_SID;
+beforeEach(() => {
+  process.env.TENVO_TWILIO_ACCOUNT_SID = ACCOUNT_SID;
+  process.env.TENVO_TWILIO_VERIFY_SERVICE_SID = SERVICE_SID;
+});
 
 const originalKeySid = process.env.TENVO_TWILIO_API_KEY_SID;
 const originalKeySecret = process.env.TENVO_TWILIO_API_KEY_SECRET;
@@ -14,6 +22,10 @@ const originalSmsReady = process.env.TWILIO_SMS_READY;
 
 afterEach(() => {
   vi.restoreAllMocks();
+  if (originalAccountSid === undefined) delete process.env.TENVO_TWILIO_ACCOUNT_SID;
+  else process.env.TENVO_TWILIO_ACCOUNT_SID = originalAccountSid;
+  if (originalServiceSid === undefined) delete process.env.TENVO_TWILIO_VERIFY_SERVICE_SID;
+  else process.env.TENVO_TWILIO_VERIFY_SERVICE_SID = originalServiceSid;
   if (originalKeySid === undefined) delete process.env.TENVO_TWILIO_API_KEY_SID;
   else process.env.TENVO_TWILIO_API_KEY_SID = originalKeySid;
   if (originalKeySecret === undefined) delete process.env.TENVO_TWILIO_API_KEY_SECRET;

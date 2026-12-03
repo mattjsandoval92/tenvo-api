@@ -15,7 +15,8 @@ This Repl owns the multi-tenant Tenvo API and staff dashboard only. Customer-fac
 - `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
 - Required env: `DATABASE_URL` — Postgres connection string
 - Required env: `SESSION_SECRET` — signs staff cookie sessions
-- `ALLOW_DEV_ORIGINS` defaults to `false`. It is temporarily `true` in production so Expo development clients can reach the deployed API; set it to `false` before real customers use the app.
+- `ALLOW_DEV_ORIGINS` defaults to `false` and is `false` in production. Set it to `true` only temporarily if a local web preview must call the deployed API; native apps do not need it.
+- Member SMS needs secrets `TENVO_TWILIO_API_KEY_SID`, `TENVO_TWILIO_API_KEY_SECRET`, `TENVO_TWILIO_ACCOUNT_SID` and `TENVO_TWILIO_VERIFY_SERVICE_SID`, plus `TWILIO_SMS_READY=true`. The account and Verify service identifiers are read from the environment, not the source. If either is missing, SMS sign-in reports as not configured and email sign-in keeps working.
 - `RUN_SEED_ON_BOOT` defaults to `false`. It is temporarily `true` in production to insert missing baseline tenants, locations, and plans; remove it once tenants are created through the admin dashboard.
 - Member email uses the Resend API. Required configuration: secret `RESEND_API_KEY` and env `MAIL_FROM`.
 - `MAIL_FROM` is `noreply@tenvo.app`. The `tenvo.app` sending domain is verified in Resend.
