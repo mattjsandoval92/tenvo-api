@@ -69,10 +69,14 @@ Mock-only raw signed webhook: `POST /api/cbt/shopify-webhooks/:tenantId` with ex
 - Community is text-only. Treat bodies as text; never inject them as HTML. Replies inherit topic; depth is capped at eight nodes. All member reads check every ancestor and both block directions. Removed/deleted ancestors cannot be reactivated. Removal wipes body text. Posting/reaction, report, block and deletion rate limits apply; suspension does not prevent deleting one's own content.
 - Shopify status starts disconnected. Tests use a process-local per-tenant mock adapter, explicit product selection, variant availability and tenant/member/generation-scoped carts. Mock checkout URLs are synthetic and not payable. Disconnection/revocation clears selections and carts and invalidates generation. No live checkout has been tested.
 
+## Public feed
+
+`GET /api/public/:slug/bars` lists an enrolled business's bars with each bar's latest reading. It needs no session, is readable from any origin, is cached for 60 seconds and answers `If-None-Match` with 304. It returns 404 when the business has no directory. `/api/public/:slug/events` (published events) and `/api/public/:slug/posts` (published owner updates) work the same way for every business. See `src/routes/public-feeds.ts`.
+
 ## Loading the real directory
 
 `node scripts/src/cbt-build-import.mjs <reference.json> [--unit F|C|unknown] > import.json` converts the curated public list into import rows. The owner pastes that file into Directory → Run import. Bars are keyed by name and city and readings by their source id, so the import is safe to repeat.
 
 ## Still pending
 
-The curated directory has not been imported into a live business. There is no public (signed-out) directory feed yet, so the mobile app is not connected to these APIs. Partner commercial/reset/settlement decisions are not finalized. Shopify permanent myshopify domain and supported per-business authorization are pending.
+The curated directory has not been imported into a live business. Partner commercial/reset/settlement decisions are not finalized. Shopify permanent myshopify domain and supported per-business authorization are pending.

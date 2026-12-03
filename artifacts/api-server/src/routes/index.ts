@@ -23,6 +23,7 @@ import purchasePointsRouter from "./purchase-points";
 import ownerStripeBillingRouter from "./owner-stripe-billing";
 import adminSocialsRouter from "./admin-socials";
 import cbtRouter from "../cbt/router";
+import adminPostsRouter from "./admin-posts";
 import squareRouter from "./square";
 import squareMemberLoyaltyRouter from "./square-member-loyalty";
 import { rewardsTestAdminRouter, rewardsTestDeviceRouter } from "./rewards-test";
@@ -34,6 +35,7 @@ router.use(squareMemberLoyaltyRouter);
 router.use(rewardsTestAdminRouter);
 router.use(rewardsTestDeviceRouter);
 router.use("/cbt",cbtRouter);
+router.use(adminPostsRouter);
 
 router.use(launchFeaturesRouter);
 router.use(pushRouter);
