@@ -185,8 +185,10 @@ function StaffApp() {
   const isPlatformAdmin = session.staff.role === "platform_admin";
   // Authorized synthetic rewards tester takes precedence over the forced platform view (works with no selected tenant).
   // Platform-only panels that work without a selected client workspace.
-  const rewardsTestActive = (active === "rewards-test" || active === "design") && !platform;
-  const showPlatform = isPlatformAdmin && !rewardsTestActive && ((platform && !staffMode) || !session.tenantId);
+  const rewardsTestActive = active === "rewards-test" && !platform;
+  // The design preview also works without a selected client workspace.
+  const designActive = active === "design" && !platform;
+  const showPlatform = isPlatformAdmin && !rewardsTestActive && !designActive && ((platform && !staffMode) || !session.tenantId);
   const club = session.operatingMode === "club";
   const isStaff = session.staff.role === "staff";
   const clubHidden = ["integrations","redeem","points","pos-test","plans"];

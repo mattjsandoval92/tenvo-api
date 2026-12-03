@@ -59,7 +59,7 @@
   -webkit-font-smoothing: antialiased;
 }
 
-.dark .tv, .tv.tv-dark {
+.dark .tv:not(.tv-light), .tv.tv-dark {
   --tv-canvas: #0e1120;
   --tv-surface: #191d2e;
   --tv-raised: #232839;
