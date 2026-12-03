@@ -1,3 +1,4 @@
+import { HAMMER_PRESET } from "./tenant-module-config";
 import { createHash } from "node:crypto";
 import { fileTypeFromBuffer } from "file-type";
 import sharp from "sharp";
@@ -68,7 +69,7 @@ function object(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
-export function normalizeBrandTokens(tokens: BrandTokens, tenantSlug?: string): BrandConfig {
+export function normalizeBrandTokens(tokens: BrandTokens, palettePreset?: string | null): BrandConfig {
   const source = object(tokens);
   const colors = object(source.colors);
   // Older tenants stored the same semantic roles under brand.*. Read both
@@ -108,9 +109,9 @@ export function normalizeBrandTokens(tokens: BrandTokens, tenantSlug?: string): 
     foundationBlack: color("foundationBlack"),
     foundationWhite: color("foundationWhite"),
   };
-  // Hammer is intentionally the only tenant with enforced palette defaults.
+  // The Hammer content pack locks its palette.
   // This also repairs records written in either legacy or flat token format.
-  if (tenantSlug === "hammer-burger") Object.assign(normalizedColors, HAMMER_BURGER_COLORS);
+  if (palettePreset === HAMMER_PRESET) Object.assign(normalizedColors, HAMMER_BURGER_COLORS);
   const displayValue = fonts.display ?? legacyType.displayFamily;
   const bodyValue = fonts.body ?? legacyType.bodyFamily;
   const display = FONT_OPTIONS.includes(displayValue as never) ? displayValue as BrandConfig["fonts"]["display"] : DEFAULT_BRAND.fonts.display;

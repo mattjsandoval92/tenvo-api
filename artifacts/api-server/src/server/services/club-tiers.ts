@@ -1,3 +1,4 @@
+import { activeClub, HAMMER_PRESET, parseModules } from "../tenant-modules";
 import { and, eq, sql } from "drizzle-orm";
 import { db, plans } from "@workspace/db";
 
@@ -74,7 +75,7 @@ export class ClubTierTenantScopeError extends Error {
   readonly status = 403;
 
   constructor() {
-    super("Club tier installation is restricted to the Hammer tenant.");
+    super("There are no tier templates for this business yet. Create plans one at a time instead.");
     this.name = "ClubTierTenantScopeError";
   }
 }
@@ -92,10 +93,11 @@ export async function installHammerClubTiers(
       sql`SELECT pg_advisory_xact_lock(hashtext(${`${tenantId}:hammer-club-tiers`}))`,
     );
     const tenantResult = await tx.execute(sql`
-      SELECT slug FROM tenants WHERE id = ${tenantId} LIMIT 1
+      SELECT features->'modules' AS modules FROM tenants WHERE id = ${tenantId} LIMIT 1
     `);
-    const tenant = tenantResult.rows[0] as { slug: string } | undefined;
-    if (tenant?.slug !== "hammer-burger") throw new ClubTierTenantScopeError();
+    const tenant = tenantResult.rows[0] as { modules: unknown } | undefined;
+    // The tier templates belong to the Hammer content pack.
+    if (activeClub(parseModules(tenant?.modules)).preset !== HAMMER_PRESET) throw new ClubTierTenantScopeError();
 
     const installed: (typeof plans.$inferSelect)[] = [];
     let createdAny = false;

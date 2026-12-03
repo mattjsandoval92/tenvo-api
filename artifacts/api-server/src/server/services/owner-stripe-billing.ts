@@ -1,3 +1,4 @@
+import { activeClub, parseModules } from "../tenant-modules";
 import Stripe from "stripe";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
@@ -45,22 +46,22 @@ async function requireHammerClubTenant(tenantId: string): Promise<{
   stripeOnboardingComplete: boolean;
 }> {
   const result = await db.execute(sql`
-    SELECT slug, operating_mode, stripe_account_id AS "stripeAccountId",
+    SELECT features->'modules' AS modules, operating_mode, stripe_account_id AS "stripeAccountId",
       stripe_onboarding_complete AS "stripeOnboardingComplete"
     FROM tenants
     WHERE id = ${tenantId}
     LIMIT 1
   `);
   const tenant = rows<{
-    slug: string;
+    modules: unknown;
     operating_mode: "loyalty" | "club";
     stripeAccountId: string | null;
     stripeOnboardingComplete: boolean;
   }>(result)[0];
-  if (!tenant || tenant.slug !== "hammer-burger") {
+  if (!tenant || !activeClub(parseModules(tenant.modules)).enabled) {
     throw new OwnerBillingError(
-      "HAMMER_TENANT_REQUIRED",
-      "Hammer Burger billing controls are restricted to the Hammer tenant.",
+      "CLUB_MODULE_REQUIRED",
+      "Club billing needs the Club memberships module. Ask Tenvo to switch it on for this business.",
       403,
     );
   }

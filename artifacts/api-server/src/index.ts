@@ -1,3 +1,4 @@
+import { backfillLegacyModules } from "./server/tenant-modules";
 import {ensureMemberReviewLogins} from './server/member-review-auth';
 import { ensureMemberDeletion } from "./server/member-lifecycle";
 import { startAccountDeletionWorker } from "./server/member-deletion";
@@ -42,6 +43,8 @@ async function start(): Promise<void> {
  void checkPushReceipts();
  setInterval(checkPushReceipts,60000).unref();
  await ensureLaunchFeatures();
+ // One-time: moves Hammer Burger's old hard-coded features into its module settings.
+ await backfillLegacyModules();
   await ensureStaffVisits();
   if (process.env.DEV_ECHO_AUTH_CODE === "true") {
     if (process.env.NODE_ENV === "production") {

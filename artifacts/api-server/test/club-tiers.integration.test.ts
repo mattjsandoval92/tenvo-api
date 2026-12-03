@@ -1,3 +1,4 @@
+import { LEGACY_HAMMER_MODULES } from "../src/server/tenant-module-config";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
@@ -31,8 +32,8 @@ describe.skipIf(!enabled)("Hammer paid club tier installation", () => {
 
   beforeAll(async () => {
     const hammer = await db.execute(sql`
-      INSERT INTO tenants (slug, name, operating_mode)
-      VALUES ('hammer-burger', ${`Hammer tier test ${suffix}`}, 'club')
+      INSERT INTO tenants (slug, name, operating_mode, features)
+      VALUES ('hammer-burger', ${`Hammer tier test ${suffix}`}, 'club', ${JSON.stringify({ modules: LEGACY_HAMMER_MODULES })}::jsonb)
       RETURNING id
     `);
     hammerTenantId = rows<{ id: string }>(hammer)[0]!.id;

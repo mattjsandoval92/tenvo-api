@@ -1,3 +1,4 @@
+import { enabledModules } from "./../server/tenant-module-config";
 import { signupRouter } from "./signup";
 import { Router, type IRouter } from "express";
 import { and, asc, eq, sql } from "drizzle-orm";
@@ -584,6 +585,7 @@ router.get("/staff/me", requireStaff("staff", true), async (req: TenantRequest, 
     operatingMode: tenant?.operatingMode ?? "loyalty",
     // Per-business settings the dashboard uses to decide what to show.
     coldBeer: tenant ? [...await coldBeerCapabilities(tenant.id).catch(() => new Set<string>())] : [],
+    modules: tenant ? enabledModules(tenant.features) : [],
     adminSections: Array.isArray((tenant?.features as Record<string, unknown> | undefined)?.adminSections)
       ? (tenant!.features as Record<string, unknown>).adminSections
       : null,

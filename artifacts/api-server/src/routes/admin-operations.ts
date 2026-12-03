@@ -588,7 +588,7 @@ router.get("/admin/settings", requireStaff("manager"), async (req: TenantRequest
   });
 });
 
-const PLATFORM_MANAGED_FEATURES = ["coldBeer", "adminSections"];
+const PLATFORM_MANAGED_FEATURES = ["coldBeer", "adminSections", "modules"];
 router.patch("/admin/settings", requireStaff("owner"), async (req: TenantRequest, res): Promise<void> => {
   const parsed = settingsSchema.partial().safeParse(req.body);
   if (!parsed.success) return invalid(res, parsed.error.flatten());

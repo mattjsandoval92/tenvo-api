@@ -214,8 +214,9 @@ export async function requestMemberSmsCode(input: {
       return "cooldown";
     }
 
-    const [tenant] = await tx.select({ slug: tenants.slug }).from(tenants).where(eq(tenants.id, input.tenantId)).limit(1);
-    const delivery = await verifier().start(input.phone, tenant?.slug === "hammer-burger" ? "Hammer Burger" : undefined);
+    // Every business's codes are sent under its own name.
+    const [tenant] = await tx.select({ name: tenants.name }).from(tenants).where(eq(tenants.id, input.tenantId)).limit(1);
+    const delivery = await verifier().start(input.phone, tenant?.name?.trim() || undefined);
     await tx
       .update(memberPhoneChallenges)
       .set({ consumedAt: new Date() })

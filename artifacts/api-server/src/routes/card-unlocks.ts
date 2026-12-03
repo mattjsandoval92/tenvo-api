@@ -1,3 +1,4 @@
+import {clubPreset,HAMMER_PRESET} from '../server/tenant-modules';
 import {sampleEventImages} from './event-sample-images';
 import { Router, type IRouter } from 'express';
 import { db, pool } from '@workspace/db';
@@ -45,7 +46,7 @@ router.get('/me/card-unlocks', requireMember, async (req: AuthenticatedMemberReq
      WHERE c.tenant_id=${req.tenantId!} AND c.member_id=${req.memberId} AND e.title NOT LIKE '[Sample]%'
      ORDER BY c.checked_in_at,c.event_id OFFSET 5 LIMIT 1
     ) sixth
-    WHERE EXISTS(SELECT 1 FROM members WHERE id=${req.memberId} AND tenant_id=${req.tenantId!} AND status='active') AND EXISTS(SELECT 1 FROM tenants WHERE id=${req.tenantId!} AND slug='hammer-burger')
+    WHERE EXISTS(SELECT 1 FROM members WHERE id=${req.memberId} AND tenant_id=${req.tenantId!} AND status='active') AND EXISTS(SELECT 1 FROM tenants WHERE id=${req.tenantId!} AND features->'modules'->'club'->>'enabled'='true' AND features->'modules'->'club'->>'preset'=${HAMMER_PRESET})
     ON CONFLICT(tenant_id,member_id,theme_id) DO NOTHING
    `);
    const cards=await tx.execute(sql`SELECT id,theme_id AS "themeId",source_key AS "sourceKey",earned_at AS "earnedAt",revealed_at AS "revealedAt" FROM member_card_unlocks WHERE tenant_id=${req.tenantId!} AND member_id=${req.memberId} ORDER BY earned_at,id`);
@@ -85,8 +86,8 @@ router.post('/admin/events/samples',requireStaff('owner'),async(req:TenantReques
  try{
   await client.query('BEGIN');
   await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',[req.tenantId+':sample-events']);
-  const slug=(await client.query('SELECT slug FROM tenants WHERE id=$1',[req.tenantId])).rows[0]?.slug;
-  if(slug!=='hammer-burger'){await client.query('ROLLBACK');res.status(403).json({message:'These samples are for Hammer Burger.'});return;}
+  // The sample events are part of the Hammer content pack.
+  if((await clubPreset(req.tenantId,client))!==HAMMER_PRESET){await client.query('ROLLBACK');res.status(403).json({message:'There are no sample events for this business yet.'});return;}
   const samples=[
    {title:'[Sample] Neighborhood Pop-up',description:'Burgers, familiar faces, and a good excuse to get together. Sample event for app preview; not an announced gathering.',photo:'classic',days:7},
    {title:'[Sample] Mug Club Social',description:'A little time with your fellow regulars. Sample event for app preview; dates and details are placeholders.',photo:'beer',days:14},
