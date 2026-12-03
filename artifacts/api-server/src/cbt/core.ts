@@ -15,19 +15,49 @@ export async function transaction<T>(fn: (c: PoolClient) => Promise<T>) {
   try { await c.query("BEGIN"); const result = await fn(c); await c.query("COMMIT"); return result; }
   catch(e) { await c.query("ROLLBACK"); throw e; } finally { c.release(); }
 }
-export async function assertSandbox() {
-  if (process.env.NODE_ENV === "production" || !/^tenvo_cbt_test_[a-f0-9]{32}$/.test(process.env.CBT_ISOLATED_DATABASE ?? "")) fail(404, "Not available");
+export type Capability = "directory" | "offers" | "community" | "store";
+export const CAPABILITIES: readonly Capability[] = ["directory", "offers", "community", "store"];
+// Offers and the store still run on synthetic/mock rules only, so a live business cannot switch them on yet.
+export const LIVE_CAPABILITIES: readonly Capability[] = ["directory", "community"];
+
+/** True only inside the disposable database created by scripts/src/cbt-sandbox.mjs. */
+export async function isSandbox(): Promise<boolean> {
+  if (process.env.NODE_ENV === "production" || !/^tenvo_cbt_test_[a-f0-9]{32}$/.test(process.env.CBT_ISOLATED_DATABASE ?? "")) return false;
   const result = await pool.query("SELECT current_database() AS name");
-  if (result.rows[0]?.name !== process.env.CBT_ISOLATED_DATABASE) fail(503, "Isolated database mismatch");
+  return result.rows[0]?.name === process.env.CBT_ISOLATED_DATABASE;
 }
-export async function authorize(tenantId: string) {
-  await assertSandbox();
-  const row = await pool.query("SELECT 1 FROM cbt_businesses b JOIN tenants t ON t.id=b.tenant_id WHERE b.tenant_id=$1 AND t.slug='cold-beer-tracker' AND t.status='active'", [tenantId]);
-  if (!row.rowCount) fail(403, "Cold Beer Tracker business access required");
+export async function assertSandbox() {
+  if (!(await isSandbox())) fail(404, "Not available");
+}
+/**
+ * What an enrolled business may use.
+ * - A synthetic business inside the disposable sandbox database gets everything (test fixtures only).
+ * - Any other business needs `features.coldBeer.<capability> = true` on its tenant, and only
+ *   LIVE_CAPABILITIES are honoured. This holds in every environment, the sandbox included.
+ */
+export async function capabilities(tenantId: string): Promise<Set<Capability>> {
+  const row = (await pool.query(
+    "SELECT b.synthetic, t.features->'coldBeer' AS config FROM cbt_businesses b JOIN tenants t ON t.id=b.tenant_id WHERE b.tenant_id=$1 AND t.status='active'",
+    [tenantId],
+  )).rows[0];
+  if (!row) return new Set();
+  if (row.synthetic === true && await isSandbox()) return new Set(CAPABILITIES);
+  const config = row.config && typeof row.config === "object" ? row.config as Record<string, unknown> : {};
+  return new Set(LIVE_CAPABILITIES.filter(c => config[c] === true));
+}
+export async function authorize(tenantId: string, capability?: Capability) {
+  const granted = await capabilities(tenantId);
+  if (!granted.size || (capability && !granted.has(capability))) fail(403, "Cold Beer Tracker business access required");
+}
+/** Whether this business holds real records. Sandbox businesses are always synthetic. */
+export async function isSynthetic(tenantId: string): Promise<boolean> {
+  const row = (await pool.query("SELECT synthetic FROM cbt_businesses WHERE tenant_id=$1", [tenantId])).rows[0];
+  return row?.synthetic !== false;
 }
 export const actor = (req: TenantRequest): Actor => ({
   tenantId: req.tenantId!, id: (req as TenantRequest & {memberId?:string}).memberId ?? req.session?.staffUserId!,
-  role: (req as TenantRequest & {memberId?:string}).memberId ? "member" : req.session?.staffRole === "owner" ? "owner" : "staff",
+  // A platform administrator working inside a selected business acts as its owner.
+  role: (req as TenantRequest & {memberId?:string}).memberId ? "member" : req.session?.staffRole === "owner" || req.session?.staffRole === "platform_admin" ? "owner" : "staff",
 });
 export function owner(a: Actor) { if(a.role !== "owner") fail(403, "Owner access required"); }
 export async function memberOf(c: PoolClient | typeof pool, tenantId: string, memberId: string) {

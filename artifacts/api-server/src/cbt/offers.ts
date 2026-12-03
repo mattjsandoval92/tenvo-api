@@ -20,7 +20,7 @@ export function periodKey(now:Date,config:z.infer<typeof offerConfig>){
   return d.toISOString().slice(0,10);
 }
 export async function enrollPartner(a:Actor,barId:string,enrolled:boolean){
-  await authorize(a.tenantId);owner(a);uuid.parse(barId);
+  await authorize(a.tenantId,"offers");owner(a);uuid.parse(barId);
   return transaction(async c=>{
     if(!(await c.query("SELECT 1 FROM cbt_bars WHERE tenant_id=$1 AND id=$2",[a.tenantId,barId])).rowCount)fail(404,"Bar not found");
     await c.query("INSERT INTO cbt_partners(tenant_id,bar_id,enrolled) VALUES($1,$2,$3) ON CONFLICT(tenant_id,bar_id) DO UPDATE SET enrolled=$3",[a.tenantId,barId,enrolled]);
@@ -28,7 +28,7 @@ export async function enrollPartner(a:Actor,barId:string,enrolled:boolean){
   });
 }
 export async function saveLocation(a:Actor,input:unknown){
-  await authorize(a.tenantId);owner(a);const v=z.object({barId:uuid,name:text()}).strict().parse(input);
+  await authorize(a.tenantId,"offers");owner(a);const v=z.object({barId:uuid,name:text()}).strict().parse(input);
   return transaction(async c=>{
     if(!(await c.query("SELECT 1 FROM cbt_partners WHERE tenant_id=$1 AND bar_id=$2 AND enrolled",[a.tenantId,v.barId])).rowCount)fail(400,"Enroll the partner first");
     const row=(await c.query("INSERT INTO cbt_locations(tenant_id,bar_id,name) VALUES($1,$2,$3) RETURNING *",[a.tenantId,v.barId,v.name])).rows[0];
@@ -36,7 +36,7 @@ export async function saveLocation(a:Actor,input:unknown){
   });
 }
 export async function assignStaff(a:Actor,input:unknown){
-  await authorize(a.tenantId);owner(a);const v=z.object({staffId:uuid,locationId:uuid,assigned:z.boolean()}).strict().parse(input);
+  await authorize(a.tenantId,"offers");owner(a);const v=z.object({staffId:uuid,locationId:uuid,assigned:z.boolean()}).strict().parse(input);
   return transaction(async c=>{
     if(!(await c.query("SELECT 1 FROM staff_users WHERE tenant_id=$1 AND id=$2 AND active",[a.tenantId,v.staffId])).rowCount)fail(404,"Staff not found");
     if(!(await c.query("SELECT 1 FROM cbt_locations WHERE tenant_id=$1 AND id=$2",[a.tenantId,v.locationId])).rowCount)fail(404,"Location not found");
@@ -46,7 +46,7 @@ export async function assignStaff(a:Actor,input:unknown){
   });
 }
 export async function saveOffer(a:Actor,input:unknown){
-  await authorize(a.tenantId);owner(a);const v=offerInput.parse(input);
+  await authorize(a.tenantId,"offers");owner(a);const v=offerInput.parse(input);
   return transaction(async c=>{
     for(const id of v.config.planIds)if(!(await c.query("SELECT 1 FROM plans WHERE tenant_id=$1 AND id=$2",[a.tenantId,id])).rowCount)fail(400,"Plan must belong to this business");
     if(v.id){
@@ -66,7 +66,7 @@ async function checkLocation(c:PoolClient,a:Actor,id:string){
   if(a.role!=="owner"&&!(await c.query("SELECT 1 FROM cbt_assignments WHERE tenant_id=$1 AND staff_id=$2 AND location_id=$3 FOR SHARE",[a.tenantId,a.id,id])).rowCount)fail(403,"Staff is not assigned to this location");
 }
 export async function redeemOffer(a:Actor,input:unknown,clock?:Date){
-  await authorize(a.tenantId);
+  await authorize(a.tenantId,"offers");
   const v=z.object({offerId:uuid,memberId:uuid,locationId:uuid,requestKey:uuid,confirmed:z.literal(true)}).strict().parse(input);
   return transaction(async c=>{
     await checkLocation(c,a,v.locationId);await memberOf(c,a.tenantId,v.memberId);

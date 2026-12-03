@@ -10,7 +10,7 @@ export const barInput=z.object({
 export const readingInput=z.object({barId:uuid,sourceKey:text(),source:text(500),temperature:z.number().finite().min(-100).max(200),
   unit:z.enum(["C","F"]).nullable().default(null),measuredAt:z.string().datetime({offset:true}).nullable().default(null)}).strict();
 export async function saveBar(a:Actor,input:unknown){
-  await authorize(a.tenantId);owner(a);const v=barInput.parse(input);
+  await authorize(a.tenantId,"directory");owner(a);const v=barInput.parse(input);
   return transaction(async c=>{
     const r=await c.query(`INSERT INTO cbt_bars(tenant_id,name,city,address,lat,lng,verification,source_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
       ON CONFLICT(tenant_id,source_key) DO UPDATE SET name=excluded.name,city=excluded.city,address=excluded.address,lat=excluded.lat,lng=excluded.lng,verification=excluded.verification RETURNING *`,
@@ -19,7 +19,7 @@ export async function saveBar(a:Actor,input:unknown){
   });
 }
 export async function saveReading(a:Actor,input:unknown){
-  await authorize(a.tenantId);owner(a);const v=readingInput.parse(input);
+  await authorize(a.tenantId,"directory");owner(a);const v=readingInput.parse(input);
   return transaction(async c=>{
     if(!(await c.query("SELECT 1 FROM cbt_bars WHERE tenant_id=$1 AND id=$2",[a.tenantId,v.barId])).rowCount)fail(404,"Bar not found");
     const r=await c.query(`INSERT INTO cbt_readings(tenant_id,bar_id,source_key,source,temperature,unit,measured_at) VALUES($1,$2,$3,$4,$5,$6,$7)
@@ -39,7 +39,7 @@ const directoryQuery=pagination.extend({
 }).strict().refine(v=>(v.lat===undefined)===(v.lng===undefined),"Both search coordinates required")
  .refine(v=>v.radiusKm===undefined||v.lat!==undefined,"Coordinates required for radius");
 export async function directory(a:Actor,input:unknown){
-  await authorize(a.tenantId);const q=directoryQuery.parse(input);
+  await authorize(a.tenantId,"directory");const q=directoryQuery.parse(input);
   // Search coordinates stay in transient SQL parameters and are never saved to a member profile or request audit.
   const result=await pool.query(`WITH entries AS (
     SELECT b.*,r.temperature,r.unit,r.source,r.measured_at,r.id AS reading_id,

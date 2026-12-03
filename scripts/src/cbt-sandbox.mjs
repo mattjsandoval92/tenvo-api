@@ -40,7 +40,6 @@ async function main(){
     for(const f of (await readdir(root+"lib/db/migrations")).filter(f=>f.endsWith(".sql")).sort()){
       try{await c.query(await readFile(root+"lib/db/migrations/"+f,"utf8"))}catch(e){throw Error("Disposable migration "+f+" failed ("+e.code+")")}
     }
-    await c.query(await readFile(root+"artifacts/api-server/src/cbt/schema.sql","utf8"));
   }finally{await c.end()}
   if(process.argv.includes("--serve")){
     await run("pnpm",["--filter","@workspace/scripts","exec","tsx","../artifacts/api-server/src/cbt/seed-run.ts"],env);
@@ -52,8 +51,8 @@ async function main(){
     await run("node",["--enable-source-maps","dist/index.mjs"],env,root+"artifacts/api-server");
   }else{
     env.CBT_TEST_DATABASE="true";env.CLUB_TEST_DATABASE="true";
-    const suites=process.argv.includes("--rewards-only")?["rewards-test.integration.test.ts"]:process.argv.includes("--payments-only")?["owner-payments.test.ts","owner-payments.integration.test.ts","payments-format.test.ts","payment-filters.test.ts"]:process.argv.includes("--square-only")?["square.integration.test.ts","square-provider.test.ts","square-live-ui.test.tsx","instagram-provider.test.ts"]:process.argv.includes("--cbt-only")?["cbt.integration.test.ts"]:
-      ["cbt.integration.test.ts","entitlements.integration.test.ts","club.integration.test.ts","club-tiers.integration.test.ts","club-owner-stripe-billing.test.ts","club-owner-stripe-billing-route.test.ts","club-plan-readiness.test.ts","phase4.integration.test.ts","../src/routes/launch-features.test.ts"];
+    const suites=process.argv.includes("--rewards-only")?["rewards-test.integration.test.ts"]:process.argv.includes("--payments-only")?["owner-payments.test.ts","owner-payments.integration.test.ts","payments-format.test.ts","payment-filters.test.ts"]:process.argv.includes("--square-only")?["square.integration.test.ts","square-provider.test.ts","square-live-ui.test.tsx","instagram-provider.test.ts"]:process.argv.includes("--cbt-only")?["cbt.integration.test.ts","cbt-live-business.integration.test.ts"]:
+      ["cbt.integration.test.ts","cbt-live-business.integration.test.ts","entitlements.integration.test.ts","club.integration.test.ts","club-tiers.integration.test.ts","club-owner-stripe-billing.test.ts","club-owner-stripe-billing-route.test.ts","club-plan-readiness.test.ts","phase4.integration.test.ts","../src/routes/launch-features.test.ts"];
     for(const file of suites){
       const source=await readFile(root+"artifacts/api-server/test/"+file,"utf8");
       for(const [,flag] of source.matchAll(/process\.env\.([A-Z][A-Z0-9_]*_TEST_DATABASE)\s*===\s*["']true["']/g))env[flag]="true";

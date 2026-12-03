@@ -20,3 +20,9 @@ The local mobile design is a separate preview, not a connected client.
 **Why:** The user explicitly excluded mobile design changes and claims of mobile integration from the backend work.
 
 **How to apply:** Do not alter or claim connection of that design when working on backend or owner dashboard capabilities.
+
+**Update 2026-12-02 (user decision):** Cold Beer Tracker is now a per-business feature rather than a sandbox-only module. The user approved switching on the directory (and optionally community) for a real Cold Beer business so its owner can manage bars and readings. Availability is controlled by enrolment plus `features.coldBeer` on the tenant; see `artifacts/api-server/src/cbt/README.md`.
+
+**Why:** The client needs to manage live bars, temperatures, events and updates for the Cold Beer app.
+
+**How to apply:** Keep everything above about Hammer Burger, partners and offers. Offers and the store remain sandbox-only and cannot be enabled for a real business. Do not reintroduce environment or slug checks as the availability gate. Publishing is still the user's explicit step.

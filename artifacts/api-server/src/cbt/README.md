@@ -1,17 +1,26 @@
-# Cold Beer Tracker isolated backend
+# Cold Beer Tracker backend
 
-## Safety boundary
+## Availability
 
-This module is intentionally non-production. Every request checks:
+Cold Beer Tracker is switched on per business, not per environment and not by a reserved slug.
 
-1. `NODE_ENV` is not production.
-2. `CBT_ISOLATED_DATABASE` names a newly created `tenvo_cbt_test_<UUID>` database.
-3. The connected database identity matches that name.
-4. The authenticated tenant is the active `cold-beer-tracker` business enrolled in `cbt_businesses`.
+A business can use it when all of these hold:
 
-Member tenant identity comes from the member session, never a header. Staff use the current staff tenant and database role. Owner mutation endpoints additionally require the configured dashboard Origin. Location staff must have an explicit assignment for a redemption.
+1. Its tenant is active.
+2. It has a row in `cbt_businesses` (created by enrolment).
+3. Its tenant has `features.coldBeer.<capability> = true`.
 
-`schema.sql` is NOT a managed-development migration and is NOT run on application startup, build, production or the shared preview database. Do not push this schema to those databases. The disposable runner applies it explicitly to its newly created empty database. Existing application schemas/migrations are applied there to run synthetic regressions, without copying customer records.
+Capabilities: `directory` (bars, readings, import), `community`, `offers` (partners, locations, staff assignments, offers, redemptions) and `store`. Only `directory` and `community` can be switched on for a real business. `offers` and `store` still run on synthetic/mock rules and stay sandbox-only until their commercial and authorization decisions are made.
+
+A platform administrator enrols a business from Client workspaces in the dashboard, or with `PUT /api/platform/tenants/:id/cold-beer` `{enabled, capabilities?: {directory, community}, website?, adminSections?}`. Enrolment marks the business `synthetic = false`. Switching off closes access and keeps the records.
+
+The disposable sandbox is unchanged: a synthetic business (`synthetic = true`) inside a `tenvo_cbt_test_<UUID>` database gets every capability so the full suites can run. A non-synthetic business follows its own settings even there.
+
+Member tenant identity comes from the member session, never a header. Staff use the current staff tenant and database role; a platform administrator working inside a selected business acts as its owner. Owner mutation endpoints additionally require the configured dashboard Origin. Location staff must have an explicit assignment for a redemption.
+
+## Schema
+
+Tables are declared in `lib/db/src/schema/cold-beer.ts` and mirrored by the re-runnable `lib/db/migrations/20261203_cold_beer_tracker.sql`. They reach managed development through the normal schema push and production through the publish diff. Nothing here runs as startup or build-time DDL. Before publishing, confirm the `cbt_*` tables exist in managed development and that the publish diff only adds them.
 
 ## Run
 
@@ -60,6 +69,10 @@ Mock-only raw signed webhook: `POST /api/cbt/shopify-webhooks/:tenantId` with ex
 - Community is text-only. Treat bodies as text; never inject them as HTML. Replies inherit topic; depth is capped at eight nodes. All member reads check every ancestor and both block directions. Removed/deleted ancestors cannot be reactivated. Removal wipes body text. Posting/reaction, report, block and deletion rate limits apply; suspension does not prevent deleting one's own content.
 - Shopify status starts disconnected. Tests use a process-local per-tenant mock adapter, explicit product selection, variant availability and tenant/member/generation-scoped carts. Mock checkout URLs are synthetic and not payable. Disconnection/revocation clears selections and carts and invalidates generation. No live checkout has been tested.
 
+## Loading the real directory
+
+`node scripts/src/cbt-build-import.mjs <reference.json> [--unit F|C|unknown] > import.json` converts the curated public list into import rows. The owner pastes that file into Directory → Run import. Bars are keyed by name and city and readings by their source id, so the import is safe to repeat.
+
 ## Still pending
 
-The real curated directory (139 rows, 136 distinct readings, 135 mapped) has not been imported. Partner commercial/reset/settlement decisions are not finalized. Shopify permanent myshopify domain and supported per-business authorization are pending. The existing mobile design is untouched and is not connected to these APIs.
+The curated directory has not been imported into a live business. There is no public (signed-out) directory feed yet, so the mobile app is not connected to these APIs. Partner commercial/reset/settlement decisions are not finalized. Shopify permanent myshopify domain and supported per-business authorization are pending.
