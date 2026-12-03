@@ -11,7 +11,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   return <label>{label}{children}</label>;
 }
 
-export function MembersPanel({ role = "staff", club = false }: { role?: string; club?: boolean }) {
+export function MembersPanel({ role = "staff", club = false, points = false }: { role?: string; club?: boolean; points?: boolean }) {
   const [tab, setTab] = useState<"directory" | "points">("directory");
   const [query, setQuery] = useState("");
 
@@ -86,7 +86,7 @@ export function MembersPanel({ role = "staff", club = false }: { role?: string; 
   }
 
   return <div>
-    {role !== "staff" && !club && (
+    {role !== "staff" && !club && points && (
       <div className="filters">
         <div className="segment-control" style={{ gridTemplateColumns: "1fr 1fr" }}>
           <button className={tab === "directory" ? "selected" : ""} onClick={() => setTab("directory")}>Directory</button>
@@ -94,7 +94,7 @@ export function MembersPanel({ role = "staff", club = false }: { role?: string; 
         </div>
       </div>
     )}
-    {tab === "directory" || club ? (
+    {tab === "directory" || club || !points ? (
     <div className="workspace-grid">
       <section className="card">
         <div className="card-heading"><div><p className="eyebrow">MEMBER DIRECTORY</p><h2>Members</h2></div></div>
@@ -421,6 +421,7 @@ export function SettingsPanel({ role = "owner", onModeChange }: { role?: string;
 }
 
 function KeyValueEditor({ title, value, onChange }: { title: string; value: AnyRow; onChange: (value: AnyRow) => void }) {
-  const entries = Object.entries(value);
+  // Structured values (module settings such as coldBeer) are managed elsewhere and kept as-is.
+  const entries = Object.entries(value).filter(([, item]) => item === null || typeof item !== "object");
   return <fieldset><legend>{title}</legend>{entries.map(([key, item]) => <div className="key-value" key={key}><input aria-label={`${title} key`} value={key} readOnly /><input aria-label={`${title} value`} value={String(item)} onChange={(e) => onChange({ ...value, [key]: e.target.value })} /><button type="button" onClick={() => { const next = { ...value }; delete next[key]; onChange(next); }}>×</button></div>)}<button type="button" onClick={() => onChange({ ...value, [`key_${entries.length + 1}`]: "" })}>+ Add field</button></fieldset>;
 }

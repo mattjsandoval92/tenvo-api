@@ -587,10 +587,20 @@ router.get("/admin/settings", requireStaff("manager"), async (req: TenantRequest
   });
 });
 
+const PLATFORM_MANAGED_FEATURES = ["coldBeer", "adminSections"];
 router.patch("/admin/settings", requireStaff("owner"), async (req: TenantRequest, res): Promise<void> => {
   const parsed = settingsSchema.partial().safeParse(req.body);
   if (!parsed.success) return invalid(res, parsed.error.flatten());
   const { orderingMode, ...settings } = parsed.data;
+  if (settings.features) {
+    // Module enrolment and menu sections are set by platform administrators
+    // (PUT /api/platform/tenants/:id/cold-beer). An owner's settings save keeps them unchanged.
+    const current = await db.query.tenants.findFirst({ columns: { features: true }, where: eq(tenants.id, req.tenantId!) });
+    const saved = (current?.features ?? {}) as Record<string, unknown>;
+    const kept = Object.fromEntries(PLATFORM_MANAGED_FEATURES.filter((k) => saved[k] !== undefined).map((k) => [k, saved[k]]));
+    const incoming = Object.fromEntries(Object.entries(settings.features as Record<string, unknown>).filter(([k]) => !PLATFORM_MANAGED_FEATURES.includes(k)));
+    settings.features = { ...incoming, ...kept };
+  }
   const [tenant] = await db.update(tenants).set({
     ...settings,
     ...(orderingMode ? { posProvider: orderingMode } : {}),

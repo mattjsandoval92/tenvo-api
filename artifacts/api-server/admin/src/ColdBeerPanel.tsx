@@ -58,7 +58,7 @@ function OwnerConsole() {
   return (
     <div className="cbt">
       {state.synthetic && <Notice />}
-      <nav className="cbt-tabs" aria-label="Cold Beer Tracker sections">{tabs.map(([k, l]) => <button key={k} className={current === k ? "on" : ""} onClick={() => { setTab(k); setMsg(null); }} data-testid={`tab-cbt-${k}`}>{l}</button>)}</nav>
+      <div className="cbt-tabs" role="tablist" aria-label="Cold Beer Tracker sections">{tabs.map(([k, l]) => <button key={k} role="tab" aria-selected={current === k} className={current === k ? "on" : ""} onClick={() => { setTab(k); setMsg(null); }} data-testid={`tab-cbt-${k}`}>{l}</button>)}</div>
       {msg && <p className={`cbt-msg ${msg.ok ? "success" : "error"}`} role="status" data-testid="text-cbt-message">{msg.text}</p>}
       {current === "directory" && <DirectoryTab {...ctx} />}
       {current === "partners" && <PartnersTab {...ctx} />}

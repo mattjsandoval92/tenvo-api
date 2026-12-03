@@ -86,6 +86,13 @@ describe.runIf(process.env.CBT_TEST_DATABASE==="true")("Cold Beer Tracker live b
     expect([...await capabilities(tenant)].sort()).toEqual(["community","directory"]);
     await owner.get("/api/cbt/admin/moderation").expect(200);
   });
+  it("an owner's settings save cannot change module settings",async()=>{
+    // Reproduces the dashboard sending the module setting back as text.
+    await owner.patch("/api/admin/settings").send({features:{coldBeer:"[object Object]",adminSections:"coldbeer",customFlag:"on"}}).expect(200);
+    const row=(await pool.query("SELECT features FROM tenants WHERE id=$1",[tenant])).rows[0].features;
+    expect(row.coldBeer).toEqual({directory:true,community:true}); expect(row.adminSections).toEqual(["coldbeer","events","staff"]); expect(row.customFlag).toBe("on");
+    expect([...await capabilities(tenant)].sort()).toEqual(["community","directory"]);
+  });
   it("switching off closes it again and keeps the records",async()=>{
     await enrol(tenant,{enabled:false,adminSections:null}).expect(200);
     await owner.get("/api/cbt/admin/state").expect(403);
