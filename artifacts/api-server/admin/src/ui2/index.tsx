@@ -7,9 +7,9 @@ import "./ui2.css";
 
 const cx = (...parts: Array<string | false | null | undefined>) => parts.filter(Boolean).join(" ");
 
-/** Scope root. Everything inside uses v2 tokens; follows the admin's dark class. */
+/** Scope root. Everything inside uses v2 tokens. Leave `dark` unset to follow the admin's dark class; true or false forces a mode. */
 export function TvRoot({ children, className, dark }: { children: ReactNode; className?: string; dark?: boolean }) {
-  return <div className={cx("tv", dark && "tv-dark", className)}>{children}</div>;
+  return <div className={cx("tv", dark === true && "tv-dark", dark === false && "tv-light", className)}>{children}</div>;
 }
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
