@@ -34,6 +34,7 @@ import { AttendancePanel, AttendanceReport, ClubTiersPanel } from "./ClubPanels"
 import { MemberPage } from "./MemberPage";
 import { AuthView } from "./AuthView";
 import { api, type Session } from "./api";
+import { DesignPreview } from "./ui2/DesignPreview";
 import { EventsPanel } from "./EventsPanel";
 import { SocialsPanel } from "./SocialsPanel";
 
@@ -53,7 +54,7 @@ type NavKey =
   | "brand"
   | "socials"
   | "settings"
-  | "pos-test" | "coldbeer" | "checkin" | "clubtiers" | "attendance" | "square" | "payments" | "rewards-test";
+  | "pos-test" | "coldbeer" | "checkin" | "clubtiers" | "attendance" | "square" | "payments" | "rewards-test" | "design";
 
 type NavGroup = "service" | "members" | "engage" | "setup";
 const navGroups: Array<{ key: NavGroup; label: string }> = [
@@ -66,10 +67,10 @@ const navGroupOf: Record<NavKey, NavGroup> = {
   coldbeer: "service", checkin: "service", overview: "service", redeem: "service", points: "service",
   members: "members", plans: "members", clubtiers: "members", attendance: "members", reports: "members", payments: "members",
   push: "engage", events: "engage", brand: "engage", socials: "engage",
-  locations: "setup", catalog: "setup", staff: "setup", integrations: "setup", square: "setup", settings: "setup", "pos-test": "setup", "rewards-test": "setup",
+  locations: "setup", catalog: "setup", staff: "setup", integrations: "setup", square: "setup", settings: "setup", "pos-test": "setup", "rewards-test": "setup", design: "setup",
 };
 // Panels addressable by ?panel= with real history entries.
-const DEEP_PANELS: NavKey[] = ["square", "payments", "rewards-test"];
+const DEEP_PANELS: NavKey[] = ["square", "payments", "rewards-test", "design"];
 const deepPanel = () => { const p = new URLSearchParams(window.location.search).get("panel") as NavKey | null; return p && DEEP_PANELS.includes(p) ? p : null; };
 
 const navigation: Array<{ key: NavKey; label: string; icon: any }> = [
@@ -95,6 +96,7 @@ const navigation: Array<{ key: NavKey; label: string; icon: any }> = [
   { key: "socials", label: "Socials", icon: Camera },
   { key: "settings", label: "Tenant settings", icon: Settings },
   { key: "rewards-test", label: "Rewards test (Sandbox)", icon: FlaskConical },
+  { key: "design", label: "Design system v2", icon: Palette },
 ];
 if (import.meta.env.DEV) {
   navigation.push({ key: "pos-test", label: "POS Test Console — Development Only", icon: Terminal });
@@ -133,8 +135,8 @@ function StaffApp() {
   const [tenantName, setTenantName] = useState("Workspace");
   useEffect(() => { document.documentElement.classList.toggle("dark", dark); localStorage.setItem("tenvo-admin-appearance", dark ? "dark" : "light"); }, [dark]);
   const [session, setSession] = useState<Session | null>();
-  const [platform, setPlatform] = useState(() => { const p = new URLSearchParams(window.location.search).get("panel"); return p !== "socials" && p !== "square" && p !== "payments" && p !== "rewards-test"; });
-  const [active, setActive] = useState<NavKey>(() => { const p = new URLSearchParams(window.location.search).get("panel"); return p === "clubtiers" ? "clubtiers" : p === "socials" ? "socials" : p === "square" ? "square" : p === "payments" ? "payments" : p === "rewards-test" ? "rewards-test" : "overview"; });
+  const [platform, setPlatform] = useState(() => { const p = new URLSearchParams(window.location.search).get("panel"); return p !== "socials" && p !== "square" && p !== "payments" && p !== "rewards-test" && p !== "design"; });
+  const [active, setActive] = useState<NavKey>(() => { const p = new URLSearchParams(window.location.search).get("panel"); return p === "clubtiers" ? "clubtiers" : p === "socials" ? "socials" : p === "square" ? "square" : p === "payments" ? "payments" : p === "rewards-test" ? "rewards-test" : p === "design" ? "design" : "overview"; });
   useEffect(() => {
     const onPop = () => {
       const saved = window.history.state?.tenvoPanel;
@@ -182,7 +184,8 @@ function StaffApp() {
 
   const isPlatformAdmin = session.staff.role === "platform_admin";
   // Authorized synthetic rewards tester takes precedence over the forced platform view (works with no selected tenant).
-  const rewardsTestActive = active === "rewards-test" && !platform;
+  // Platform-only panels that work without a selected client workspace.
+  const rewardsTestActive = (active === "rewards-test" || active === "design") && !platform;
   const showPlatform = isPlatformAdmin && !rewardsTestActive && ((platform && !staffMode) || !session.tenantId);
   const club = session.operatingMode === "club";
   const isStaff = session.staff.role === "staff";
@@ -197,10 +200,11 @@ function StaffApp() {
   if(staffMode && session.tenantId && !showPlatform) return <StaffPwa key={session.tenantId} session={session} name={tenantName} onLogout={async()=>{await api("/api/staff/logout",{method:"POST"});setSession(null);setPlatform(true)}}/>;
   const canSquare = session.staff.role === "owner" || session.staff.role === "platform_admin";
   const canPayments = (session.staff.role === "owner" || session.staff.role === "platform_admin") && !!session.tenantId;
-  const visibleNav = navigation.filter(item=>!allowedSections || allowedSections.includes(item.key)).filter(item=>item.key==="rewards-test" ? isPlatformAdmin : item.key==="payments" ? canPayments : item.key==="square" ? canSquare : item.key==="coldbeer" ? isCbt : (club ? !clubHidden.includes(item.key) && (!isStaff || item.key==="checkin") : !loyaltyHidden.includes(item.key)) && (item.key!=="points" || isHammerPilot) && (club || session.staff.role!=="staff" || item.key==="redeem" || (item.key==="points" && isHammerPilot)) && ((item.key !== "events" && item.key !== "push") || session.staff.role === "owner" || session.staff.role === "platform_admin") && (item.key !== "socials" || session.staff.role === "owner" || session.staff.role === "platform_admin"));
-  const navButton = ({ key, label, icon: Icon }: typeof navigation[number]) => <button key={key} type="button" disabled={!session.tenantId && key !== "events" && key !== "rewards-test"} title={!session.tenantId && key === "events" ? "Select a tenant workspace to manage events" : undefined} aria-label={label} aria-current={!showPlatform && active === key ? "page" : undefined} className={!showPlatform && active === key ? "active" : ""} onClick={() => {go(key);setPlatform(false)}} data-testid={`nav-${key}`}><Icon size={18} aria-hidden="true" /><span>{label}</span></button>;
+  const visibleNav = navigation.filter(item=>!allowedSections || allowedSections.includes(item.key)).filter(item=>item.key==="rewards-test" || item.key==="design" ? isPlatformAdmin : item.key==="payments" ? canPayments : item.key==="square" ? canSquare : item.key==="coldbeer" ? isCbt : (club ? !clubHidden.includes(item.key) && (!isStaff || item.key==="checkin") : !loyaltyHidden.includes(item.key)) && (item.key!=="points" || isHammerPilot) && (club || session.staff.role!=="staff" || item.key==="redeem" || (item.key==="points" && isHammerPilot)) && ((item.key !== "events" && item.key !== "push") || session.staff.role === "owner" || session.staff.role === "platform_admin") && (item.key !== "socials" || session.staff.role === "owner" || session.staff.role === "platform_admin"));
+  const navButton = ({ key, label, icon: Icon }: typeof navigation[number]) => <button key={key} type="button" disabled={!session.tenantId && key !== "events" && key !== "rewards-test" && key !== "design"} title={!session.tenantId && key === "events" ? "Select a tenant workspace to manage events" : undefined} aria-label={label} aria-current={!showPlatform && active === key ? "page" : undefined} className={!showPlatform && active === key ? "active" : ""} onClick={() => {go(key);setPlatform(false)}} data-testid={`nav-${key}`}><Icon size={18} aria-hidden="true" /><span>{label}</span></button>;
   const content =
     showPlatform ? <PlatformPanel onSelect={async()=>{setSession(await api<Session>("/api/staff/me"));setPlatform(false);setActive("overview")}}/> :
+    active === "design" ? (isPlatformAdmin ? <DesignPreview /> : <section className="card" role="alert"><h2>Platform administrator access required</h2></section>) :
     active === "rewards-test" ? (isPlatformAdmin ? <RewardsTestPanel key={`${session.staff.id}-rewards-test`} /> : <section className="card" role="alert" data-testid="rewards-test-restricted"><p className="eyebrow">SYNTHETIC / SQUARE SANDBOX</p><h2>Platform administrator access required</h2><p>The synthetic rewards tester is limited to Tenvo platform administrators. Your account has no access to this beta test workspace, and live rewards are not affected.</p></section>) :
     active === "payments" && !canPayments ? <section className="card" role="alert"><h2>Owner access required</h2><p>Membership payments are available only to the workspace owner or a platform administrator with a selected workspace. Your account cannot view this payment history.</p></section> :
     active === "payments" && canPayments ? <PaymentsPanel key={`${session.staff.id}-${session.tenantId}-payments`} scopeKey={`${session.staff.id}:${session.tenantId}`} /> :
