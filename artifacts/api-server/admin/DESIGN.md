@@ -38,3 +38,16 @@ decimal currencies and ISK/UGX exceptions.
 See `src/server/services/owner-payments.md` (relative to the API package) for
 provider scope, date/accounting semantics, incomplete refund allocation and
 read-permission dependencies.
+
+## Tenvo Service UI v2 (approved 3 Dec 2026, rolling out)
+
+Source of truth: Figma "Tenvo — Dashboard Overhaul" (pages 03 Foundations, 04 Components, 05/06 Screens).
+Code: `admin/src/ui2/` — `tokens.css` (all values, light and dark, scoped to `.tv`), `ui2.css`, and `index.tsx`
+(Button, Badge, Chip, TempPill, Field, TextArea, BarRow, Card, PageHeader, StatTile, Money, NavItem, TabItem/TabBar,
+Stepper, Segmented, VideoTile, EmptyState, DataTable, TopBar, BusinessMark). Wrap a screen in `<TvRoot>` to use them.
+Live preview for platform admins: `/admin/?panel=design`.
+
+Rules: Geist for all text; Geist Mono only for money (`<Money>`). Tenvo indigo is the one product colour for actions,
+links, focus and the current page; a business's own colour appears only as its workspace mark and in customer previews.
+Phone controls ≥ 44 px, desktop toolbars 32 px; content text ≥ 14 px. One video per bar.
+Screens move to v2 one at a time (shell and navigation next); until then the legacy styles above still apply.

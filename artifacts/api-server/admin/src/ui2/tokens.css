@@ -1,0 +1,108 @@
+/* Tenvo Service UI v2 — design tokens.
+   Mirrors the Figma file "Tenvo — Dashboard Overhaul" (variables: Primitives, Color, Spacing; text and effect styles).
+   Scoped to .tv so existing screens are unaffected until they opt in. Dark values follow the admin's html.dark class. */
+@import url("https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@500&display=swap");
+
+.tv {
+  /* Surfaces */
+  --tv-canvas: #ffffff;
+  --tv-surface: #ffffff;
+  --tv-raised: #ffffff;
+  --tv-subtle: #f6f8fa;
+  --tv-inverse: #191d2e;
+  /* Lines */
+  --tv-border: #e3e8ee;
+  --tv-border-strong: #d1d7df;
+  --tv-focus: #4e46dc;
+  /* Text */
+  --tv-text: #191d2e;
+  --tv-text-2: #687385;
+  --tv-text-3: #8792a2;
+  --tv-text-inverse: #ffffff;
+  --tv-link: #4e46dc;
+  /* Action: Tenvo indigo is the one product colour */
+  --tv-primary: #4e46dc;
+  --tv-primary-hover: #3f37c4;
+  --tv-on-primary: #ffffff;
+  --tv-secondary: #ffffff;
+  --tv-danger: #c0362c;
+  --tv-on-danger: #ffffff;
+  --tv-brand-subtle: #f2f2ff;
+  /* Status: always paired with a word */
+  --tv-success: #0e7c4a; --tv-success-subtle: #d7f7e6;
+  --tv-warning: #8c5a00; --tv-warning-subtle: #fdf0d4;
+  --tv-error: #c0362c;   --tv-error-subtle: #fde8e6;
+  --tv-info: #2160d8;    --tv-info-subtle: #e6eeff;
+  /* The business's own colour: workspace mark and customer previews only */
+  --tv-business: #1e8ec7;
+  /* Cold Beer module: the same four tiers as the customer app */
+  --tv-temp-ice: #a8e6ff; --tv-temp-cold: #7fc8ff; --tv-temp-cool: #f4c977; --tv-temp-warm: #ffb8ac;
+  --tv-temp-ink: #0a1f2b; --tv-temp-warm-ink: #4a1a12;
+  /* Shape */
+  --tv-radius-sm: 4px; --tv-radius-md: 6px; --tv-radius-lg: 8px; --tv-radius-full: 999px;
+  --tv-space-1: 4px; --tv-space-2: 8px; --tv-space-3: 12px; --tv-space-4: 16px; --tv-space-5: 20px;
+  --tv-space-6: 24px; --tv-space-8: 32px; --tv-space-10: 40px; --tv-space-12: 48px; --tv-space-16: 64px;
+  /* Elevation: soft, layered, used on controls and floating surfaces only */
+  --tv-shadow-control: 0 1px 1px rgb(0 0 0 / 10%), 0 2px 5px rgb(60 66 87 / 8%);
+  --tv-shadow-raised: 0 1px 1px rgb(0 0 0 / 8%), 0 2px 5px rgb(60 66 87 / 8%), 0 8px 24px rgb(60 66 87 / 6%);
+  --tv-shadow-sheet: 0 -4px 12px rgb(60 66 87 / 8%), 0 -16px 40px rgb(60 66 87 / 14%);
+  /* Type: Geist everywhere; Geist Mono for money only */
+  --tv-font: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --tv-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  color-scheme: light;
+  font-family: var(--tv-font);
+  color: var(--tv-text);
+  background: var(--tv-canvas);
+  font-size: 14px;
+  line-height: 20px;
+  -webkit-font-smoothing: antialiased;
+}
+
+.dark .tv, .tv.tv-dark {
+  --tv-canvas: #0e1120;
+  --tv-surface: #191d2e;
+  --tv-raised: #232839;
+  --tv-subtle: #232839;
+  --tv-inverse: #f6f8fa;
+  --tv-border: #30364a;
+  --tv-border-strong: #4f566b;
+  --tv-focus: #9d9bff;
+  --tv-text: #f6f8fa;
+  --tv-text-2: #a3acb9;
+  --tv-text-3: #8792a2;
+  --tv-text-inverse: #0e1120;
+  --tv-link: #9d9bff;
+  --tv-primary: #9d9bff;
+  --tv-primary-hover: #b3b1ff;
+  --tv-on-primary: #0e1120;
+  --tv-secondary: #232839;
+  --tv-danger: #ff8a7a;
+  --tv-on-danger: #0e1120;
+  --tv-brand-subtle: #1f1b52;
+  --tv-success: #4cc38a; --tv-success-subtle: #0c3324;
+  --tv-warning: #f2b84b; --tv-warning-subtle: #3a2604;
+  --tv-error: #ff8a7a;   --tv-error-subtle: #45140d;
+  --tv-info: #7aa7ff;    --tv-info-subtle: #0f2552;
+  --tv-business: #7fd3ff;
+  --tv-shadow-control: 0 1px 1px rgb(0 0 0 / 40%);
+  --tv-shadow-raised: 0 1px 1px rgb(0 0 0 / 40%), 0 8px 24px rgb(0 0 0 / 30%);
+  color-scheme: dark;
+}
+
+/* Type scale (Figma text styles) */
+.tv-display { font: 600 32px/40px var(--tv-font); letter-spacing: -0.015em; }
+.tv-title { font: 600 24px/32px var(--tv-font); letter-spacing: -0.01em; }
+.tv-heading { font: 600 18px/26px var(--tv-font); letter-spacing: -0.005em; }
+.tv-subhead { font: 600 16px/22px var(--tv-font); }
+.tv-body { font: 400 16px/24px var(--tv-font); }
+.tv-body-sm { font: 400 14px/20px var(--tv-font); }
+.tv-label { font: 500 14px/20px var(--tv-font); }
+.tv-meta { font: 500 12px/16px var(--tv-font); }
+.tv-num-xl { font: 600 56px/60px var(--tv-font); letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.tv-num-l { font: 600 28px/32px var(--tv-font); letter-spacing: -0.015em; font-variant-numeric: tabular-nums; }
+.tv-num-m { font: 600 17px/24px var(--tv-font); font-variant-numeric: tabular-nums; }
+.tv-money { font: 500 14px/20px var(--tv-mono); font-variant-numeric: tabular-nums; }
+.tv-money-l { font: 500 28px/32px var(--tv-mono); letter-spacing: -0.02em; }
+.tv-muted { color: var(--tv-text-2); }
+.tv-faint { color: var(--tv-text-3); }
