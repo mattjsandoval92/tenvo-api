@@ -31,6 +31,7 @@ const throttlePhone = "+14155550125";
 const providerFailurePhone = "+14155550126";
 const claimRacePhone = "+14155550127";
 const sharedTenantPhone = "+14155550188";
+const appSignupPhone = "+14155550129";
 const ip = `192.0.2.${(Number.parseInt(suffix.slice(0, 2), 16) % 200) + 1}`;
 
 describe.skipIf(!enabled)("member SMS verification", () => {
@@ -533,4 +534,23 @@ describe.skipIf(!enabled)("member SMS verification", () => {
     expect(response.status).toBe(400);
     expect(response.body.error).toBe("PHONE_VERIFICATION_REQUIRED");
   });
+
+  it("signs up from the app with name, email and phone, and the email never signs in", async () => {
+    await requestPhone(appSignupPhone, tenantId, `${ip}-app`).expect(200);
+    const verified = await verifyPhone(appSignupPhone, passwordlessCode, tenantId, `${ip}-app`).expect(200);
+    const token = verified.body.token as string;
+    expect(verified.body.member).toMatchObject({ phone: appSignupPhone, phoneVerified: true, profileComplete: false, email: null });
+    const signupEmail = `app-signup-${suffix}@example.test`;
+    const profile = await request(app).patch("/api/me/profile").set("Authorization", `Bearer ${token}`)
+      .send({ name: "Sam Signup", email: ` ${signupEmail.toUpperCase()} ` }).expect(200);
+    expect(profile.body.member).toMatchObject({ name: "Sam Signup", email: signupEmail, profileComplete: true });
+    expect((await request(app).patch("/api/me/profile").set("Authorization", `Bearer ${token}`).send({ email: "not-an-email" })).status).toBe(400);
+    const me = await request(app).get("/api/me").set("Authorization", `Bearer ${token}`).expect(200);
+    expect(me.body.member).toMatchObject({ id: verified.body.member.id, email: signupEmail });
+    // The contact email is unverified, so email sign-in with it must not open this account.
+    const emailToken = await emailLogin(tenantId, signupEmail, `${ip}-app-email`);
+    const emailMember = await request(app).get("/api/me").set("Authorization", `Bearer ${emailToken}`).expect(200);
+    expect(emailMember.body.member.id).not.toBe(verified.body.member.id);
+  });
+
 });

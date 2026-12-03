@@ -170,6 +170,8 @@ export const members = pgTable(
       .references(() => tenants.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     email: text("email"),
+    // Contact email given at app sign-up. Unverified, so it never signs anyone in.
+    contactEmail: text("contact_email"),
     phone: text("phone"),
     phoneVerifiedAt: timestamp("phone_verified_at", { withTimezone: true }),
     memberSince: timestamp("member_since", { withTimezone: true }),

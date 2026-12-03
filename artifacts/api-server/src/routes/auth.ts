@@ -42,7 +42,7 @@ function memberView(member: AuthenticatedMemberRequest["member"]) {
   const phone = member.phone ?? null;
   return {
     id: member.id,
-    email: member.email,
+    email: member.email ?? member.contactEmail ?? null,
     name: member.name,
     phone,
     phoneVerified: Boolean(member.phoneVerifiedAt),
@@ -315,11 +315,20 @@ router.patch("/me/profile", requireMember, async (req: AuthenticatedMemberReques
     return;
   }
   const keys = Object.keys(body);
-  if (!keys.length || keys.some((key) => key !== "name" && key !== "phone")) {
-    res.status(400).json({ error: "INVALID_PROFILE", message: "Only name and an unverified contact phone may be updated directly." });
+  if (!keys.length || keys.some((key) => key !== "name" && key !== "phone" && key !== "email")) {
+    res.status(400).json({ error: "INVALID_PROFILE", message: "Only name, contact email and an unverified contact phone may be updated directly." });
     return;
   }
-  const update: { name?: string; phone?: string } = {};
+  const update: { name?: string; phone?: string; contactEmail?: string } = {};
+  if (Object.hasOwn(body, "email")) {
+    const email = normalizeEmail(body.email);
+    if (!email) {
+      res.status(400).json({ error: "INVALID_EMAIL", message: "Enter a valid email address." });
+      return;
+    }
+    // Stored as a contact address only; it is never used to sign in.
+    update.contactEmail = email;
+  }
   if (Object.hasOwn(body, "name")) {
     if (typeof body.name !== "string") {
       res.status(400).json({ error: "INVALID_NAME", message: "Name must be 2 to 80 characters." });
