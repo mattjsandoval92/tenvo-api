@@ -55,7 +55,7 @@ function contrast(foreground: string, background: string) {
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
-function ThemePreview({ brand }: { brand: Brand }) {
+function ThemePreview({ brand, businessName }: { brand: Brand; businessName?: string }) {
   const style = {
     "--preview-primary": brand.colors.primary,
     "--preview-secondary": brand.colors.secondary,
@@ -78,7 +78,7 @@ function ThemePreview({ brand }: { brand: Brand }) {
         <p>Welcome back</p>
         <h3>Your membership, ready when you are.</h3>
         <div className="preview-pass" style={brand.assets.passArt?.url ? { backgroundImage: `linear-gradient(135deg, transparent, rgb(0 0 0 / 25%)), url(${brand.assets.passArt.url})` } : undefined}>
-          <small>MEMBER PASS</small><strong>HAMMER CLUB</strong><span>ACTIVE</span>
+          <small>MEMBER PASS</small><strong>{(businessName || "Your business").toUpperCase()}</strong><span>ACTIVE</span>
         </div>
         <div className="preview-tier"><span>Current tier</span><strong>Founding Member</strong><small>3 benefits available</small></div>
         <button>View my pass</button>
@@ -87,7 +87,7 @@ function ThemePreview({ brand }: { brand: Brand }) {
   );
 }
 
-export function BrandPanel() {
+export function BrandPanel({ businessName }: { businessName?: string } = {}) {
   const [preview, setPreview] = useState<Preview>();
   const [draft, setDraft] = useState<Brand>();
   const [failures, setFailures] = useState<Failure[]>([]);
@@ -209,7 +209,7 @@ export function BrandPanel() {
           {failures.length > 0 && <section className="warning"><strong>Publish blocked by contrast</strong>{failures.map((failure) => <p key={`${failure.foreground}-${failure.background}`}>{failure.foreground} on {failure.background}: {failure.ratio}:1 (needs {failure.required}:1)</p>)}</section>}
           {showOverride && <section className="card override-card"><h3>Owner contrast override</h3><p className="muted">Give a specific reason. It will be recorded in the audit log.</p><textarea value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} placeholder="Why is this exception required?" /><button className="primary" disabled={overrideReason.trim().length < 10 || busy} onClick={() => publish(true)}>Publish with recorded override</button></section>}
         </div>
-        <aside className="preview-column"><div className="preview-sticky"><p className="eyebrow">LIVE PHONE PREVIEW</p><ThemePreview brand={draft} /><small>Draft · Published v{preview.configVersion}</small></div></aside>
+        <aside className="preview-column"><div className="preview-sticky"><p className="eyebrow">LIVE PHONE PREVIEW</p><ThemePreview brand={draft} businessName={businessName} /><small>Draft · Published v{preview.configVersion}</small></div></aside>
       </div>
     </section>
   );

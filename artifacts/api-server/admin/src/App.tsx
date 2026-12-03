@@ -217,12 +217,12 @@ function StaffApp() {
     active === "catalog" ? <DataPanel endpoint="/api/admin/catalog" noun="Catalog" /> :
     active === "push" ? <PushPanel tenantId={session.tenantId} /> : active === "events" ? <EventsPanel tenantId={session.tenantId} /> :
     active === "reports" ? <ReportsPanel /> :
-    active === "members" ? <MembersPanel role={session.staff.role} club={club} /> :
+    active === "members" ? <MembersPanel role={session.staff.role} club={club} points={isHammerPilot} /> :
     active === "pos-test" && import.meta.env.DEV ? <PosTestConsole /> :
     active === "plans" ? <PlansPanel /> :
     active === "locations" ? <LocationsPanel /> :
     active === "staff" ? <StaffPanel /> :
-    active === "brand" ? <BrandPanel /> :
+    active === "brand" ? <BrandPanel businessName={tenantName} /> :
      active === "socials" ? <SocialsPanel role={session.staff.role} /> :
     active === "settings" ? <SettingsPanel role={session.staff.role} onModeChange={refetchSession} /> :
     <OverviewPanel onMembers={()=>setActive("members")} onBrand={()=>setActive("brand")} />;

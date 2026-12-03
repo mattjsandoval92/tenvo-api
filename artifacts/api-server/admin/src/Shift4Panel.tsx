@@ -52,8 +52,8 @@ export function Shift4Panel() {
         </button>
       </div>
       <p className="muted">
-        1 point per eligible dollar. Mug Club beers, mugs and member discounts
-        stay separate.
+        1 point per eligible dollar. Membership benefits and discounts stay
+        separate.
       </p>
       {error && (
         <p className="error" role="alert">
