@@ -1,3 +1,4 @@
+import { hasModule } from "../server/tenant-modules";
 import { Router } from "express";
 import { createHash } from "node:crypto";
 import { pool } from "@workspace/db";
@@ -19,10 +20,9 @@ const fingerprint = (value: unknown) => createHash("sha256").update(JSON.stringi
 const sandboxAllowed = () =>
   process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test";
 function bad(res: any, error: string, message: string, status = 400) { res.status(status).json({ error, message }); }
+/** Points work for any business with the Loyalty points module switched on. */
 async function hammerPilotEnabled(tenantId: string | undefined, query = pool): Promise<boolean> {
-  if (!tenantId) return false;
-  const result = await query.query("SELECT slug FROM tenants WHERE id=$1", [tenantId]);
-  return result.rows[0]?.slug === "hammer-burger";
+  return hasModule(tenantId, "points", query);
 }
 
 router.get("/admin/points/lookup", requireStaff("staff"), async (req: TenantRequest, res) => {

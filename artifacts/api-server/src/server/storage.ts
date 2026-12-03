@@ -1,3 +1,4 @@
+import { presetOf } from "./tenant-modules";
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "@workspace/db";
 import {
@@ -54,7 +55,7 @@ export async function getPublicTenantConfig(
 
   return {
     name: tenant.name,
-    brand_tokens: normalizeBrandTokens(tenant.brandTokens, tenant.slug),
+    brand_tokens: normalizeBrandTokens(tenant.brandTokens, presetOf(tenant.features)),
     vocabulary: tenant.vocabulary,
     operating_mode: tenant.operatingMode,
     features: tenant.operatingMode === "club"

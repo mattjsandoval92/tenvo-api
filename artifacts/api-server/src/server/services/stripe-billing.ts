@@ -1,3 +1,4 @@
+import { activeClub, HAMMER_PRESET, parseModules } from "../tenant-modules";
 import { withMemberLifecycleLock, assertMemberCanSubscribe as assertLifecycleCanSubscribe } from "../member-lifecycle";
 import { isAllowedNativeReturn } from "../native-checkout-return";
 import Stripe from "stripe";
@@ -20,6 +21,7 @@ type Metadata = Record<string, string>;
 type MembershipIdentity = {
   tenant_id: string;
   tenant_slug: string;
+  tenant_modules: unknown;
   member_id: string;
   plan_id: string;
   plan_name: string;
@@ -77,11 +79,14 @@ function subscriptionId(value: unknown): string | undefined {
   return undefined;
 }
 
-function approvedHammerProduct(planName: string, tenantSlug: string): string | undefined {
-  return tenantSlug === "hammer-burger"
+/** Businesses on the Hammer content pack sell only its approved Stripe products. */
+function approvedHammerProduct(planName: string, modules: unknown): string | undefined {
+  return activeClub(parseModules(modules)).preset === HAMMER_PRESET
     ? findHammerPlan(planName, getTapPassBillingConfiguration().mode)?.productId
     : undefined;
 }
+const usesHammerProducts = (modules: unknown) => activeClub(parseModules(modules)).preset === HAMMER_PRESET;
+const sandboxCheckoutAllowed = (modules: unknown) => activeClub(parseModules(modules)).sandboxCheckout;
 
 export function invoiceLinePriceId(line: Stripe.InvoiceLineItem): string | undefined {
   const raw = line as unknown as {
@@ -297,7 +302,7 @@ async function membershipIdentity(
   const result = await tx.execute(sql`
     SELECT
       t.id AS tenant_id, m.id AS member_id, p.id AS plan_id,
-      t.slug AS tenant_slug, p.name AS plan_name,
+      t.slug AS tenant_slug, t.features->'modules' AS tenant_modules, p.name AS plan_name,
       t.operating_mode, p.program, p.price_cents, p.billing_cadence,
       p.stripe_price_id
     FROM tenants t
@@ -467,7 +472,7 @@ async function createSubscriptionCheckoutUnlocked(
   assertBillingTestRuntime("checkout");
   const result = await db.execute(sql`
     SELECT
-      t.stripe_account_id, t.stripe_onboarding_complete, t.operating_mode, t.slug,
+      t.stripe_account_id, t.stripe_onboarding_complete, t.operating_mode, t.slug, t.features->'modules' AS modules,
       p.name AS plan_name,
       p.program, p.stripe_price_id, p.price_cents, p.billing_cadence
     FROM tenants t
@@ -481,6 +486,7 @@ async function createSubscriptionCheckoutUnlocked(
     stripe_onboarding_complete: boolean;
     operating_mode: "loyalty" | "club";
     slug: string;
+    modules: unknown;
     plan_name: string;
     program: "loyalty" | "club";
     stripe_price_id: string | null;
@@ -513,7 +519,7 @@ async function createSubscriptionCheckoutUnlocked(
   }
   if (
     record.operating_mode !== "club" ||
-    (billingConfiguration.mode === "sandbox" && record.slug !== "hammer-burger")
+    (billingConfiguration.mode === "sandbox" && !sandboxCheckoutAllowed(record.modules))
   ) {
     throw new BillingRequestError("HAMMER_CLUB_TENANT_REQUIRED",
       billingConfiguration.mode === "sandbox"
@@ -543,9 +549,9 @@ async function createSubscriptionCheckoutUnlocked(
       409,
     );
   }
-  const expectedProductId = approvedHammerProduct(record.plan_name, record.slug);
+  const expectedProductId = approvedHammerProduct(record.plan_name, record.modules);
   if (
-    record.slug === "hammer-burger" &&
+    usesHammerProducts(record.modules) &&
     !expectedProductId
   ) {
     throw new BillingRequestError(
@@ -705,7 +711,7 @@ export async function cancelSubscriptionAtPeriodEnd(
 ): Promise<{ membershipId: string; currentPeriodEnd: Date }> {
   assertBillingTestRuntime("checkout");
   const result = await db.execute(sql`
-    SELECT m.id, m.external_subscription_id, m.current_period_end, t.slug,
+    SELECT m.id, m.external_subscription_id, m.current_period_end, t.slug, t.features->'modules' AS modules,
            m.stripe_account_id AS membership_stripe_account_id,
            t.stripe_account_id AS tenant_stripe_account_id
     FROM memberships m
@@ -723,6 +729,7 @@ export async function cancelSubscriptionAtPeriodEnd(
     membership_stripe_account_id: string | null;
     tenant_stripe_account_id: string | null;
     slug: string;
+    modules: unknown;
   }>(result)[0];
   if (
     !membership?.tenant_stripe_account_id ||
@@ -741,7 +748,7 @@ export async function cancelSubscriptionAtPeriodEnd(
   }
   if (
     billingConfiguration.mode === "sandbox" &&
-    membership.slug !== "hammer-burger"
+    !sandboxCheckoutAllowed(membership.modules)
   ) {
     throw new BillingRequestError(
       "HAMMER_CLUB_TENANT_REQUIRED",
@@ -887,9 +894,9 @@ async function processPaidInvoice(
   const metadata = subscription.metadata as Metadata;
   const identity = await membershipIdentity(tx, stripeAccountId, metadata);
   if (
-    identity.tenant_slug === "hammer-burger" &&
+    usesHammerProducts(identity.tenant_modules) &&
     identity.plan_name.endsWith(" (Paid)") &&
-    !approvedHammerProduct(identity.plan_name, identity.tenant_slug)
+    !approvedHammerProduct(identity.plan_name, identity.tenant_modules)
   ) {
     throw new Error(
       "Hammer paid plan is not associated with an approved existing product.",
@@ -934,7 +941,7 @@ async function processPaidInvoice(
       requirePlanAmount: !existing || !existing.stripe_price_id,
       expectedProductId: approvedHammerProduct(
         identity.plan_name,
-        identity.tenant_slug,
+        identity.tenant_modules,
       ),
     },
   );

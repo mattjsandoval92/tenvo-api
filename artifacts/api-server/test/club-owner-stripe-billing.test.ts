@@ -1,3 +1,4 @@
+import { LEGACY_HAMMER_MODULES } from "../src/server/tenant-module-config";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -32,7 +33,7 @@ import {
 import { HAMMER_LIVE_PLANS } from "../src/server/hammer-billing-catalog";
 
 const tenant = {
-  slug: "hammer-burger",
+  modules: LEGACY_HAMMER_MODULES,
   operating_mode: "club",
   stripeAccountId: "acct_1UJmcvGR7keIHPVL",
   stripeOnboardingComplete: false,
@@ -377,7 +378,7 @@ describe("owner TapPass billing service", () => {
   it("rejects foreign tenant and non-club tenant fixtures before contacting Stripe", async () => {
     mocks.execute
       .mockResolvedValueOnce({
-        rows: [{ ...tenant, slug: "other-club" }],
+        rows: [{ ...tenant, modules: null }],
       })
       .mockResolvedValueOnce({
         rows: [{ ...tenant, operating_mode: "loyalty" }],

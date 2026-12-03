@@ -4,6 +4,7 @@ import {pool} from '@workspace/db';
 import {requireMember,requireStaff,type AuthenticatedMemberRequest} from '../middlewares/auth';
 import type {TenantRequest} from '../server/request-context';
 import {canonicalZone,eventInstant,monthWindow} from './calendar';
+import {activeClub,loadTenantModules,planMatches} from '../server/tenant-modules';
 export const launchFeaturesRouter=Router();
 launchFeaturesRouter.use(cardUnlocksRouter);
 const uuid=(v:unknown)=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
@@ -37,19 +38,19 @@ async function saveEvent(req:TenantRequest,res:any,next:any){const client=await 
 launchFeaturesRouter.post('/admin/events',requireStaff('manager'),saveEvent);
 launchFeaturesRouter.patch('/admin/events/:id',requireStaff('manager'),saveEvent);
 // Availability is calculated from the server clock: no cron or device clock can grant extra uses.
-async function benefits(client:any,tenantId:string,memberId:string){
- const tenant=(await client.query('SELECT slug FROM tenants WHERE id=$1',[tenantId])).rows[0];if(tenant?.slug!=='hammer-burger')return [];
+// Benefits come from the business's club module settings (features.modules.club.benefits).
+export async function benefits(client:any,tenantId:string,memberId:string){
+ const loaded=await loadTenantModules(tenantId,client);const configured=loaded?activeClub(loaded.modules).benefits:[];if(!configured.length)return [];
  const w=monthWindow();const membership=(await client.query(`SELECT p.name FROM memberships m JOIN plans p ON p.id=m.plan_id AND p.tenant_id=m.tenant_id WHERE m.tenant_id=$1 AND m.member_id=$2 AND m.status='active' AND m.current_period_start<=now() AND m.current_period_end>now() ORDER BY m.current_period_end DESC`,[tenantId,memberId])).rows;
  const prefs=(await client.query('SELECT birthday_burger,marketing_sms,marketing_email,email,EXTRACT(MONTH FROM birthday)::integer AS month FROM member_signup_preferences WHERE tenant_id=$1 AND member_id=$2',[tenantId,memberId])).rows[0];
- const eligible=[];
- if(membership.some((m:any)=>/burger club|hammer head|\bvip\b/i.test(m.name)))eligible.push({key:'burger_of_month',title:'Burger of the month',description:'One monthly special, in store. Show staff before redeeming.'});
- if(prefs?.birthday_burger&&prefs.marketing_sms&&prefs.marketing_email&&prefs.email&&prefs.month===w.month)eligible.push({key:'birthday_dessert',title:'Your birthday dessert',description:'One free ice cream, float or milkshake during your birthday month. Free members included. In store only; expires at month end.'});
+ const birthdayEligible=!!(prefs?.birthday_burger&&prefs.marketing_sms&&prefs.marketing_email&&prefs.email&&prefs.month===w.month);
+ const eligible=configured.filter(b=>b.kind==='birthday'?birthdayEligible:membership.some((m:any)=>planMatches(m.name,b.plans))).map(b=>({key:b.key,title:b.title,description:b.description}));
  const redeemed=(await client.query('SELECT benefit_key,redeemed_at FROM member_benefit_redemptions WHERE tenant_id=$1 AND member_id=$2 AND period_key=$3',[tenantId,memberId,w.key])).rows;
  return eligible.map(b=>({...b,periodKey:w.key,expiresAt:w.end.toISOString(),redeemedAt:redeemed.find((r:any)=>r.benefit_key===b.key)?.redeemed_at||null}));
 }
 launchFeaturesRouter.get('/me/club-benefits',requireMember,async(req:AuthenticatedMemberRequest,res,next)=>{try{res.json({benefits:await benefits(pool,req.tenantId!,req.memberId)});}catch(e){next(e)}});
 launchFeaturesRouter.get('/staff/club/benefits/:memberId',requireStaff(),async(req:TenantRequest,res,next)=>{try{if(!uuid(req.params.memberId)){res.status(400).json({message:'Invalid member.'});return;}res.json({benefits:await benefits(pool,req.tenantId!,String(req.params.memberId))});}catch(e){next(e)}});
-async function redeemBenefit(req:any,res:any,next:any){const b=req.body||{};const memberId=req.memberId||b.memberId;if(!uuid(memberId)||!uuid(b.idempotencyKey)||!['burger_of_month','birthday_dessert'].includes(b.benefitKey)||b.staffPresent!==true||typeof b.periodKey!=='string'){res.status(400).json({message:'Confirm staff is present and choose a current benefit.'});return;}
+async function redeemBenefit(req:any,res:any,next:any){const b=req.body||{};const memberId=req.memberId||b.memberId;if(!uuid(memberId)||!uuid(b.idempotencyKey)||typeof b.benefitKey!=='string'||!/^[a-z0-9_]{1,60}$/.test(b.benefitKey)||b.staffPresent!==true||typeof b.periodKey!=='string'){res.status(400).json({message:'Confirm staff is present and choose a current benefit.'});return;}
  const c=await pool.connect();try{await c.query('BEGIN');const member=await c.query('SELECT id FROM members WHERE id=$1 AND tenant_id=$2 FOR UPDATE',[memberId,req.tenantId]);if(!member.rowCount){await c.query('ROLLBACK');res.status(404).json({message:'Member not found.'});return;}
  const prior=(await c.query('SELECT * FROM member_benefit_redemptions WHERE tenant_id=$1 AND member_id=$2 AND idempotency_key=$3',[req.tenantId,memberId,b.idempotencyKey])).rows[0];
  if(prior){await c.query('COMMIT');if(prior.benefit_key!==b.benefitKey||prior.period_key!==b.periodKey){res.status(409).json({message:'This request was already used for another benefit.'});return;}res.json({redeemed:true,redeemedAt:prior.redeemed_at});return;}

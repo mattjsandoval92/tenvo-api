@@ -6,6 +6,7 @@ import { tenants, adminAuditLogs } from "@workspace/db/schema";
 import { requireStaff } from "../middlewares/auth";
 import type { TenantRequest } from "../server/request-context";
 import { LIVE_CAPABILITIES } from "../cbt/core";
+import { CLUB_PRESETS, enabledModules, parseModules } from "../server/tenant-module-config";
 
 const router: IRouter = Router();
 router.get("/platform/tenants", requireStaff("platform_admin"), async (_req, res) => {
@@ -13,9 +14,10 @@ router.get("/platform/tenants", requireStaff("platform_admin"), async (_req, res
     (SELECT count(*)::int FROM members m WHERE m.tenant_id=t.id) AS members,
     (SELECT count(*)::int FROM staff_users s WHERE s.tenant_id=t.id AND s.active=true) AS staff,
     (SELECT count(*)::int FROM memberships m WHERE m.tenant_id=t.id AND m.status='active') AS memberships,
-    COALESCE((t.features->'coldBeer'->>'directory')::boolean,false) AS cold_beer
+    COALESCE((t.features->'coldBeer'->>'directory')::boolean,false) AS cold_beer,
+    t.features AS features
     FROM tenants t ORDER BY t.name`);
-  res.json({ tenants: result.rows });
+  res.json({ tenants: result.rows.map(({ features, ...row }: Record<string, unknown>) => ({ ...row, modules: enabledModules(features) })) });
 });
 router.post("/platform/tenants", requireStaff("platform_admin"), async (req: TenantRequest, res) => {
   const parsed = z.object({name:z.string().trim().min(2).max(100), slug:z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60)}).strict().safeParse(req.body);
@@ -69,6 +71,54 @@ router.put("/platform/tenants/:id/cold-beer", requireStaff("platform_admin"), as
     await client.query("ROLLBACK").catch(() => undefined);
     req.log.error({ err: error, tenantId: id.data }, "Cold Beer enrolment failed");
     res.status(500).json({ message: "Unable to update this client." });
+  } finally { client.release(); }
+});
+// Switches modules on or off for one business. Only the fields sent change; everything else is kept.
+const toggle = z.object({ enabled: z.boolean() }).strict();
+const benefitInput = z.object({
+  key: z.string().regex(/^[a-z0-9_]{1,60}$/), title: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(400).default(""), kind: z.enum(["monthly", "birthday"]),
+  plans: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
+}).strict();
+const modulesInput = z.object({
+  club: z.object({
+    enabled: z.boolean().optional(),
+    preset: z.enum(CLUB_PRESETS).nullable().optional(),
+    sandboxCheckout: z.boolean().optional(),
+    benefits: z.array(benefitInput).max(20).optional(),
+  }).strict().optional(),
+  points: toggle.optional(), square: toggle.optional(), shift4: toggle.optional(),
+}).strict();
+router.put("/platform/tenants/:id/modules", requireStaff("platform_admin"), async (req: TenantRequest, res) => {
+  const id = z.string().uuid().safeParse(req.params.id);
+  const parsed = modulesInput.safeParse(req.body);
+  if (!id.success || !parsed.success) { res.status(400).json({ message: "Send the modules to change, for example { \"points\": { \"enabled\": true } }." }); return; }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const tenant = (await client.query("SELECT id, features FROM tenants WHERE id=$1 FOR UPDATE", [id.data])).rows[0];
+    if (!tenant) { await client.query("ROLLBACK"); res.status(404).json({ message: "Client not found." }); return; }
+    const current = parseModules((tenant.features ?? {}).modules);
+    const v = parsed.data;
+    const modules = {
+      club: { ...current.club, ...(v.club ?? {}) },
+      points: v.points ?? current.points,
+      square: v.square ?? current.square,
+      shift4: v.shift4 ?? current.shift4,
+    };
+    const saved = parseModules(modules);
+    const features = { ...(tenant.features ?? {}), modules: saved };
+    await client.query("UPDATE tenants SET features=$2, config_version=config_version+1, updated_at=now() WHERE id=$1", [id.data, JSON.stringify(features)]);
+    await client.query(
+      "INSERT INTO admin_audit_logs(tenant_id,staff_user_id,action,entity_type,entity_id,details) VALUES($1,$2,'tenant.modules_updated','tenant',$1,$3)",
+      [id.data, req.session.staffUserId!, JSON.stringify({ changed: v, modules: enabledModules(features) })],
+    );
+    await client.query("COMMIT");
+    res.json({ tenantId: id.data, modules: saved });
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    req.log.error({ err: error, tenantId: id.data }, "Module update failed");
+    res.status(500).json({ message: "Unable to update this client's modules." });
   } finally { client.release(); }
 });
 export default router;

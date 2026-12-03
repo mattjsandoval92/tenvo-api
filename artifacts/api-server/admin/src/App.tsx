@@ -170,7 +170,7 @@ function StaffApp() {
     if (session?.tenantId) api<{tenant:{name:string}}>("/api/admin/overview").then(d=>{if(current)setTenantName(d.tenant.name)}).catch(()=>{});
     return ()=>{current=false};
   }, [session?.tenantId]);
-  useEffect(()=>{if(session?.staff.role === "staff")setActive(session.coldBeer?.length?"coldbeer":session.operatingMode==="club"?"checkin":session.tenantSlug === "hammer-burger" ? "points" : "redeem")},[session?.staff.role, session?.tenantSlug, session?.operatingMode, session?.coldBeer?.length]);
+  useEffect(()=>{if(session?.staff.role === "staff")setActive(session.coldBeer?.length?"coldbeer":session.operatingMode==="club"?"checkin":session.modules?.includes("points") ? "points" : "redeem")},[session?.staff.role, session?.modules, session?.operatingMode, session?.coldBeer?.length]);
   // A business with a section allow-list opens on its first allowed section instead of a hidden one.
   useEffect(()=>{
     const allowed=session?.staff.role==="platform_admin"?null:session?.adminSections;
@@ -193,7 +193,8 @@ function StaffApp() {
   const isStaff = session.staff.role === "staff";
   const clubHidden = ["integrations","redeem","points","pos-test","plans"];
   const loyaltyHidden = ["checkin","clubtiers","attendance"];
-  const isHammerPilot = session.tenantSlug === "hammer-burger";
+  // Points pages show for any business with the Loyalty points module switched on.
+  const isHammerPilot = !!session.modules?.includes("points");
   // Shown when the business has Cold Beer Tracker switched on, whatever its name.
   const isCbt = !!session.coldBeer?.length;
   // Optional per-business allow-list of dashboard sections. Platform administrators always see everything.

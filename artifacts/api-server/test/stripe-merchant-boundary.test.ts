@@ -1,3 +1,4 @@
+import { LEGACY_HAMMER_MODULES } from "../src/server/tenant-module-config";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type Stripe from "stripe";
 import { PgDialect } from "drizzle-orm/pg-core";
@@ -31,14 +32,14 @@ function client() {
 const checkoutRecord = {
   stripe_account_id: accountId, stripe_onboarding_complete: true,
   operating_mode: "club", program: "club", stripe_price_id: "price_Synthetic",
-  price_cents: 1500, billing_cadence: "monthly", slug: "hammer-burger",
+  price_cents: 1500, billing_cadence: "monthly", slug: "hammer-burger", modules: LEGACY_HAMMER_MODULES,
   plan_name: "Mug Club (Paid)",
 };
 const cancellationRecord = {
   id: "membership-fixture",
   membership_stripe_account_id: accountId,
   tenant_stripe_account_id: accountId,
-  external_subscription_id: "sub_Synthetic", slug: "hammer-burger",
+  external_subscription_id: "sub_Synthetic", slug: "hammer-burger", modules: LEGACY_HAMMER_MODULES,
   current_period_end: new Date(Date.now() + 86400000),
 };
 
@@ -53,7 +54,7 @@ describe("member sandbox merchant and tenant boundary", () => {
     expect(fake.create).not.toHaveBeenCalled();
   });
   it("rejects another tenant even if its stored account ID matches", async () => {
-    execute.mockResolvedValue({ rows: [{ ...checkoutRecord, slug: "other-tenant" }] });
+    execute.mockResolvedValue({ rows: [{ ...checkoutRecord, slug: "other-tenant", modules: null }] });
     const fake = client();
     await expect(createSubscriptionCheckout("other", "member", "plan", fake.stripe))
       .rejects.toMatchObject({ code: "HAMMER_CLUB_TENANT_REQUIRED" });
@@ -83,7 +84,7 @@ describe("member sandbox merchant and tenant boundary", () => {
     expect(fake.update).not.toHaveBeenCalled();
   });
   it("rejects another tenant's cancellation before subscription mutation", async () => {
-    execute.mockResolvedValue({ rows: [{ ...cancellationRecord, slug: "other-tenant" }] });
+    execute.mockResolvedValue({ rows: [{ ...cancellationRecord, slug: "other-tenant", modules: null }] });
     const fake = client();
     await expect(cancelSubscriptionAtPeriodEnd("tenant", "member", fake.stripe))
       .rejects.toMatchObject({ code: "HAMMER_CLUB_TENANT_REQUIRED" });
@@ -130,7 +131,7 @@ describe("member sandbox merchant and tenant boundary", () => {
         ...checkoutRecord,
         stripe_account_id: liveAccountId,
         stripe_price_id: "price_partner_live",
-        slug: "another-club-tenant",
+        slug: "another-club-tenant", modules: null,
         plan_name: "Partner Club",
       };
       const liveStripeAccount = {
@@ -171,7 +172,7 @@ describe("member sandbox merchant and tenant boundary", () => {
             ...cancellationRecord,
             membership_stripe_account_id: liveAccountId,
             tenant_stripe_account_id: liveAccountId,
-            slug: "another-club-tenant",
+            slug: "another-club-tenant", modules: null,
           }],
         })
         .mockResolvedValueOnce({ rows: [] });

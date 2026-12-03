@@ -33,7 +33,7 @@ describe("brand token normalization", () => {
   it("enforces Hammer Burger palette and black text on yellow actions", () => {
     const result = normalizeBrandTokens({
       brand: { primary: "#e23b2e", accent: "#f2c14e", background: "#0b0b0b" },
-    }, "hammer-burger");
+    }, "hammer");
 
     expect(result.colors).toEqual(HAMMER_BURGER_COLORS);
     expect(result.colors.success).toBe("#338F3C");

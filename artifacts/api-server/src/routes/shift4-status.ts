@@ -1,3 +1,4 @@
+import { hasModule } from "../server/tenant-modules";
 import { Router } from "express";
 import { pool } from "@workspace/db";
 import {
@@ -106,8 +107,7 @@ router.get("/member/points", requireMember, async (req, res) => {
 /** Purchase-points catalog is deliberately separate from memberships/entitlements. */
 router.get("/member/points/catalog", requireMember, async (req, res) => {
   const member = req as AuthenticatedMemberRequest;
-  const tenant = await pool.query("SELECT slug FROM tenants WHERE id=$1", [member.tenantId]);
-  if (tenant.rows[0]?.slug !== "hammer-burger") {
+  if (!(await hasModule(member.tenantId, "points"))) {
     res.status(404).json({ error: "PILOT_NOT_AVAILABLE", message: "Points rewards are not available for this tenant." });
     return;
   }
