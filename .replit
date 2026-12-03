@@ -38,7 +38,7 @@ MAIL_FROM = "noreply@tenvo.app"
 TWILIO_SMS_READY = "true"
 
 [userenv.production]
-ALLOW_DEV_ORIGINS = "true"
+ALLOW_DEV_ORIGINS = "false"
 RUN_SEED_ON_BOOT = "false"
 TENVO_SQUARE_DASHBOARD_URL = "https://tenvo.app/admin/"
 TENVO_SQUARE_PRODUCTION_APPLICATION_ID = "sq0idp-_NGP-UOvWQqvLsi1h5hhQg"
