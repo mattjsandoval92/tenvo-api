@@ -154,18 +154,19 @@ router.get("/admin/members", requireStaff("manager"), async (req: TenantRequest,
   const where = query
     ? and(
         eq(members.tenantId, req.tenantId!),
-        or(ilike(members.name, `%${query}%`), ilike(members.email, `%${query}%`), ilike(members.phone, `%${query}%`)),
+        or(ilike(members.name, `%${query}%`), ilike(members.email, `%${query}%`), ilike(members.contactEmail, `%${query}%`), ilike(members.phone, `%${query}%`)),
       )
     : eq(members.tenantId, req.tenantId!);
   const rows = await db.select().from(members).where(where).orderBy(asc(members.name)).limit(100);
-  res.json({ members: rows });
+  // App sign-ups give a contact email; show it where a sign-in email is absent.
+  res.json({ members: rows.map((m) => ({ ...m, email: m.email ?? m.contactEmail })) });
 });
 
 router.get("/admin/members/:id", requireStaff("manager"), async (req: TenantRequest, res): Promise<void> => {
   const memberId = idParam(req.params.id);
   const result = await db.execute(sql`
     SELECT
-      m.id, m.name, m.email, m.phone, m.status, m.member_since, m.created_at,
+      m.id, m.name, COALESCE(m.email, m.contact_email) AS email, m.phone, m.status, m.member_since, m.created_at,
       COALESCE((
         SELECT sum(CASE WHEN ms.payment_source = 'comp' THEN 0 ELSE p.price_cents END)
         FROM memberships ms
