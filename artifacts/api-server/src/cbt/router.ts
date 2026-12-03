@@ -2,7 +2,7 @@ import express,{Router} from "express";
 import {pool} from "@workspace/db";
 import {z} from "zod";
 import {requireMember,requireStaff} from "../middlewares/auth";
-import {actor,assertSandbox,authorize,endpoint,owner,pagination,uuid} from "./core";
+import {actor,authorize,capabilities,endpoint,isSynthetic,owner,pagination,uuid} from "./core";
 import {directory,saveBar,saveReading} from "./directory";
 import {assignStaff,enrollPartner,redeemOffer,saveLocation,saveOffer} from "./offers";
 import * as community from "./community";
@@ -15,7 +15,7 @@ cbtWebhooks.post("/:tenantId",express.raw({type:"application/json",limit:"100kb"
   res.json(await shop.webhook(uuid.parse(req.params.tenantId),req.get("x-shopify-shop-domain")??"",req.get("x-shopify-topic")??"",req.body,req.get("x-shopify-hmac-sha256")??""));
 }));
 const router=Router();
-router.use((req,res,next)=>{assertSandbox().then(()=>next()).catch(()=>res.status(404).json({message:"Not available"}))});
+// Availability is decided per business (see authorize in core.ts), not per environment.
 router.use("/admin",requireStaff("staff"));
 router.use("/staff",requireStaff("staff"));
 router.use("/member",requireMember);
@@ -28,6 +28,7 @@ router.use(["/admin","/staff","/member"],(req,res,next)=>{authorize(actor(req).t
 
 router.get("/admin/state",endpoint(async(req,res)=>{
   const a=actor(req);owner(a);
+  const granted=await capabilities(a.tenantId);
   const data=await Promise.all([
     pool.query("SELECT * FROM cbt_bars WHERE tenant_id=$1 ORDER BY name",[a.tenantId]),
     pool.query("SELECT * FROM cbt_locations WHERE tenant_id=$1 ORDER BY name",[a.tenantId]),
@@ -40,7 +41,8 @@ router.get("/admin/state",endpoint(async(req,res)=>{
     pool.query("SELECT * FROM cbt_member_controls WHERE tenant_id=$1",[a.tenantId]),
   ]);
   res.json({bars:data[0].rows,locations:data[1].rows,partners:data[2].rows,offers:data[3].rows,staff:data[4].rows,assignments:data[5].rows,
-    members:data[6].rows,plans:data[7].rows,memberControls:data[8].rows,store:await shop.storeStatus(a),synthetic:true,liveOffersEnabled:false});
+    members:data[6].rows,plans:data[7].rows,memberControls:data[8].rows,store:granted.has("store")?await shop.storeStatus(a):null,
+    capabilities:[...granted],synthetic:await isSynthetic(a.tenantId),liveOffersEnabled:false});
 }));
 router.get("/admin/directory",endpoint(async(req,res)=>res.json(await directory(actor(req),req.query))));
 router.post("/admin/bars",endpoint(async(req,res)=>res.status(201).json(await saveBar(actor(req),req.body))));
@@ -51,14 +53,14 @@ router.post("/admin/import",endpoint(async(req,res)=>{
   let imported=0;
   for(const item of rows){try{const bar=await saveBar(actor(req),item.bar);if(item.reading)await saveReading(actor(req),{...item.reading,barId:bar.id});imported++}
     catch{res.status(400).json({message:"Import stopped at invalid row; correct and retry with the same source keys",imported,failedRow:imported+1});return}}
-  res.json({imported,synthetic:true});
+  res.json({imported,synthetic:await isSynthetic(actor(req).tenantId)});
 }));
 router.put("/admin/partners/:barId",endpoint(async(req,res)=>res.json(await enrollPartner(actor(req),uuid.parse(req.params.barId),z.object({enrolled:z.boolean()}).strict().parse(req.body).enrolled))));
 router.post("/admin/locations",endpoint(async(req,res)=>res.status(201).json(await saveLocation(actor(req),req.body))));
 router.put("/admin/assignments",endpoint(async(req,res)=>res.json(await assignStaff(actor(req),req.body))));
 router.post("/admin/offers",endpoint(async(req,res)=>res.json(await saveOffer(actor(req),req.body))));
 router.get("/staff/state",endpoint(async(req,res)=>{
-  const a=actor(req);
+  const a=actor(req);await authorize(a.tenantId,"offers");
   const locations=(await pool.query(`SELECT l.* FROM cbt_locations l WHERE l.tenant_id=$1 AND l.active AND ($2 OR EXISTS(
     SELECT 1 FROM cbt_assignments s WHERE s.tenant_id=l.tenant_id AND s.location_id=l.id AND s.staff_id=$3))`,[a.tenantId,a.role==="owner",a.id])).rows;
   const offers=(await pool.query("SELECT * FROM cbt_offers WHERE tenant_id=$1 AND status='test'",[a.tenantId])).rows;
@@ -70,7 +72,7 @@ router.get("/admin/audit",endpoint(async(req,res)=>{
   res.json({items:(await pool.query("SELECT * FROM cbt_audit WHERE tenant_id=$1 ORDER BY id DESC LIMIT $2 OFFSET $3",[a.tenantId,q.pageSize,(q.page-1)*q.pageSize])).rows});
 }));
 router.get("/member/directory",endpoint(async(req,res)=>res.json(await directory(actor(req),req.query))));
-router.get("/member/offers",endpoint(async(req,res)=>res.json({items:(await pool.query("SELECT * FROM cbt_offers WHERE tenant_id=$1",[actor(req).tenantId])).rows,synthetic:true,notice:"Draft/test configurations only; no live commercial offers"})));
+router.get("/member/offers",endpoint(async(req,res)=>{await authorize(actor(req).tenantId,"offers");res.json({items:(await pool.query("SELECT * FROM cbt_offers WHERE tenant_id=$1",[actor(req).tenantId])).rows,synthetic:true,notice:"Draft/test configurations only; no live commercial offers"})}));
 router.get("/member/posts",endpoint(async(req,res)=>res.json(await community.feed(actor(req),req.query))));
 router.post("/member/posts",endpoint(async(req,res)=>res.status(201).json(await community.createPost(actor(req),req.body))));
 router.get("/member/posts/:id",endpoint(async(req,res)=>res.json(await community.getPost(actor(req),uuid.parse(req.params.id)))));

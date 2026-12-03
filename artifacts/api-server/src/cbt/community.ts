@@ -26,7 +26,7 @@ async function canPost(c:PoolClient,a:Actor){
 }
 const postInput=z.object({body:text(3000),topic:text(60).default("general"),parentId:uuid.nullable().default(null)}).strict();
 export async function createPost(a:Actor,input:unknown){
-  await authorize(a.tenantId);const v=postInput.parse(input);
+  await authorize(a.tenantId,"community");const v=postInput.parse(input);
   return transaction(async c=>{
     await canPost(c,a);
     // Global tenant content lock keeps ancestor moderation and reply creation coherent.
@@ -38,7 +38,7 @@ export async function createPost(a:Actor,input:unknown){
   });
 }
 export async function feed(a:Actor,input:unknown){
-  await authorize(a.tenantId);if(a.role!=="member")fail(403,"Member access required");
+  await authorize(a.tenantId,"community");if(a.role!=="member")fail(403,"Member access required");
   const q=pagination.extend({topic:z.string().max(60).optional(),parentId:uuid.optional()}).strict().parse(input);
   if(q.parentId)await visible(pool,a,q.parentId);
   const rows=(await pool.query(`WITH RECURSIVE ancestry AS (
@@ -57,11 +57,11 @@ export async function feed(a:Actor,input:unknown){
   return {items:rows,total:rows[0]?.total??0,page:q.page,pageSize:q.pageSize};
 }
 export async function getPost(a:Actor,id:string){
-  await authorize(a.tenantId);if(a.role!=="member")fail(403,"Member access required");uuid.parse(id);
+  await authorize(a.tenantId,"community");if(a.role!=="member")fail(403,"Member access required");uuid.parse(id);
   return (await visible(pool,a,id))[0];
 }
 export async function editPost(a:Actor,id:string,body:string|null){
-  await authorize(a.tenantId);uuid.parse(id);if(body!==null)text(3000).parse(body);
+  await authorize(a.tenantId,"community");uuid.parse(id);if(body!==null)text(3000).parse(body);
   return transaction(async c=>{
     if(body!==null)await canPost(c,a);
     else{
@@ -77,7 +77,7 @@ export async function editPost(a:Actor,id:string,body:string|null){
   });
 }
 export async function react(a:Actor,id:string,reaction:string|null){
-  await authorize(a.tenantId);uuid.parse(id);if(a.role!=="member")fail(403,"Member access required");
+  await authorize(a.tenantId,"community");uuid.parse(id);if(a.role!=="member")fail(403,"Member access required");
   if(reaction!==null)z.enum(["like","cheers","helpful"]).parse(reaction);
   return transaction(async c=>{
     await canPost(c,a);await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[a.tenantId+":community"]);await visible(c,a,id);
@@ -87,7 +87,7 @@ export async function react(a:Actor,id:string,reaction:string|null){
   });
 }
 export async function report(a:Actor,id:string,reason:string){
-  await authorize(a.tenantId);uuid.parse(id);text(500).parse(reason);if(a.role!=="member")fail(403,"Member access required");
+  await authorize(a.tenantId,"community");uuid.parse(id);text(500).parse(reason);if(a.role!=="member")fail(403,"Member access required");
   return transaction(async c=>{
     await rate(c,a,"report",5);await visible(c,a,id);
     await c.query("INSERT INTO cbt_reports(tenant_id,post_id,member_id,reason) VALUES($1,$2,$3,$4) ON CONFLICT(tenant_id,post_id,member_id) DO NOTHING",[a.tenantId,id,a.id,reason]);
@@ -95,7 +95,7 @@ export async function report(a:Actor,id:string,reason:string){
   });
 }
 export async function block(a:Actor,id:string,blocked:boolean){
-  await authorize(a.tenantId);uuid.parse(id);if(a.role!=="member"||id===a.id)fail(403,"Cannot block this author");
+  await authorize(a.tenantId,"community");uuid.parse(id);if(a.role!=="member"||id===a.id)fail(403,"Cannot block this author");
   return transaction(async c=>{
     await memberOf(c,a.tenantId,id);await rate(c,a,"block",10);
     if(blocked)await c.query("INSERT INTO cbt_blocks VALUES($1,$2,$3) ON CONFLICT DO NOTHING",[a.tenantId,a.id,id]);
@@ -104,14 +104,14 @@ export async function block(a:Actor,id:string,blocked:boolean){
   });
 }
 export async function moderationQueue(a:Actor,input:unknown){
-  await authorize(a.tenantId);await moderator(a);const q=pagination.parse(input);
+  await authorize(a.tenantId,"community");await moderator(a);const q=pagination.parse(input);
   return {items:(await pool.query(`SELECT p.*,count(*) OVER()::int AS total,
     COALESCE((SELECT jsonb_agg(jsonb_build_object('id',r.id,'reason',r.reason,'status',r.status)) FROM cbt_reports r WHERE r.tenant_id=p.tenant_id AND r.post_id=p.id),'[]') AS reports
     FROM cbt_posts p WHERE p.tenant_id=$1 AND (p.status<>'visible' OR EXISTS(SELECT 1 FROM cbt_reports r WHERE r.tenant_id=p.tenant_id AND r.post_id=p.id AND r.status='open'))
     ORDER BY p.created_at DESC LIMIT $2 OFFSET $3`,[a.tenantId,q.pageSize,(q.page-1)*q.pageSize])).rows,page:q.page};
 }
 export async function moderate(a:Actor,id:string,input:unknown){
-  await authorize(a.tenantId);uuid.parse(id);const v=z.object({action:z.enum(["hide","restore","remove","resolve"]),reason:text(500)}).strict().parse(input);
+  await authorize(a.tenantId,"community");uuid.parse(id);const v=z.object({action:z.enum(["hide","restore","remove","resolve"]),reason:text(500)}).strict().parse(input);
   return transaction(async c=>{
     await moderator(a,c);await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[a.tenantId+":community"]);
     const row=(await c.query("SELECT * FROM cbt_posts WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[a.tenantId,id])).rows[0];
@@ -125,7 +125,7 @@ export async function moderate(a:Actor,id:string,input:unknown){
   });
 }
 export async function controlMember(a:Actor,id:string,input:unknown){
-  await authorize(a.tenantId);uuid.parse(id);
+  await authorize(a.tenantId,"community");uuid.parse(id);
   const v=z.object({moderator:z.boolean().optional(),suspendedUntil:z.string().datetime({offset:true}).nullable().optional(),reason:text(500)}).strict().parse(input);
   return transaction(async c=>{
     await moderator(a,c);if(v.moderator!==undefined)owner(a);await memberOf(c,a.tenantId,id);

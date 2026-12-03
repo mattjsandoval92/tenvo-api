@@ -13,7 +13,7 @@ export type StoreAdapter={
 // Tests inject independent tenant adapters; the default runtime is honestly disconnected.
 const adapters=new Map<string,StoreAdapter>();
 export async function installMock(a:Actor,adapter:StoreAdapter){
-  await authorize(a.tenantId);owner(a);
+  await authorize(a.tenantId,"store");owner(a);
   if(process.env.CBT_SHOPIFY_MOCK!=="true")fail(409,"Mock authorization is disabled");
   if(!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(adapter.domain))fail(400,"Invalid permanent store domain");
   await transaction(async c=>{
@@ -25,13 +25,13 @@ export async function installMock(a:Actor,adapter:StoreAdapter){
   adapters.set(a.tenantId,adapter);
 }
 export async function storeStatus(a:Actor){
-  await authorize(a.tenantId);
+  await authorize(a.tenantId,"store");
   const row=(await pool.query("SELECT website,domain,status,generation,displayed_products FROM cbt_stores WHERE tenant_id=$1",[a.tenantId])).rows[0];
   return {...(row??{website:"wewantcoldbeer.com",domain:null,status:"disconnected",displayed_products:[]}),
     authorizationAvailable:false,message:"Permanent myshopify domain and per-business store authorization pending. No live checkout has been tested."};
 }
 export async function disconnect(a:Actor,revoked=false){
-  await authorize(a.tenantId);owner(a);
+  await authorize(a.tenantId,"store");owner(a);
   await transaction(async c=>{
     await c.query(`INSERT INTO cbt_stores(tenant_id,status) VALUES($1,$2)
       ON CONFLICT(tenant_id) DO UPDATE SET status=$2,domain=NULL,generation=cbt_stores.generation+1,displayed_products='[]'`,[a.tenantId,revoked?"revoked":"disconnected"]);
@@ -51,7 +51,7 @@ export async function products(a:Actor,management=false){
   return {items:management?all:all.filter(p=>status.displayed_products.includes(p.id)),mock:true};
 }
 export async function selectProducts(a:Actor,input:unknown){
-  await authorize(a.tenantId);owner(a);const ids=z.array(z.string().min(1).max(200)).max(100).parse(input);
+  await authorize(a.tenantId,"store");owner(a);const ids=z.array(z.string().min(1).max(200)).max(100).parse(input);
   const {adapter}=await connected(a);const all=await adapter.products();
   if(ids.some(id=>!all.some(p=>p.id===id)))fail(400,"Product does not belong to this store");
   await transaction(async c=>{
@@ -61,7 +61,7 @@ export async function selectProducts(a:Actor,input:unknown){
 }
 const linesInput=z.array(z.object({variantId:z.string().min(1).max(200),quantity:z.number().int().min(1).max(20)}).strict()).min(1).max(30);
 export async function createCart(a:Actor,input:unknown){
-  await authorize(a.tenantId);if(a.role!=="member")fail(403,"Member access required");const lines=linesInput.parse(input);
+  await authorize(a.tenantId,"store");if(a.role!=="member")fail(403,"Member access required");const lines=linesInput.parse(input);
   const {status,adapter}=await connected(a);const catalog=await products(a);
   for(const line of lines)if(!catalog.items.some(p=>p.variants.some(v=>v.id===line.variantId&&v.available)))fail(409,"Variant is unavailable or not selected for this business");
   const cart=await adapter.cart(lines);
@@ -76,7 +76,7 @@ export async function createCart(a:Actor,input:unknown){
   });return {id,mock:true};
 }
 export async function checkout(a:Actor,id:string){
-  await authorize(a.tenantId);uuid.parse(id);if(a.role!=="member")fail(403,"Member access required");
+  await authorize(a.tenantId,"store");uuid.parse(id);if(a.role!=="member")fail(403,"Member access required");
   const {status}=await connected(a);
   const cart=(await pool.query("SELECT * FROM cbt_carts WHERE tenant_id=$1 AND id=$2 AND member_id=$3 AND generation=$4",[a.tenantId,id,a.id,status.generation])).rows[0];
   if(!cart)fail(404,"Cart not found");
@@ -85,7 +85,7 @@ export async function checkout(a:Actor,id:string){
   return {checkoutUrl:cart.checkout_url,mock:true,warning:"Synthetic mock checkout only; not a live Shopify checkout"};
 }
 export async function webhook(tenantId:string,domain:string,topic:string,body:Buffer,signature:string){
-  await authorize(tenantId);
+  await authorize(tenantId,"store");
   const a:Actor={tenantId,id:tenantId,role:"owner"};const {adapter}=await connected(a);
   if(adapter.domain!==domain||!adapter.verifyWebhook(body,signature))fail(401,"Invalid store webhook");
   if(topic!=="app/uninstalled")fail(400,"Unsupported webhook topic");

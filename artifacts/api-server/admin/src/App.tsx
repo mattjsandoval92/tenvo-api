@@ -168,7 +168,14 @@ function StaffApp() {
     if (session?.tenantId) api<{tenant:{name:string}}>("/api/admin/overview").then(d=>{if(current)setTenantName(d.tenant.name)}).catch(()=>{});
     return ()=>{current=false};
   }, [session?.tenantId]);
-  useEffect(()=>{if(session?.staff.role === "staff")setActive(session.tenantSlug==="cold-beer-tracker"?"coldbeer":session.operatingMode==="club"?"checkin":session.tenantSlug === "hammer-burger" ? "points" : "redeem")},[session?.staff.role, session?.tenantSlug, session?.operatingMode]);
+  useEffect(()=>{if(session?.staff.role === "staff")setActive(session.coldBeer?.length?"coldbeer":session.operatingMode==="club"?"checkin":session.tenantSlug === "hammer-burger" ? "points" : "redeem")},[session?.staff.role, session?.tenantSlug, session?.operatingMode, session?.coldBeer?.length]);
+  // A business with a section allow-list opens on its first allowed section instead of a hidden one.
+  useEffect(()=>{
+    const allowed=session?.staff.role==="platform_admin"?null:session?.adminSections;
+    if(!allowed?.length||allowed.includes(active))return;
+    const first=navigation.find(item=>allowed.includes(item.key));
+    if(first)setActive(first.key);
+  },[session?.adminSections, session?.staff.role, active]);
   const activeLabel = useMemo(() => navigation.find((item) => item.key === active)!.label, [active]);
   if (session === undefined) return <main className="loading">Loading Tenvo…</main>;
   if (!session) return <AuthView onLogin={setSession} />;
@@ -182,12 +189,15 @@ function StaffApp() {
   const clubHidden = ["integrations","redeem","points","pos-test","plans"];
   const loyaltyHidden = ["checkin","clubtiers","attendance"];
   const isHammerPilot = session.tenantSlug === "hammer-burger";
-  const isCbt = session.tenantSlug === "cold-beer-tracker";
+  // Shown when the business has Cold Beer Tracker switched on, whatever its name.
+  const isCbt = !!session.coldBeer?.length;
+  // Optional per-business allow-list of dashboard sections. Platform administrators always see everything.
+  const allowedSections = isPlatformAdmin ? null : session.adminSections ?? null;
   const refetchSession = async () => setSession(await api<Session>("/api/staff/me"));
   if(staffMode && session.tenantId && !showPlatform) return <StaffPwa key={session.tenantId} session={session} name={tenantName} onLogout={async()=>{await api("/api/staff/logout",{method:"POST"});setSession(null);setPlatform(true)}}/>;
   const canSquare = session.staff.role === "owner" || session.staff.role === "platform_admin";
   const canPayments = (session.staff.role === "owner" || session.staff.role === "platform_admin") && !!session.tenantId;
-  const visibleNav = navigation.filter(item=>item.key==="rewards-test" ? isPlatformAdmin : item.key==="payments" ? canPayments : item.key==="square" ? canSquare : item.key==="coldbeer" ? isCbt : (club ? !clubHidden.includes(item.key) && (!isStaff || item.key==="checkin") : !loyaltyHidden.includes(item.key)) && (item.key!=="points" || isHammerPilot) && (club || session.staff.role!=="staff" || item.key==="redeem" || (item.key==="points" && isHammerPilot)) && ((item.key !== "events" && item.key !== "push") || session.staff.role === "owner" || session.staff.role === "platform_admin") && (item.key !== "socials" || session.staff.role === "owner" || session.staff.role === "platform_admin"));
+  const visibleNav = navigation.filter(item=>!allowedSections || allowedSections.includes(item.key)).filter(item=>item.key==="rewards-test" ? isPlatformAdmin : item.key==="payments" ? canPayments : item.key==="square" ? canSquare : item.key==="coldbeer" ? isCbt : (club ? !clubHidden.includes(item.key) && (!isStaff || item.key==="checkin") : !loyaltyHidden.includes(item.key)) && (item.key!=="points" || isHammerPilot) && (club || session.staff.role!=="staff" || item.key==="redeem" || (item.key==="points" && isHammerPilot)) && ((item.key !== "events" && item.key !== "push") || session.staff.role === "owner" || session.staff.role === "platform_admin") && (item.key !== "socials" || session.staff.role === "owner" || session.staff.role === "platform_admin"));
   const navButton = ({ key, label, icon: Icon }: typeof navigation[number]) => <button key={key} type="button" disabled={!session.tenantId && key !== "events" && key !== "rewards-test"} title={!session.tenantId && key === "events" ? "Select a tenant workspace to manage events" : undefined} aria-label={label} aria-current={!showPlatform && active === key ? "page" : undefined} className={!showPlatform && active === key ? "active" : ""} onClick={() => {go(key);setPlatform(false)}} data-testid={`nav-${key}`}><Icon size={18} aria-hidden="true" /><span>{label}</span></button>;
   const content =
     showPlatform ? <PlatformPanel onSelect={async()=>{setSession(await api<Session>("/api/staff/me"));setPlatform(false);setActive("overview")}}/> :

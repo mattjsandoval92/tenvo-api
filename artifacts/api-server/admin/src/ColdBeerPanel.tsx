@@ -3,7 +3,7 @@ import { api, type Session } from "./api";
 import "./ColdBeerPanel.css";
 
 type Row = Record<string, any>;
-type State = { bars: Row[]; partners: Row[]; locations: Row[]; staff: Row[]; assignments: Row[]; members: Row[]; plans: Row[]; memberControls: Row[]; offers: Row[]; store: Row; liveOffersEnabled: boolean };
+type State = { bars: Row[]; partners: Row[]; locations: Row[]; staff: Row[]; assignments: Row[]; members: Row[]; plans: Row[]; memberControls: Row[]; offers: Row[]; store: Row | null; liveOffersEnabled: boolean; capabilities: string[]; synthetic: boolean };
 type Tab = "directory" | "partners" | "offers" | "community" | "store" | "audit";
 type Msg = { ok: boolean; text: string } | null;
 
@@ -47,21 +47,25 @@ function OwnerConsole() {
     catch (e) { setMsg({ ok: false, text: errText(e) }); return false; }
     finally { setBusy(false); }
   };
-  const tabs: Array<[Tab, string]> = [["directory", "Directory"], ["partners", "Partners & staff"], ["offers", "Offers"], ["community", "Community"], ["store", "Store"], ["audit", "Audit log"]];
-  if (loadErr && !state) return <div className="cbt"><Notice /><div className="cbt-msg error" data-testid="text-cbt-error">{loadErr} <button onClick={load} data-testid="button-retry">Retry</button></div></div>;
-  if (!state) return <div className="cbt"><Notice /><div className="cbt-skel" /><div className="cbt-skel" /><div className="cbt-skel" /></div>;
+  // Each section belongs to a capability the business has switched on; the audit log is always available.
+  const needs: Record<Tab, string | null> = { directory: "directory", partners: "offers", offers: "offers", community: "community", store: "store", audit: null };
+  const allTabs: Array<[Tab, string]> = [["directory", "Directory"], ["partners", "Partners & staff"], ["offers", "Offers"], ["community", "Community"], ["store", "Store"], ["audit", "Audit log"]];
+  if (loadErr && !state) return <div className="cbt"><div className="cbt-msg error" data-testid="text-cbt-error">{loadErr} <button onClick={load} data-testid="button-retry">Retry</button></div></div>;
+  if (!state) return <div className="cbt"><div className="cbt-skel" /><div className="cbt-skel" /><div className="cbt-skel" /></div>;
   const ctx = { state, run, busy, rev };
+  const tabs = allTabs.filter(([k]) => !needs[k] || state.capabilities.includes(needs[k]!));
+  const current: Tab = tabs.some(([k]) => k === tab) ? tab : tabs[0][0];
   return (
     <div className="cbt">
-      <Notice />
-      <nav className="cbt-tabs" aria-label="Cold Beer Tracker sections">{tabs.map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => { setTab(k); setMsg(null); }} data-testid={`tab-cbt-${k}`}>{l}</button>)}</nav>
+      {state.synthetic && <Notice />}
+      <nav className="cbt-tabs" aria-label="Cold Beer Tracker sections">{tabs.map(([k, l]) => <button key={k} className={current === k ? "on" : ""} onClick={() => { setTab(k); setMsg(null); }} data-testid={`tab-cbt-${k}`}>{l}</button>)}</nav>
       {msg && <p className={`cbt-msg ${msg.ok ? "success" : "error"}`} role="status" data-testid="text-cbt-message">{msg.text}</p>}
-      {tab === "directory" && <DirectoryTab {...ctx} />}
-      {tab === "partners" && <PartnersTab {...ctx} />}
-      {tab === "offers" && <OffersTab {...ctx} />}
-      {tab === "community" && <CommunityTab {...ctx} />}
-      {tab === "store" && <StoreTab {...ctx} />}
-      {tab === "audit" && <AuditTab rev={rev} />}
+      {current === "directory" && <DirectoryTab {...ctx} />}
+      {current === "partners" && <PartnersTab {...ctx} />}
+      {current === "offers" && <OffersTab {...ctx} />}
+      {current === "community" && <CommunityTab {...ctx} />}
+      {current === "store" && <StoreTab {...ctx} />}
+      {current === "audit" && <AuditTab rev={rev} />}
     </div>
   );
 }
@@ -101,7 +105,7 @@ function DirectoryTab({ state, run, busy, rev }: Ctx) {
           <button className="primary" data-testid="button-apply-filters">Search</button>
         </form>
         {dirErr && <p className="cbt-msg error">{dirErr}</p>}
-        {!dir && !dirErr ? <div className="cbt-skel" /> : dir && dir.items.length === 0 ? <div className="empty"><h3>No bars match</h3><p>Add a bar or import a synthetic file.</p></div> : dir && (
+        {!dir && !dirErr ? <div className="cbt-skel" /> : dir && dir.items.length === 0 ? <div className="empty"><h3>No bars match</h3><p>Add a bar or import a file.</p></div> : dir && (
           <div className="cbt-list">{dir.items.map((b) => <div className="cbt-item" key={b.id} data-testid={`row-bar-${b.id}`}><div><strong>{b.name}{b.partner && <span className="cbt-tag ok">Partner</span>}<span className="cbt-tag">{b.verification}</span></strong><small>{[b.city, b.address].filter(Boolean).join(" · ") || "No address"} · key {b.source_key}</small><small>{b.reading_id ? `${b.temperature}${b.unit ? "°" + b.unit : " (unit unknown)"} · ${fmt(b.measured_at)} · ${b.source}` : "No reading"}{b.distance_km != null ? ` · ${Number(b.distance_km).toFixed(1)} km` : ""}</small></div><div className="cbt-actions"><button onClick={() => edit(b)} data-testid={`button-edit-bar-${b.id}`}>Edit</button><button onClick={() => setRd({ ...rd, barId: b.id })} data-testid={`button-reading-bar-${b.id}`}>Add reading</button></div></div>)}</div>
         )}
         {dir && <Pager page={page} setPage={setPage} hasNext={page * 25 < dir.total} total={dir.total} />}

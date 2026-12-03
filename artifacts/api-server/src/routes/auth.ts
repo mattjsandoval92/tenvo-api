@@ -29,6 +29,7 @@ import {
   clearMemberBrowserSessionCookie,
   setMemberBrowserSessionCookie,
 } from "../server/member-browser-session";
+import { capabilities as coldBeerCapabilities } from "../cbt/core";
 import { matchesMemberCheckoutReturnState } from "../server/member-checkout-return";
 
 const router: IRouter = Router();
@@ -572,6 +573,11 @@ router.get("/staff/me", requireStaff("staff", true), async (req: TenantRequest, 
     tenantId: req.session.staffTenantId ?? null,
     tenantSlug: tenant?.slug ?? null,
     operatingMode: tenant?.operatingMode ?? "loyalty",
+    // Per-business settings the dashboard uses to decide what to show.
+    coldBeer: tenant ? [...await coldBeerCapabilities(tenant.id).catch(() => new Set<string>())] : [],
+    adminSections: Array.isArray((tenant?.features as Record<string, unknown> | undefined)?.adminSections)
+      ? (tenant!.features as Record<string, unknown>).adminSections
+      : null,
   });
 });
 
