@@ -1,0 +1,68 @@
+// The owner dashboard menu comes from core pages plus each business's modules, never from its name.
+import { describe, expect, it } from "vitest";
+import { buildNav, groupNav, staffPage, type NavContext } from "../admin/src/navigation";
+
+const keys = (ctx: NavContext) => buildNav(ctx).map((i) => i.key).sort();
+const base: NavContext = { role: "owner", club: false, modules: [], coldBeer: false, allowedSections: null };
+
+// Hammer Burger today: club mode, club + points + square modules.
+const hammer: NavContext = { ...base, club: true, modules: ["club", "points", "square"] };
+// Cold Beer today: Cold Beer directory with the platform's allow-list of sections.
+const coldBeer: NavContext = { ...base, coldBeer: true, allowedSections: ["coldbeer", "members", "events", "push", "socials", "brand", "staff", "settings"] };
+
+describe("dashboard menu", () => {
+  it("gives Hammer Burger's owner the same 16 pages as before modules", () => {
+    expect(keys(hammer)).toEqual([
+      "attendance", "brand", "catalog", "checkin", "clubtiers", "events", "locations", "members",
+      "overview", "payments", "push", "reports", "settings", "socials", "square", "staff",
+    ]);
+  });
+
+  it("gives Cold Beer's owner the same 8 pages as before modules", () => {
+    expect(keys(coldBeer)).toEqual(["brand", "coldbeer", "events", "members", "push", "settings", "socials", "staff"]);
+  });
+
+  it("gives a new business core pages only, with no POS, Square or catalog until switched on", () => {
+    const k = keys(base);
+    expect(k).toEqual(["brand", "events", "locations", "members", "overview", "payments", "plans", "push", "redeem", "reports", "settings", "socials", "staff"]);
+    for (const m of ["square", "catalog", "integrations", "points", "checkin", "coldbeer"]) expect(k).not.toContain(m);
+  });
+
+  it("adds a module's pages when it is switched on", () => {
+    expect(keys({ ...base, modules: ["points", "shift4", "square"] })).toEqual(expect.arrayContaining(["points", "integrations", "square", "catalog"]));
+  });
+
+  it("does not show a Hammer Burger page to a second club business that lacks the module", () => {
+    const second = keys({ ...base, club: true, modules: ["club"] });
+    expect(second).toContain("checkin");
+    expect(second).not.toContain("square");
+    expect(second).not.toContain("points");
+  });
+
+  it("keeps owner-only pages from managers", () => {
+    const k = keys({ ...hammer, role: "manager" });
+    for (const m of ["payments", "push", "events", "socials", "square"]) expect(k).not.toContain(m);
+    expect(k).toContain("members");
+  });
+
+  it("gives staff one service page", () => {
+    expect(keys({ ...hammer, role: "staff" })).toEqual(["checkin"]);
+    expect(keys({ ...coldBeer, role: "staff" })).toEqual(["coldbeer"]);
+    expect(keys({ ...base, role: "staff" })).toEqual(["redeem"]);
+    expect(keys({ ...base, role: "staff", modules: ["points"] })).toEqual(["points", "redeem"]);
+    expect(staffPage({ ...hammer, role: "staff" })).toBe("checkin");
+  });
+
+  it("shows platform tools only to platform administrators, who ignore the allow-list", () => {
+    const admin = keys({ ...coldBeer, role: "platform_admin", allowedSections: null });
+    expect(admin).toEqual(expect.arrayContaining(["rewards-test", "design", "overview", "payments"]));
+    expect(keys(hammer)).not.toContain("design");
+    expect(keys({ ...hammer, role: "platform_admin", dev: false })).not.toContain("pos-test");
+  });
+
+  it("groups pages under core, module and settings headings, leaving empty groups out", () => {
+    expect(groupNav(buildNav(hammer), hammer).map((g) => g.label)).toEqual(["Everyone", "Club memberships", "Content", "Settings"]);
+    expect(groupNav(buildNav(base), base).map((g) => g.label)).toEqual(["Everyone", "Memberships", "Content", "Settings"]);
+    expect(groupNav(buildNav(coldBeer), coldBeer).map((g) => g.label)).toEqual(["Everyone", "Cold Beer", "Content", "Settings"]);
+  });
+});
