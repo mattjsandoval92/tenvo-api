@@ -4,8 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { BrowserQRCodeReader, type IScannerControls } from "@zxing/browser";
 import { CalendarDays, Download, ScanLine, UserSearch } from "lucide-react";
 import { api } from "../api";
-import { Badge, Button, Card, DataTable, EmptyState, Field, Segmented, type Column } from "./index";
-import { Loading, Msg, Select } from "./SettingsPages";
+import { Badge, Button, Card, DataTable, EmptyState, Field, Message, Segmented, type Column, Select, LoadingRows, BackLink } from "./index";
 import "./pages.css";
 
 type Ev = { id: string; title: string; startAt: string; endAt: string; locationId?: string | null };
@@ -64,7 +63,7 @@ export function CheckInPage() {
       setDone(r.duplicate ? `${result.member.name} was already checked in. Nothing was added.` : `${result.member.name} is checked in.`); setResult(undefined); setValue("");
     } catch (c) { setError(msg(c)); } finally { setBusy(false); }
   }
-  if (!events) return <Loading label="Loading events" />;
+  if (!events) return <LoadingRows label="Loading events" />;
   const canConfirm = !!result && result.eligible && !result.alreadyCheckedIn && !!eventId && !busy;
   const pickEvent = (id: string) => { setEventId(id); setResult(undefined); setDone(""); setError(""); };
 
@@ -82,7 +81,7 @@ export function CheckInPage() {
             <Field label={kind === "code" ? "Member code" : "Phone number"} value={value} onChange={(e) => setValue(e.target.value)} inputMode={kind === "code" ? "numeric" : "tel"} placeholder={kind === "code" ? "0001" : "(555) 555-0123"} autoComplete="off" />
             <Button type="submit" variant="primary" disabled={busy || !value.trim()}>{busy && !result ? "Looking up…" : "Look up"}</Button>
           </form>
-          <Msg error={error} ok={done} />
+          {error && <Message>{error}</Message>}{done && <Message tone="ok">{done}</Message>}
         </div>
       </Card>
       <Card title="Confirm check-in">
@@ -95,7 +94,7 @@ export function CheckInPage() {
               <div><dt>Paid through</dt><dd>{result.membership ? new Date(result.membership.currentPeriodEnd).toLocaleDateString() : "—"}</dd></div>
             </dl>
             {result.membership?.cancelAtPeriodEnd && <p className="tv-pg-note">Cancels at the end of this period.</p>}
-            {!eventId && <p className="tv-pg-msg tv-pg-msg--error">Choose an event first.</p>}
+            {!eventId && <Message>Choose an event first.</Message>}
             <div className="tv-pg-actions"><Button variant="primary" disabled={!canConfirm} onClick={confirm}>Confirm check-in</Button><Button onClick={() => setResult(undefined)}>Cancel</Button></div>
           </div>}
       </Card>
@@ -125,7 +124,7 @@ export function AttendancePage() {
     const text = [["Event", "Member", "Tier", "Status", "Checked in", "Staff"].join(","), ...rows.map((r) => [r.eventTitle, r.memberName, r.tier, r.membershipStatus, r.checkedInAt, r.staffName].map(q).join(","))].join("\n");
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type: "text/csv" })); a.download = "attendance.csv"; a.click(); URL.revokeObjectURL(a.href);
   }
-  if (!events) return <Loading label="Loading events" />;
+  if (!events) return <LoadingRows label="Loading events" />;
   const columns: Column<Row>[] = [
     { key: "member", label: "Member", primary: true, render: (r) => r.memberName },
     { key: "tier", label: "Tier", render: (r) => r.tier || "—" },
@@ -138,7 +137,7 @@ export function AttendancePage() {
       {events.length > 0 && <Select label="Event" value={eventId} onChange={(e) => setEventId(e.target.value)}>{events.map((ev) => <option key={ev.id} value={ev.id}>{eventLabel(ev)}</option>)}</Select>}
       <Button icon={<Download size={16} aria-hidden />} onClick={csv} disabled={!rows.length}>Download CSV</Button>
     </div>
-    <Msg error={error} />
+    {error && <Message>{error}</Message>}
     <Card title={eventId ? `${total} ${total === 1 ? "check-in" : "check-ins"}` : "Attendance"}>
       {events.length === 0 ? <EmptyState icon={<CalendarDays size={28} aria-hidden />} title="No events yet" body="Add an event under Content. Check-ins for it show here." />
         : rows.length === 0 ? <EmptyState icon={<CalendarDays size={28} aria-hidden />} title="No check-ins yet" body="Members you check in to this event show here." />

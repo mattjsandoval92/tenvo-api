@@ -179,24 +179,23 @@ export function SquarePanel() {
   const ret = returnMsg && RETURN_MESSAGES[returnMsg.outcome];
 
   return (
-    <section className="card sq-panel" data-testid="panel-square">
-      <div className="card-heading sq-heading">
+    <section className="sq-panel" data-testid="panel-square">
+      <div className="sq-head">
         <div>
-          <p className="eyebrow">SQUARE · SELLER CONNECTION</p>
-          <h2>Square account</h2>
-          <p className="muted">Connect the restaurant's own Square seller account. Tenvo never sees or stores Square passwords in this browser.</p>
+          <h2>Square</h2>
+          <p>Connect this business's own Square seller account. Tenvo never sees Square passwords.</p>
         </div>
-        <div className="sq-env" role="radiogroup" aria-label="Square environment">
+        <div className="tv-seg" role="radiogroup" aria-label="Square environment">
           {(["production", "sandbox"] as Env[]).map((e) => (
-            <button key={e} type="button" role="radio" aria-checked={env === e} className={env === e ? "selected" : ""} disabled={busy !== ""} onClick={() => setEnv(e)} data-testid={`button-env-${e}`}>
-              {e === "production" ? "Production (live)" : "Sandbox (test)"}
+            <button key={e} type="button" role="radio" aria-checked={env === e} className={`tv-seg__opt${env === e ? " selected" : ""}`} disabled={busy !== ""} onClick={() => setEnv(e)} data-testid={`button-env-${e}`}>
+              {e === "production" ? "Live" : "Sandbox (test)"}
             </button>
           ))}
         </div>
       </div>
 
       <div className={`sq-env-banner sq-${env}`} data-testid="text-environment">
-        {env === "production" ? "Production: real seller account, real locations." : "Sandbox: Square test environment. Nothing here affects live sales."}
+        {env === "production" ? "Live: the real seller account and locations." : "Sandbox: Square's test environment. Nothing here affects real sales."}
       </div>
 
       {ret && returnMsg && (
@@ -207,7 +206,7 @@ export function SquarePanel() {
       )}
 
       <div className="sq-callout sq-info">
-        Connecting Square does not activate member rewards and does not start any subscription or charge. Loyalty program settings stay in Square; paid memberships are managed separately.
+        Connecting Square doesn't turn on member rewards or start any charge. Loyalty settings stay in Square, and paid memberships are managed separately.
       </div>
 
       {loading && !state ? (
@@ -249,13 +248,13 @@ export function SquarePanel() {
           )}
 
           <div className="sq-actions">
-            <button type="button" className="primary" onClick={connect} disabled={blocked || anyBusy} data-testid="button-connect">
+            <button type="button" className="tv-btn tv-btn--primary tv-btn--md" onClick={connect} disabled={blocked || anyBusy} data-testid="button-connect">
               {busy === "connect" ? "Opening Square…" : connected ? "Reconnect Square" : "Connect with Square"}
             </button>
-            <button type="button" onClick={() => mutate("refresh", "refresh", "POST", {})} disabled={blocked || !connected || anyBusy} data-testid="button-refresh">
+            <button type="button" className="tv-btn tv-btn--secondary tv-btn--md" onClick={() => mutate("refresh", "refresh", "POST", {})} disabled={blocked || !connected || anyBusy} data-testid="button-refresh">
               {busy === "refresh" ? "Checking…" : "Refresh status"}
             </button>
-            <button type="button" className="sq-danger" onClick={() => setConfirmOpen(true)} disabled={!connected || anyBusy} data-testid="button-disconnect">Disconnect</button>
+            <button type="button" className="tv-btn tv-btn--ghost tv-btn--md sq-danger" onClick={() => setConfirmOpen(true)} disabled={!connected || anyBusy} data-testid="button-disconnect">Disconnect</button>
           </div>
 
           {connected && state.merchant && (

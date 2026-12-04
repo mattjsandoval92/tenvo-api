@@ -1,26 +1,13 @@
 /* v2 Settings place: Business settings, Locations and Staff. Same API calls as the old panels; lists open
    a page per item instead of editing in a side form, and browser prompts are replaced by inline forms. */
-import { useEffect, useState, type FormEvent, type ReactNode, type SelectHTMLAttributes } from "react";
-import { ArrowLeft, MapPin, Plus, Users } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { MapPin, Plus, Users } from "lucide-react";
 import { api } from "../api";
-import { Badge, Button, Card, EmptyState, Field, Segmented } from "./index";
+import { Badge, BackLink, Button, Card, EmptyState, Field, LoadingRows, Message, Segmented, Select, errorText } from "./index";
 import "./pages.css";
 
 type Row = Record<string, any>;
-const errText = (e: unknown) => (e as Error).message || "Something went wrong. Try again.";
 
-export function Msg({ error, ok }: { error?: string; ok?: string }) {
-  return <>{error && <p className="tv-pg-msg tv-pg-msg--error" role="alert">{error}</p>}{ok && <p className="tv-pg-msg tv-pg-msg--ok" role="status">{ok}</p>}</>;
-}
-export function Select({ label, help, children, ...rest }: { label: string; help?: string; children: ReactNode } & SelectHTMLAttributes<HTMLSelectElement>) {
-  return <label className="tv-field"><span className="tv-field__label">{label}</span><select className="tv-field__control tv-pg-select" {...rest}>{children}</select>{help && <span className="tv-field__help">{help}</span>}</label>;
-}
-export function Back({ label, onClick }: { label: string; onClick: () => void }) {
-  return <button type="button" className="tv-pg-back" onClick={onClick}><ArrowLeft size={16} aria-hidden />{label}</button>;
-}
-export function Loading({ label }: { label: string }) {
-  return <div className="tv-pg-skel" role="status" aria-label={label}><span /><span /><span /></div>;
-}
 const shortDate = (iso?: string | null) => iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "Never";
 
 /* ---------- Business settings ---------- */
@@ -31,8 +18,8 @@ const LAYOUTS: Array<[string, string]> = [["hero_pass", "Hero pass"], ["catalog_
 export function BusinessSettingsPage({ role, onSaved }: { role: string; onSaved?: () => void }) {
   const [settings, setSettings] = useState<Row>();
   const [error, setError] = useState(""), [ok, setOk] = useState(""), [saving, setSaving] = useState(false);
-  useEffect(() => { api<{ settings: Row }>("/api/admin/settings").then((p) => setSettings(p.settings)).catch((e) => setError(errText(e))); }, []);
-  if (!settings) return error ? <Msg error={error} /> : <Loading label="Loading settings" />;
+  useEffect(() => { api<{ settings: Row }>("/api/admin/settings").then((p) => setSettings(p.settings)).catch((e) => setError(errorText(e))); }, []);
+  if (!settings) return error ? <Message>{error}</Message> : <LoadingRows label="Loading settings" />;
   const canEdit = role === "owner" || role === "platform_admin";
   const features = [...(settings.modules ?? []).map((m: string) => MODULE_LABELS[m] ?? m), ...(settings.coldBeer ? ["Cold Beer Tracker"] : [])];
   async function save(event: FormEvent) {
@@ -40,7 +27,7 @@ export function BusinessSettingsPage({ role, onSaved }: { role: string; onSaved?
     if (!settings) return;
     setSaving(true); setError(""); setOk("");
     try { await api("/api/admin/settings", { method: "PATCH", body: JSON.stringify({ name: settings.name, homeLayout: settings.homeLayout }) }); setOk("Saved."); onSaved?.(); }
-    catch (e) { setError(errText(e)); } finally { setSaving(false); }
+    catch (e) { setError(errorText(e)); } finally { setSaving(false); }
   }
   return <div className="tv-pg">
     <Card title="Your business">
@@ -49,7 +36,7 @@ export function BusinessSettingsPage({ role, onSaved }: { role: string; onSaved?
           <Field label="Business name" value={settings.name ?? ""} onChange={(e) => setSettings({ ...settings, name: e.target.value })} required minLength={2} maxLength={100} disabled={!canEdit} />
           <Select label="Member app home screen" value={settings.homeLayout} onChange={(e) => setSettings({ ...settings, homeLayout: e.target.value })} disabled={!canEdit}>{LAYOUTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>
         </div>
-        <Msg error={error} ok={ok} />
+        {error && <Message>{error}</Message>}{ok && <Message tone="ok">{ok}</Message>}
         {canEdit ? <div className="tv-pg-actions"><Button type="submit" variant="primary" disabled={saving}>{saving ? "Saving…" : "Save changes"}</Button></div>
           : <p className="tv-pg-note">Only owners can change these.</p>}
       </form>
@@ -82,9 +69,9 @@ export function LocationsPage() {
   const [rows, setRows] = useState<Row[]>();
   const [open, setOpen] = useState<string | "new" | null>(null);
   const [error, setError] = useState("");
-  const load = () => api<{ locations: Row[] }>("/api/admin/locations").then((r) => setRows(r.locations)).catch((e) => setError(errText(e)));
+  const load = () => api<{ locations: Row[] }>("/api/admin/locations").then((r) => setRows(r.locations)).catch((e) => setError(errorText(e)));
   useEffect(() => { load(); }, []);
-  if (!rows) return error ? <Msg error={error} /> : <Loading label="Loading locations" />;
+  if (!rows) return error ? <Message>{error}</Message> : <LoadingRows label="Loading locations" />;
   if (open) return <LocationDetail id={open === "new" ? null : open} row={rows.find((r) => r.id === open)} onBack={() => { setOpen(null); load(); }} onCreated={(id) => { load(); setOpen(id); }} />;
   const active = rows.filter((r) => r.active), inactive = rows.filter((r) => !r.active);
   return <div className="tv-pg">
@@ -103,19 +90,19 @@ function LocationDetail({ id, row, onBack, onCreated }: { id: string | null; row
   const [draft, setDraft] = useState<Loc>(row ? { name: row.name, kind: row.kind, address: row.address ?? "", timezone: row.timezone, active: row.active, sortOrder: row.sortOrder ?? 0 } : newLoc());
   const [schedule, setSchedule] = useState<Row[]>([]);
   const [error, setError] = useState(""), [ok, setOk] = useState(""), [busy, setBusy] = useState(false);
-  useEffect(() => { if (id) api<{ schedule: Row[] }>(`/api/admin/locations/${id}`).then((d) => setSchedule(d.schedule)).catch((e) => setError(errText(e))); }, [id]);
+  useEffect(() => { if (id) api<{ schedule: Row[] }>(`/api/admin/locations/${id}`).then((d) => setSchedule(d.schedule)).catch((e) => setError(errorText(e))); }, [id]);
   const zones = TIMEZONES.includes(draft.timezone) ? TIMEZONES : [draft.timezone, ...TIMEZONES];
   async function save(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError(""); setOk("");
     try {
       const r = await api<{ location: Row }>(id ? `/api/admin/locations/${id}` : "/api/admin/locations", { method: id ? "PATCH" : "POST", body: JSON.stringify({ ...draft, address: draft.address.trim() || null }) });
       if (!id) onCreated(r.location.id); else setOk("Saved.");
-    } catch (e) { setError(errText(e)); } finally { setBusy(false); }
+    } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
   async function saveSchedule() {
     setBusy(true); setError(""); setOk("");
     try { const r = await api<{ schedule: Row[] }>(`/api/admin/locations/${id}/schedule`, { method: "POST", body: JSON.stringify({ schedule: schedule.map((s) => ({ ...s, address: s.address?.trim() || null })) }) }); setSchedule(r.schedule); setOk("Schedule saved."); }
-    catch (e) { setError(errText(e)); } finally { setBusy(false); }
+    catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
   async function setOpenState(active: boolean) {
     if (!id) return;
@@ -125,13 +112,13 @@ function LocationDetail({ id, row, onBack, onCreated }: { id: string | null; row
       if (active) await api(`/api/admin/locations/${id}`, { method: "PATCH", body: JSON.stringify({ active: true }) });
       else await api(`/api/admin/locations/${id}`, { method: "DELETE" });
       setDraft({ ...draft, active }); setOk(active ? "Reopened." : "Closed.");
-    } catch (e) { setError(errText(e)); } finally { setBusy(false); }
+    } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
   const slot = (i: number, patch: Row) => setSchedule(schedule.map((s, j) => (j === i ? { ...s, ...patch } : s)));
   return <div className="tv-pg">
-    <Back label="Locations" onClick={onBack} />
+    <BackLink label="Locations" onClick={onBack} />
     <div className="tv-pg-head"><h2>{id ? draft.name || "Location" : "Add location"}</h2>{id && (draft.active ? <Badge tone="success">Open</Badge> : <Badge>Closed</Badge>)}</div>
-    <Msg error={error} ok={ok} />
+    {error && <Message>{error}</Message>}{ok && <Message tone="ok">{ok}</Message>}
     <Card title="Details">
       <form className="tv-pg-form" onSubmit={save}>
         <Field label="Name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} required maxLength={160} />
@@ -173,9 +160,9 @@ export function StaffPage({ role, meId }: { role: string; meId: string }) {
   const [open, setOpen] = useState<string | "new" | null>(null);
   const [error, setError] = useState("");
   const canEdit = role === "owner" || role === "platform_admin";
-  const load = () => api<{ staff: Row[] }>("/api/admin/staff").then((r) => setRows(r.staff)).catch((e) => setError(errText(e)));
+  const load = () => api<{ staff: Row[] }>("/api/admin/staff").then((r) => setRows(r.staff)).catch((e) => setError(errorText(e)));
   useEffect(() => { load(); }, []);
-  if (!rows) return error ? <Msg error={error} /> : <Loading label="Loading staff" />;
+  if (!rows) return error ? <Message>{error}</Message> : <LoadingRows label="Loading staff" />;
   if (open === "new") return <AddStaff onBack={() => setOpen(null)} onCreated={() => { load(); setOpen(null); }} />;
   const person = open ? rows.find((r) => r.id === open) : undefined;
   if (person) return <StaffDetail person={person} canEdit={canEdit} isMe={person.id === meId} onBack={() => setOpen(null)} onChanged={load} />;
@@ -199,13 +186,13 @@ function StaffDetail({ person, canEdit, isMe, onBack, onChanged }: { person: Row
   const [error, setError] = useState(""), [ok, setOk] = useState(""), [busy, setBusy] = useState(false);
   async function run(work: () => Promise<unknown>, done: string) {
     setBusy(true); setError(""); setOk("");
-    try { await work(); setOk(done); onChanged(); } catch (e) { setError(errText(e)); } finally { setBusy(false); }
+    try { await work(); setOk(done); onChanged(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
   const patch = (values: Row, done: string) => run(() => api(`/api/admin/staff/${person.id}`, { method: "PATCH", body: JSON.stringify(values) }), done);
   return <div className="tv-pg">
-    <Back label="Team" onClick={onBack} />
+    <BackLink label="Team" onClick={onBack} />
     <div className="tv-pg-head"><div><h2>{person.name}</h2><p className="tv-pg-sub">{person.email} · Last signed in {shortDate(person.lastLoginAt)}</p></div>{person.active ? <Badge tone="success">Active</Badge> : <Badge>Turned off</Badge>}</div>
-    <Msg error={error} ok={ok} />
+    {error && <Message>{error}</Message>}{ok && <Message tone="ok">{ok}</Message>}
     <Card title="Role">
       <div className="tv-pg-form">
         <fieldset className="tv-pg-radios" disabled={!canEdit || isMe || busy}>
@@ -240,10 +227,10 @@ function AddStaff({ onBack, onCreated }: { onBack: () => void; onCreated: () => 
   async function create(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     try { await api("/api/admin/staff", { method: "POST", body: JSON.stringify({ ...draft, permissions: {} }) }); onCreated(); }
-    catch (e) { setError(errText(e)); setBusy(false); }
+    catch (e) { setError(errorText(e)); setBusy(false); }
   }
   return <div className="tv-pg">
-    <Back label="Team" onClick={onBack} />
+    <BackLink label="Team" onClick={onBack} />
     <div className="tv-pg-head"><h2>Add staff member</h2></div>
     <Card>
       <form className="tv-pg-form tv-pg-pad" onSubmit={create}>
@@ -253,7 +240,7 @@ function AddStaff({ onBack, onCreated }: { onBack: () => void; onCreated: () => 
         </div>
         <Select label="Role" value={draft.role} onChange={(e) => setDraft({ ...draft, role: e.target.value })} help={ROLES.find(([v]) => v === draft.role)?.[2]}>{ROLES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>
         <Field label="Temporary password" type="password" autoComplete="new-password" minLength={12} value={draft.temporaryPassword} onChange={(e) => setDraft({ ...draft, temporaryPassword: e.target.value })} required help="At least 12 characters. We don't email it: tell them in person. They can change it with Forgot password." />
-        <Msg error={error} />
+        {error && <Message>{error}</Message>}
         <div className="tv-pg-actions"><Button type="submit" variant="primary" disabled={busy}>{busy ? "Adding…" : "Add staff member"}</Button><Button onClick={onBack}>Cancel</Button></div>
       </form>
     </Card>

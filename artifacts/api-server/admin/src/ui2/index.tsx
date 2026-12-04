@@ -1,6 +1,6 @@
 /* Tenvo Service UI v2 — components. Each maps to a component in the Figma file
    "Tenvo — Dashboard Overhaul" (page 04 Components). Wrap a screen in <TvRoot> to use them. */
-import { useId, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
+import { useId, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { ArrowLeft, ChevronRight, Minus, Plus, Search, Video, HelpCircle, Bell } from "lucide-react";
 import "./tokens.css";
 import "./ui2.css";
@@ -194,4 +194,9 @@ export function BackLink({ label, onClick }: { label: string; onClick: () => voi
 /** Placeholder rows while a page loads. */
 export function LoadingRows({ label, rows = 3 }: { label: string; rows?: number }) {
   return <div className="tv-skel" role="status" aria-label={label}>{Array.from({ length: rows }, (_, i) => <span key={i} />)}</div>;
+}
+
+/** Native select in the Field style: label above, 48 px box, optional helper below. */
+export function Select({ label, help, children, className, ...rest }: { label: string; help?: string; children: ReactNode } & SelectHTMLAttributes<HTMLSelectElement>) {
+  return <label className="tv-field"><span className="tv-field__label">{label}</span><select className={cx("tv-field__control", "tv-select", className)} {...rest}>{children}</select>{help && <span className="tv-field__help">{help}</span>}</label>;
 }

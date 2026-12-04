@@ -80,6 +80,7 @@ describe.runIf(process.env.CLUB_TEST_DATABASE === "true")("per-business modules"
 
   it("keeps Hammer content packs to businesses that use them", async () => {
     expect(await clubPreset(second)).toBeNull();
+    expect((await owner.get("/api/admin/club/plans").expect(200)).body.templatePack).toBeNull();
     await expect(installHammerClubTiers(second)).rejects.toMatchObject({ code: "CLUB_TIER_TENANT_NOT_ALLOWED" });
     await owner.post("/api/admin/events/samples").send({}).expect(403);
   });

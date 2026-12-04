@@ -1,4 +1,5 @@
 import { serializeEventStamps } from '../server/event-stamps';
+import { clubPreset } from "../server/tenant-modules";
 import { createHash } from "node:crypto";
 import {
   Router,
@@ -701,6 +702,8 @@ async function clubPlanResponse(
     mode: tenant.operating_mode,
     plans: plansList,
     checkoutReady: plansList.some((plan) => plan.stripeConfigured),
+    // Owner dashboard only: the club tier template pack this business can install, if any.
+    ...(includePlanActivationState ? { templatePack: await clubPreset(tenantId) } : {}),
   };
 }
 
