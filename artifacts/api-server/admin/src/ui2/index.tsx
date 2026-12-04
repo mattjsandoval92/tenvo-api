@@ -126,7 +126,7 @@ export function Stepper({ value, onChange, min = 20, max = 60, unit = "°" }: { 
 
 /** Two or three views of the same list. */
 export function Segmented<T extends string>({ options, value, onChange, label }: { options: Array<{ value: T; label: string }>; value: T; onChange: (v: T) => void; label: string }) {
-  return <div className="tv-seg" role="radiogroup" aria-label={label}>{options.map((o) => <button key={o.value} type="button" role="radio" aria-checked={o.value === value} onClick={() => onChange(o.value)}>{o.label}</button>)}</div>;
+  return <div className="tv-seg" role="radiogroup" aria-label={label}>{options.map((o) => <button key={o.value} type="button" className="tv-seg__opt" role="radio" aria-checked={o.value === value} onClick={() => onChange(o.value)}>{o.label}</button>)}</div>;
 }
 
 /** One video per bar: 9:16, shows length or upload progress. */

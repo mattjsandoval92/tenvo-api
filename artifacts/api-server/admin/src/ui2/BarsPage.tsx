@@ -1,0 +1,197 @@
+/* v2 Bars page (Cold Beer Tracker): every bar in one table with filters, a page per bar for logging a
+   reading with the stepper, its history and details. The old tools (import, partners, audit log) stay
+   one click away under "Import and advanced tools". */
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { ArrowLeft, Plus, Search, Thermometer } from "lucide-react";
+import { api } from "../api";
+import { Badge, BarRow, Button, Card, Chip, DataTable, EmptyState, Field, Segmented, Stepper, TempPill, tempWord, type Column } from "./index";
+import { barF, errorText, fullDate, needsRecheck, newReading, toF, useBars, usePhone, when, type Bar, type Reading } from "./coldbeer-data";
+import "./bars.css";
+
+type Filter = "all" | "cold" | "warm" | "recheck" | "unverified";
+type Sort = "coldest" | "name" | "recent";
+const PAGE = 50;
+
+const barParam = () => new URLSearchParams(window.location.search).get("bar");
+function setBarParam(id: string | null, push = true) {
+  const q = new URLSearchParams(window.location.search);
+  if (id) q.set("bar", id); else q.delete("bar");
+  const url = `${window.location.pathname}${q.toString() ? `?${q}` : ""}`;
+  if (push) window.history.pushState({ ...window.history.state, tenvoBar: id }, "", url);
+  else window.history.replaceState({ ...window.history.state, tenvoBar: id }, "", url);
+}
+
+const verificationBadge = (v: Bar["verification"]) =>
+  v === "verified" ? <Badge tone="success">Verified</Badge> : v === "disputed" ? <Badge tone="warning">Disputed</Badge> : <Badge>Unverified</Badge>;
+
+export function BarsPage({ onAdvanced }: { onAdvanced: () => void }) {
+  const { bars, error, reload } = useBars();
+  const [open, setOpen] = useState<string | null>(barParam);
+  useEffect(() => { const pop = () => setOpen(barParam()); window.addEventListener("popstate", pop); return () => window.removeEventListener("popstate", pop); }, []);
+  // Leaving the Bars place drops ?bar= so coming back opens the list.
+  useEffect(() => () => { if (barParam()) setBarParam(null, false); }, []);
+  const go = (id: string | null) => { setBarParam(id); setOpen(id); window.scrollTo({ top: 0 }); };
+
+  if (error && !bars) return <div className="tv-msg tv-msg--error" role="alert">{error} <Button size="sm" onClick={reload}>Try again</Button></div>;
+  if (!bars) return <div className="tv-bars-skel" aria-label="Loading bars"><span /><span /><span /></div>;
+  const bar = open ? bars.find((b) => b.id === open) : undefined;
+  if (open && bar) return <BarDetail bar={bar} onBack={() => go(null)} onChanged={reload} />;
+  return <BarsList bars={bars} onOpen={go} onAdded={async (id) => { await reload(); go(id); }} onAdvanced={onAdvanced} />;
+}
+
+function BarsList({ bars, onOpen, onAdded, onAdvanced }: { bars: Bar[]; onOpen: (id: string) => void; onAdded: (id: string) => void; onAdvanced: () => void }) {
+  const phone = usePhone();
+  const [filter, setFilter] = useState<Filter>("all");
+  const [sort, setSort] = useState<Sort>("coldest");
+  const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(PAGE);
+  const [adding, setAdding] = useState(false);
+  useEffect(() => setLimit(PAGE), [filter, sort, query]);
+
+  const counts = useMemo(() => ({
+    all: bars.length,
+    cold: bars.filter((b) => (barF(b) ?? 99) <= 35).length,
+    warm: bars.filter((b) => (barF(b) ?? -99) > 35).length,
+    recheck: bars.filter(needsRecheck).length,
+    unverified: bars.filter((b) => b.verification !== "verified").length,
+  }), [bars]);
+  const shown = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return bars
+      .filter((b) => !q || b.name.toLowerCase().includes(q) || b.city.toLowerCase().includes(q))
+      .filter((b) => filter === "all" || (filter === "cold" ? (barF(b) ?? 99) <= 35 : filter === "warm" ? (barF(b) ?? -99) > 35 : filter === "recheck" ? needsRecheck(b) : b.verification !== "verified"))
+      .sort((a, b) => sort === "name" ? a.name.localeCompare(b.name)
+        : sort === "recent" ? (b.measured_at ? Date.parse(b.measured_at) : 0) - (a.measured_at ? Date.parse(a.measured_at) : 0)
+        : (barF(a) ?? 999) - (barF(b) ?? 999) || a.name.localeCompare(b.name));
+  }, [bars, filter, sort, query]);
+
+  const columns: Array<Column<Bar>> = [
+    { key: "reading", label: "Reading", width: 96, render: (b) => <TempPill size="sm" value={barF(b)} /> },
+    { key: "bar", label: "Bar", primary: true, render: (b) => b.name },
+    { key: "city", label: "City", width: "20%", render: (b) => b.city || "—" },
+    { key: "when", label: "Last reading", width: 140, render: (b) => <span className={!b.measured_at ? "tv-faint" : needsRecheck(b) ? "tv-warn-text" : undefined}>{when(b.measured_at)}</span> },
+    { key: "status", label: "Status", width: 150, render: (b) => <span className="tv-badges">{verificationBadge(b.verification)}{b.partner && <Badge tone="brand">Partner</Badge>}</span> },
+  ];
+  const chips: Array<[Filter, string]> = [["all", "All"], ["cold", "35° and under"], ["warm", "Warmer"], ["recheck", "Needs a recheck"], ["unverified", "Not verified"]];
+
+  return <div className="tv-bars">
+    <div className="tv-bars__toolbar">
+      <label className="tv-search-field"><Search size={16} aria-hidden /><input className="tv-search-field__input" type="search" placeholder="Search bars or cities" aria-label="Search bars or cities" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
+      <div className="tv-bars__actions">
+        <Button variant="primary" size={phone ? "md" : "sm"} icon={<Plus size={16} aria-hidden />} onClick={() => setAdding((a) => !a)}>Add bar</Button>
+      </div>
+    </div>
+    {adding && <AddBar onCancel={() => setAdding(false)} onAdded={(id) => { setAdding(false); onAdded(id); }} />}
+    <div className="tv-bars__filters">
+      <div className="tv-chips" role="group" aria-label="Filter bars">{chips.map(([k, l]) => <Chip key={k} touch={phone} selected={filter === k} count={counts[k]} onClick={() => setFilter(k)} aria-pressed={filter === k}>{l}</Chip>)}</div>
+      <div className="tv-bars__sort"><Segmented label="Sort bars" value={sort} onChange={setSort} options={[{ value: "coldest", label: "Coldest" }, { value: "recent", label: "Latest" }, { value: "name", label: "A–Z" }]} /></div>
+    </div>
+    <Card>
+      {shown.length === 0
+        ? <EmptyState icon={<Thermometer size={24} aria-hidden />} title={query ? "No bars match" : "Nothing here"} body={query ? `Nothing matches “${query}”. Check the spelling or clear the search.` : "No bars fit this filter right now."} action={<Button size="sm" onClick={() => { setQuery(""); setFilter("all"); }}>Show all bars</Button>} />
+        : phone
+          ? <div className="tv-barlist">{shown.slice(0, limit).map((b) => <BarRow key={b.id} name={b.name} detail={b.city || undefined} when={when(b.measured_at)} temperature={barF(b)} onClick={() => onOpen(b.id)} />)}</div>
+          : <DataTable columns={columns} rows={shown.slice(0, limit)} rowKey={(b) => b.id} onRowClick={(b) => onOpen(b.id)} />}
+      {shown.length > 0 && <div className="tv-table-foot"><span>{Math.min(limit, shown.length)} of {shown.length} bars</span>{limit < shown.length && <Button size="sm" onClick={() => setLimit((l) => l + PAGE)}>Show more</Button>}</div>}
+    </Card>
+    <p className="tv-body-sm tv-muted tv-bars__advanced">Need to import a spreadsheet, manage partners or see the audit log? <button type="button" className="tv-linkbtn" onClick={onAdvanced}>Import and advanced tools</button></p>
+  </div>;
+}
+
+function AddBar({ onCancel, onAdded }: { onCancel: () => void; onAdded: (id: string) => void }) {
+  const [v, setV] = useState({ name: "", city: "", address: "" });
+  const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault(); setError("");
+    if (v.name.trim().length < 2) { setError("Enter the bar's name as customers know it."); return; }
+    setBusy(true);
+    try {
+      const slug = v.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+      const bar = await api<{ id: string }>("/api/cbt/admin/bars", { method: "POST", body: JSON.stringify({ name: v.name.trim(), city: v.city.trim(), address: v.address.trim(), lat: null, lng: null, verification: "unverified", sourceKey: `dashboard:${slug}-${crypto.randomUUID().slice(0, 8)}` }) });
+      onAdded(bar.id);
+    } catch (err) { setError(errorText(err)); } finally { setBusy(false); }
+  };
+  return <Card title="Add a bar">
+    <form className="tv-form tv-form--grid" onSubmit={submit}>
+      <Field label="Bar name" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} help="As customers know it." autoFocus maxLength={200} />
+      <Field label="City" value={v.city} onChange={(e) => setV({ ...v, city: e.target.value })} maxLength={120} />
+      <Field label="Street address" value={v.address} onChange={(e) => setV({ ...v, address: e.target.value })} help="Optional. Helps customers find it." maxLength={500} />
+      {error && <p className="tv-msg tv-msg--error" role="alert">{error}</p>}
+      <div className="tv-form__actions"><Button variant="ghost" size="sm" onClick={onCancel}>Cancel</Button><Button variant="primary" size="sm" type="submit" disabled={busy}>{busy ? "Adding…" : "Add bar"}</Button></div>
+    </form>
+  </Card>;
+}
+
+function BarDetail({ bar, onBack, onChanged }: { bar: Bar; onBack: () => void; onChanged: () => Promise<unknown> }) {
+  const last = barF(bar);
+  const [temp, setTemp] = useState(last ?? 34);
+  const [history, setHistory] = useState<Reading[] | null>(null);
+  const [historyError, setHistoryError] = useState("");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const loadHistory = () => api<{ readings: Reading[] }>(`/api/cbt/admin/bars/${bar.id}/readings`).then((d) => setHistory(d.readings)).catch((e) => setHistoryError(errorText(e)));
+  useEffect(() => { loadHistory(); }, [bar.id]);
+
+  const save = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      await api("/api/cbt/admin/readings", { method: "POST", body: JSON.stringify(newReading(bar.id, temp, new Date())) });
+      setMsg({ ok: true, text: `Saved ${temp}°. It shows in the app within a minute.` });
+      await Promise.all([loadHistory(), onChanged()]);
+    } catch (e) { setMsg({ ok: false, text: errorText(e) }); } finally { setBusy(false); }
+  };
+
+  return <div className="tv-bar-detail">
+    <button type="button" className="tv-crumb" onClick={onBack}><ArrowLeft size={16} aria-hidden />All bars</button>
+    <div className="tv-bar-detail__head">
+      <div><h2 className="tv-heading">{bar.name}</h2><p className="tv-body-sm tv-muted">{[bar.city, bar.address].filter(Boolean).join(" · ") || "No address yet"}</p></div>
+      <span className="tv-badges">{verificationBadge(bar.verification)}{bar.partner && <Badge tone="brand">Partner</Badge>}</span>
+    </div>
+    <div className="tv-bar-detail__grid">
+      <Card title="Log a reading" className="tv-log">
+        <div className="tv-log__body">
+          <p className="tv-body-sm tv-muted">{last === null ? "No reading yet. Start from 34° and adjust." : `Last reading ${last}° · ${when(bar.measured_at)}. One tap is one degree.`}</p>
+          <Stepper value={temp} onChange={setTemp} />
+          <div className="tv-log__verdict"><Badge tone={temp <= 35 ? "info" : "warning"}>{tempWord(temp)}</Badge></div>
+          <Button variant="primary" size="lg" block onClick={save} disabled={busy}>{busy ? "Saving…" : `Save ${temp}°`}</Button>
+          {msg && <p className={`tv-msg ${msg.ok ? "tv-msg--ok" : "tv-msg--error"}`} role="status">{msg.text}</p>}
+        </div>
+      </Card>
+      <Card title="Reading history" action={history && <span className="tv-meta tv-faint">{history.length} {history.length === 1 ? "reading" : "readings"}</span>}>
+        {historyError ? <p className="tv-msg tv-msg--error tv-pad" role="alert">{historyError}</p>
+          : !history ? <div className="tv-bars-skel tv-pad"><span /><span /></div>
+          : history.length === 0 ? <EmptyState title="No readings yet" body="Log the first one and it shows in the app within a minute." />
+          : <ul className="tv-history">{history.map((r) => { const f = toF(r.temperature, r.unit); return <li key={r.id}><TempPill size="sm" value={f} /><span><span className="tv-label">{fullDate(r.measured_at)}</span><span className="tv-meta tv-faint">{r.source}</span></span></li>; })}</ul>}
+      </Card>
+    </div>
+    <BarDetails bar={bar} onSaved={onChanged} />
+  </div>;
+}
+
+function BarDetails({ bar, onSaved }: { bar: Bar; onSaved: () => Promise<unknown> }) {
+  const [v, setV] = useState({ name: bar.name, city: bar.city, address: bar.address, verification: bar.verification });
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setV({ name: bar.name, city: bar.city, address: bar.address, verification: bar.verification }), [bar.id]);
+  const dirty = v.name !== bar.name || v.city !== bar.city || v.address !== bar.address || v.verification !== bar.verification;
+  const submit = async (e: FormEvent) => {
+    e.preventDefault(); setMsg(null);
+    if (v.name.trim().length < 2) { setMsg({ ok: false, text: "Enter the bar's name." }); return; }
+    setBusy(true);
+    try {
+      // Same source key updates this bar in place; coordinates are kept as they are.
+      await api("/api/cbt/admin/bars", { method: "POST", body: JSON.stringify({ name: v.name.trim(), city: v.city.trim(), address: v.address.trim(), lat: bar.lat, lng: bar.lng, verification: v.verification, sourceKey: bar.source_key }) });
+      await onSaved(); setMsg({ ok: true, text: "Details saved." });
+    } catch (err) { setMsg({ ok: false, text: errorText(err) }); } finally { setBusy(false); }
+  };
+  return <Card title="Details">
+    <form className="tv-form tv-form--grid" onSubmit={submit}>
+      <Field label="Bar name" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} maxLength={200} />
+      <Field label="City" value={v.city} onChange={(e) => setV({ ...v, city: e.target.value })} maxLength={120} />
+      <Field label="Street address" value={v.address} onChange={(e) => setV({ ...v, address: e.target.value })} maxLength={500} />
+      <div className="tv-field"><span className="tv-field__label">Verification</span><Segmented label="Verification" value={v.verification} onChange={(verification) => setV({ ...v, verification })} options={[{ value: "unverified", label: "Unverified" }, { value: "verified", label: "Verified" }, { value: "disputed", label: "Disputed" }]} /></div>
+      {msg && <p className={`tv-msg ${msg.ok ? "tv-msg--ok" : "tv-msg--error"}`} role="status">{msg.text}</p>}
+      <div className="tv-form__actions"><Button variant="primary" size="sm" type="submit" disabled={busy || !dirty}>{busy ? "Saving…" : "Save details"}</Button></div>
+    </form>
+  </Card>;
+}

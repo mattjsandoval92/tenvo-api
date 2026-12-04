@@ -44,6 +44,24 @@ router.get("/admin/state",endpoint(async(req,res)=>{
     members:data[6].rows,plans:data[7].rows,memberControls:data[8].rows,store:granted.has("store")?await shop.storeStatus(a):null,
     capabilities:[...granted],synthetic:await isSynthetic(a.tenantId),liveOffersEnabled:false});
 }));
+// Bars page: every bar with its latest reading and how many readings it has, in one request.
+router.get("/admin/bars/summary",endpoint(async(req,res)=>{
+  const a=actor(req);owner(a);await authorize(a.tenantId,"directory");
+  const r=await pool.query(`SELECT b.id,b.name,b.city,b.address,b.lat,b.lng,b.verification,b.source_key,
+      r.temperature,r.unit,r.measured_at,r.source,
+      (SELECT count(*)::int FROM cbt_readings x WHERE x.tenant_id=b.tenant_id AND x.bar_id=b.id) AS readings,
+      EXISTS(SELECT 1 FROM cbt_partners p WHERE p.tenant_id=b.tenant_id AND p.bar_id=b.id AND p.enrolled) AS partner
+    FROM cbt_bars b LEFT JOIN LATERAL(SELECT * FROM cbt_readings WHERE tenant_id=b.tenant_id AND bar_id=b.id ORDER BY measured_at DESC NULLS LAST,id DESC LIMIT 1) r ON true
+    WHERE b.tenant_id=$1 ORDER BY b.name,b.id LIMIT 2000`,[a.tenantId]);
+  res.json({bars:r.rows});
+}));
+// One bar's reading history, newest first.
+router.get("/admin/bars/:barId/readings",endpoint(async(req,res)=>{
+  const a=actor(req);owner(a);await authorize(a.tenantId,"directory");
+  const barId=uuid.parse(req.params.barId);
+  const r=await pool.query("SELECT id,temperature,unit,measured_at,source FROM cbt_readings WHERE tenant_id=$1 AND bar_id=$2 ORDER BY measured_at DESC NULLS LAST,id DESC LIMIT 100",[a.tenantId,barId]);
+  res.json({readings:r.rows});
+}));
 router.get("/admin/directory",endpoint(async(req,res)=>res.json(await directory(actor(req),req.query))));
 router.post("/admin/bars",endpoint(async(req,res)=>res.status(201).json(await saveBar(actor(req),req.body))));
 router.post("/admin/readings",endpoint(async(req,res)=>res.status(201).json(await saveReading(actor(req),req.body))));
