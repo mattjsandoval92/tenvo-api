@@ -1,0 +1,53 @@
+/* v2 Content (Updates, Events) and Members. Tokens only; grids use minmax(0,1fr) so phones never scroll sideways. */
+.tv-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--tv-space-4); min-width: 0; }
+.tv-content__bar { display: flex; align-items: center; justify-content: space-between; gap: var(--tv-space-3); flex-wrap: wrap; }
+.tv-content__bar > p { margin: 0; flex: 1; min-width: 220px; }
+.tv-rows { list-style: none; margin: 0; padding: 0; }
+.tv-rows > li + li { border-top: 1px solid var(--tv-border); }
+.tv-shell .tv-rowbtn { display: flex; align-items: center; gap: var(--tv-space-3); width: 100%; min-height: 64px; padding: 10px var(--tv-space-4); border: 0; border-radius: 0; background: transparent; color: var(--tv-text); text-align: left; cursor: pointer; box-shadow: none; font: inherit; }
+.tv-rowbtn:hover { background: var(--tv-subtle); }
+.tv-rowbtn:focus-visible { outline: 2px solid var(--tv-focus); outline-offset: -2px; }
+.tv-rowstatic { display: flex; align-items: center; gap: var(--tv-space-3); min-height: 56px; padding: 10px var(--tv-space-4); }
+.tv-rowbtn__main { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.tv-rowbtn__main > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-rowbtn__end { display: flex; align-items: center; gap: var(--tv-space-3); flex: none; }
+.tv-clamp { white-space: nowrap; }
+.tv-datebox { display: grid; place-items: center; width: 48px; height: 52px; border-radius: var(--tv-radius-md); background: var(--tv-subtle); flex: none; }
+.tv-datebox span { font: 600 11px/14px var(--tv-font); letter-spacing: .06em; color: var(--tv-primary); }
+.tv-datebox strong { font: 600 20px/24px var(--tv-font); font-variant-numeric: tabular-nums; }
+
+.tv-form__row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: var(--tv-space-4); }
+.tv-form__row .tv-field__control { width: 100%; min-width: 0; box-sizing: border-box; }
+.tv-form__actions--split { justify-content: space-between; align-items: center; }
+.tv-check { display: flex; align-items: flex-start; gap: var(--tv-space-3); padding: 12px 14px; border: 1px solid var(--tv-border); border-radius: var(--tv-radius-md); cursor: pointer; }
+.tv-check:has(input:checked) { border-color: var(--tv-primary); background: var(--tv-brand-subtle); }
+.tv-check--off { cursor: default; opacity: .75; }
+.tv-check > span { display: grid; gap: 2px; }
+.tv-check .tv-label { display: inline-flex; align-items: center; gap: 6px; }
+.tv-check__box { width: 18px; height: 18px; margin: 2px 0 0; flex: none; accent-color: var(--tv-primary); }
+.tv-confirm { display: grid; gap: var(--tv-space-3); padding: 12px 14px; border: 1px solid var(--tv-warning); border-radius: var(--tv-radius-md); background: var(--tv-warning-subtle); }
+.tv-confirm p { margin: 0; color: var(--tv-text); }
+
+.tv-editor { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--tv-space-4); align-items: start; }
+.tv-preview-card { display: grid; gap: var(--tv-space-2); position: sticky; top: 16px; }
+.tv-appcard { display: grid; gap: 6px; padding: 16px; border-radius: 18px; background: #141416; color: #f5f2ea; border: 1px solid rgba(255,255,255,.1); }
+.tv-appcard .tv-meta { color: #a7a7ad; }
+.tv-appcard strong { font: 600 16px/21px var(--tv-font); }
+.tv-appcard p { margin: 0; color: #a7a7ad; font: 400 14px/20px var(--tv-font); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tv-appcard__btn { justify-self: start; margin-top: 4px; padding: 6px 12px; border-radius: 999px; background: rgba(255,255,255,.12); font: 600 13px/18px var(--tv-font); }
+.tv-notif { display: grid; gap: 2px; padding: 12px 14px; border-radius: 16px; background: rgba(120,120,128,.24); backdrop-filter: blur(10px); color: var(--tv-text); font: 400 13px/18px var(--tv-font); }
+.tv-notif strong { font: 600 14px/19px var(--tv-font); }
+
+.tv-manage { display: grid; }
+.tv-manage > div { display: flex; align-items: center; justify-content: space-between; gap: var(--tv-space-4); padding: 14px var(--tv-space-4); }
+.tv-manage > div + div { border-top: 1px solid var(--tv-border); }
+.tv-manage > div > span { display: grid; gap: 2px; }
+
+@media (max-width: 899px) {
+  .tv-editor { grid-template-columns: minmax(0, 1fr); }
+  .tv-preview-card { position: static; }
+  .tv-content__bar .tv-btn { flex: 1; }
+  .tv-manage > div { flex-wrap: wrap; }
+}
+/* Old global rule styles every bare <aside>; the preview card is one. */
+.tv-shell aside.tv-preview-card { background: transparent; padding: 0; color: inherit; border: 0; }
