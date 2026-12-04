@@ -67,6 +67,16 @@ describe.runIf(process.env.CBT_TEST_DATABASE==="true")("Cold Beer Tracker live b
     await owner.get("/api/cbt/staff/state").expect(403);
     await owner.get("/api/cbt/admin/moderation").expect(403);
   });
+  it("lists every bar with its latest reading, and a bar's history",async()=>{
+    const bars=(await owner.get("/api/cbt/admin/bars/summary").expect(200)).body.bars;
+    expect(bars).toHaveLength(2);
+    const live=bars.find((b:any)=>b.source_key==="live-bar-1");
+    expect(live).toMatchObject({name:"SYNTHETIC live-path bar",temperature:28,unit:"F",readings:1,partner:false});
+    const history=(await owner.get(`/api/cbt/admin/bars/${live.id}/readings`).expect(200)).body.readings;
+    expect(history).toEqual([expect.objectContaining({temperature:28,unit:"F"})]);
+    await outsider.get(`/api/cbt/admin/bars/${live.id}/readings`).expect(403);
+    await request(app).get("/api/cbt/admin/bars/summary").expect(401);
+  });
   it("a platform administrator inside the business acts as its owner",async()=>{
     await admin.post("/api/staff/switch-tenant").send({tenantId:tenant}).expect(204);
     expect((await admin.get("/api/cbt/admin/state").expect(200)).body.bars).toHaveLength(2);

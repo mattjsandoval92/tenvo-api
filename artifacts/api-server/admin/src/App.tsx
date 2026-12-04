@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import { PackageOpen } from "lucide-react";
 import { buildNav, buildPlaces, isNavKey, navContext, navItem, placeOfPage, staffPage, type NavKey } from "./navigation";
 import { Shell } from "./ui2/Shell";
+import { ColdBeerToday } from "./ui2/ColdBeerToday";
 import { PaymentsPanel } from "./PaymentsPanel";
 import { PosTestConsole } from "./PosTestConsole";
 import { LocationsPanel, MembersPanel, PlansPanel, ReportsPanel, SettingsPanel, StaffPanel } from "./Phase4Panels";
@@ -154,6 +155,8 @@ function StaffApp() {
     active === "payments" && canPayments ? <PaymentsPanel key={`${session.staff.id}-${session.tenantId}-payments`} scopeKey={`${session.staff.id}:${session.tenantId}`} /> :
     active === "square" && canSquare && session.tenantId ? <SquarePanel key={`${session.tenantId}-square`} /> :
     active === "coldbeer" && isCbt ? <ColdBeerPanel key={session.tenantId} session={session} /> :
+    // A Cold Beer business's Today is about its bars, not memberships.
+    active === "overview" && isCbt && !isStaff ? <ColdBeerToday onBars={() => go("coldbeer")} onOpenBar={(id) => { const q = new URLSearchParams(window.location.search); q.set("bar", id); window.history.replaceState(window.history.state, "", `${window.location.pathname}?${q}`); go("coldbeer"); }} /> :
     club && active === "checkin" ? <AttendancePanel /> :
     club && active === "clubtiers" && !isStaff ? <ClubTiersPanel role={session.staff.role} /> :
     club && active === "attendance" && !isStaff ? <AttendanceReport /> :

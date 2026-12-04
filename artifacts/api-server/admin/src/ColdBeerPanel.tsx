@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { api, type Session } from "./api";
 import "./ColdBeerPanel.css";
+import { BarsPage } from "./ui2/BarsPage";
 
 type Row = Record<string, any>;
 type State = { bars: Row[]; partners: Row[]; locations: Row[]; staff: Row[]; assignments: Row[]; members: Row[]; plans: Row[]; memberControls: Row[]; offers: Row[]; store: Row | null; liveOffersEnabled: boolean; capabilities: string[]; synthetic: boolean };
@@ -29,7 +30,11 @@ function Card({ title, sub, children }: { title: string; sub?: string; children:
 }
 
 export function ColdBeerPanel({ session }: { session: Session }) {
-  return session.staff.role === "staff" ? <StaffRedeem /> : <OwnerConsole />;
+  // Owners get the v2 Bars page; the older tools (import, partners, offers, audit) sit behind "advanced".
+  const [advanced, setAdvanced] = useState(false);
+  if (session.staff.role === "staff") return <StaffRedeem />;
+  if (!advanced) return <BarsPage onAdvanced={() => setAdvanced(true)} />;
+  return <><button type="button" className="tv-crumb" onClick={() => setAdvanced(false)} data-testid="button-back-to-bars">← Back to bars</button><OwnerConsole /></>;
 }
 
 function OwnerConsole() {
