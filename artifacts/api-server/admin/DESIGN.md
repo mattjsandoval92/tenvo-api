@@ -51,3 +51,15 @@ Rules: Geist for all text; Geist Mono only for money (`<Money>`). Tenvo indigo i
 links, focus and the current page; a business's own colour appears only as its workspace mark and in customer previews.
 Phone controls ≥ 44 px, desktop toolbars 32 px; content text ≥ 14 px. One video per bar.
 Screens move to v2 one at a time (shell and navigation next); until then the legacy styles above still apply.
+
+## v2 pages: shared pieces and ownership (Dec 2026)
+
+Two sessions build v2 pages in parallel. To avoid building the same thing twice:
+
+- **Shared pieces live in `src/ui2/index.tsx` and `ui2.css`.** Use `Message`, `BackLink`, `LoadingRows` and `errorText` instead of page-local versions, and add any new piece used on more than one page there. Additive only: don't change an existing component's props or class names.
+- **Page sets and their files:**
+  - Today, Bars, Members, Content: `ui2/BarsPage.tsx`, `ui2/ColdBeerToday.tsx`, `ui2/coldbeer-data.ts`, `ui2/bars.css` (Cold Beer session).
+  - Settings, club and money pages (Business settings, Locations, Staff, Check-in, Attendance, Reports, Catalog, Club tiers, Payments, Square): `ui2/SettingsPages.tsx`, `ui2/ClubPages.tsx`, `ui2/ReportsCatalogPages.tsx`, `ui2/pages.css` (platform session).
+- **`App.tsx`, `navigation.ts`, `ui2/Shell.tsx`, `ui2/shell.css`:** one-line panel swaps only. The bridge block in `shell.css` restyles pages not yet on v2; leave it alone.
+- **Inside the shell**, old global element rules (bare `button`, `header`, `nav`, `input`) still apply. Give every v2 control a `tv-` class, and use `grid-template-columns: minmax(0, 1fr)` on page grids so phones don't scroll sideways.
+- **Replit:** one publish at a time. Check the Republish panel isn't already publishing.
