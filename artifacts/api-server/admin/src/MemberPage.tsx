@@ -1,6 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
+/* Member web page on Service UI v2. The business comes from the link (?member=1&tenant=<slug>), so
+   members never type it. New members join with name, email and mobile, then a texted code, the same
+   as the app. Members who signed up by email can still sign in by email. */
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { MemberClubCard } from "./MemberClubCard";
 import { subscriptionDisplay, type MemberSubscription } from "./member-subscription";
+import { TvRoot, Button, Card, Field, Money, EmptyState } from "./ui2";
+import { brandStyle, useBusinessBrand } from "./business-brand";
+import "./member-page.css";
+
+type SignIn = "join" | "phone" | "email";
+const CONSENT_VERSION = "signup-2026-10-06-v1";
 
 type MemberPlan = {
   id: string;
@@ -22,7 +31,12 @@ export function MemberPage() {
       returnState: params.get("return_state") ?? undefined,
     };
   });
-  const [slug, setSlug] = useState(new URLSearchParams(window.location.search).get("tenant") ?? "");
+  const [slug] = useState(new URLSearchParams(window.location.search).get("tenant") ?? "");
+  const brand = useBusinessBrand(slug);
+  useEffect(() => { document.title = brand?.name ? `${brand.name} · Member card` : "Member card"; }, [brand?.name]);
+  const [how, setHow] = useState<SignIn>("join");
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [sent, setSent] = useState(false);
@@ -129,39 +143,66 @@ export function MemberPage() {
     }
   }
 
-  async function requestCode() {
+  const phoneDigits = phone.replace(/\D/g, "");
+  const phoneValid = phoneDigits.length === 10 || (phoneDigits.length === 11 && phoneDigits.startsWith("1"));
+  const canSend = how === "email" ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+    : phoneValid && (how === "phone" || (name.trim().length >= 2 && (!email.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))));
+
+  function switchTo(next: SignIn) {
+    setHow(next); setSent(false); setCode(""); setError(""); setNote("");
+  }
+
+  async function requestCode(event?: FormEvent) {
+    event?.preventDefault();
+    if (!canSend) return;
     setError("");
     setNote("");
     setCode("");
     try {
-      const result = await call("/auth/request-code", {
-        method: "POST",
-        body: JSON.stringify({ email }),
-      });
+      const result = how === "email"
+        ? await call("/auth/request-code", { method: "POST", body: JSON.stringify({ email: email.trim() }) })
+        : await call("/auth/phone/request-code", { method: "POST", body: JSON.stringify({ phone }) });
       setSent(true);
       if (typeof result.code === "string" && /^\d{6}$/.test(result.code)) {
         setCode(result.code);
         setNote(`Development sign-in code: ${result.code}`);
       } else {
-        setNote("If that email belongs to a member, a code is on its way.");
+        setNote(how === "email" ? "If that email belongs to a member, a code is on its way." : "We texted you a 6-digit code.");
       }
     } catch (cause) {
-      setError((cause as Error).message);
+      const message = (cause as Error).message;
+      setError(/SMS sign-in is not available|Unable to send/i.test(message)
+        ? "Texting codes isn't working right now. Sign in with email instead, or try again later."
+        : message);
     }
   }
 
-  async function verify() {
+  async function verify(event?: FormEvent) {
+    event?.preventDefault();
+    if (code.length !== 6) return;
     setError("");
     try {
-      await call("/auth/verify-code", {
-        method: "POST",
-        body: JSON.stringify({ email, code }),
-      });
+      if (how === "email") {
+        await call("/auth/verify-code", { method: "POST", body: JSON.stringify({ email: email.trim(), code }) });
+      } else {
+        await call("/auth/phone/verify-code", { method: "POST", body: JSON.stringify({ phone, code }) });
+        // A new member's details are saved once; an existing member's are left as they are.
+        if (how === "join") {
+          await call("/me/signup", {
+            method: "POST",
+            body: JSON.stringify({ name: name.trim(), email: email.trim(), marketingSms: false, marketingEmail: false, birthdayBurger: false, consentVersion: CONSENT_VERSION }),
+          }).catch(() => undefined);
+        }
+      }
       setCode("");
       setNote("");
       setConnected(true);
     } catch (cause) {
-      setError((cause as Error).message);
+      const message = (cause as Error).message;
+      if (/verify this phone from your account/i.test(message)) {
+        switchTo("email");
+        setError("This number is on an account that signs in by email. Sign in with your email below.");
+      } else setError(message);
     }
   }
 
@@ -199,28 +240,67 @@ export function MemberPage() {
     }
   }
 
-  if (checkingSession) {
-    return <div className="member-page"><p className="muted">Restoring your secure member session…</p></div>;
+  const businessName = brand?.name ?? "";
+  const pass = brand?.pass ?? "member card";
+  const shell = (body: ReactNode, title: string) => <TvRoot dark={false} className="mp">
+    <div className="mp-app" style={brandStyle(brand ?? undefined)}>
+      <header className="mp-band">{businessName && <p className="mp-eyebrow">{businessName}</p>}<h1>{title}</h1></header>
+      <main className="mp-main">{body}</main>
+      <footer className="mp-foot"><a href="/privacy-policy">Privacy policy</a><a href="/deletion-instructions">Delete my data</a></footer>
+    </div>
+  </TvRoot>;
+
+  if (!slug || brand === null) {
+    return shell(<EmptyState title="Open your business's link" body="This page works from the link your business shares, such as on its website or a receipt. Ask them for it, then open it here." />, "Your member card");
+  }
+  if (checkingSession || brand === undefined) {
+    return shell(<p className="mp-muted" role="status">Loading…</p>, "Your member card");
   }
 
-  return <div className="member-page">
-    <p className="eyebrow">MEMBER SELF-SERVICE</p><h1>Your club card.</h1>
-    {!connected ? <section className="card form-grid">
-      <label>Club (tenant slug)<input value={slug} onChange={(e) => setSlug(e.target.value)} /></label>
-      <label>Email<input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
-      {sent && <label>Six-digit code<input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value)} /></label>}
-      {error && <p className="error" role="alert">{error}</p>}{note && <p className="muted" role="status" aria-live="polite">{note}</p>}
-      <p className="muted">You stay signed in on this browser for up to 8 hours. The session is held in a protected cookie, never a URL or browser storage.</p>
-      {sent ? <button className="primary" disabled={code.length !== 6} onClick={verify}>Verify and sign in</button> : null}
-      <button className={sent ? "" : "primary"} disabled={!email || !slug} onClick={requestCode}>{sent ? "Send a new code" : "Email me a code"}</button>
-    </section> : <>
-      <MemberClubCard apiBase="" tenantSlug={slug} getToken={getToken} expanded={expanded} onExpandedChange={setExpanded} refreshKey={cardRefresh} onMembershipChange={setMembership} />
-      <section className="card"><h2>Choose a tier</h2>{error && <p className="error" role="alert">{error}</p>}
-        <div className="record-list">{plans.map((p) => <div className="staff-row" key={p.id}><div><strong>{p.name}</strong><span>${(p.priceCents / 100).toFixed(2)} · {p.billingCadence}</span><small>{p.description}</small></div><button className="primary" disabled={!p.stripeConfigured} onClick={() => subscribe(p.id)}>Subscribe</button></div>)}</div>
-        <p className="muted">Membership activates only after billing confirms payment. You can schedule cancellation at the end of your paid period; staff cannot enroll members here.</p></section>
-      {error && <p className="error" role="alert">{error}</p>}{note && <p className="muted">{note}</p>}
-      <div className="inline-form"><button disabled={canceling || !subscriptionDisplay(membership).canCancel} onClick={cancel}>{canceling ? "Scheduling cancellation…" : subscriptionDisplay(membership).scheduled ? "Cancellation scheduled" : "Cancel at period end"}</button><button onClick={signOut}>Sign out</button></div>
-    </>}
-    <p className="muted"><a href="/tenvo-dashboard/integration/tenvo-web-expo-integration.html" download>Download web / Expo integration guide</a></p>
-  </div>;
+  if (!connected) {
+    const title = sent ? "Enter your code" : how === "join" ? (brand.operatingMode === "club" ? `Join the club. Your ${pass} lives here.` : `Join ${businessName}. Your ${pass} lives here.`) : "Welcome back.";
+    return shell(<>
+      {!sent ? <form className="mp-form" onSubmit={requestCode} noValidate>
+        {how === "join" && <Field label="Name" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} required />}
+        {how !== "phone" && <Field label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} help={how === "join" ? "Optional. For receipts only." : undefined} />}
+        {how !== "email" && <Field label="Mobile number" type="tel" inputMode="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="(555) 555-0123" help="We text a 6-digit code. No password." />}
+        {error && <p className="mp-error" role="alert">{error}</p>}
+        <Button type="submit" variant="primary" className="tv-btn--business" size="lg" block disabled={!canSend}>{how === "email" ? "Email me a code" : "Text me a code"}</Button>
+        {how === "join" && <p className="mp-fine">By joining you agree to {businessName}'s terms. Message and data rates may apply.</p>}
+      </form> : <form className="mp-form" onSubmit={verify}>
+        <p className="mp-muted">{how === "email" ? `We sent a code to ${email.trim()}.` : `We texted a code to ${phone}.`}</p>
+        <Field label="6-digit code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} autoFocus />
+        {error && <p className="mp-error" role="alert">{error}</p>}
+        {note && <p className="mp-muted" role="status" aria-live="polite">{note}</p>}
+        <Button type="submit" variant="primary" className="tv-btn--business" size="lg" block disabled={code.length !== 6}>{how === "join" ? "Join" : "Sign in"}</Button>
+        <Button size="lg" block onClick={() => requestCode()}>Send a new code</Button>
+        <button type="button" className="mp-link" onClick={() => switchTo(how)}>Change {how === "email" ? "email" : "number"}</button>
+      </form>}
+      {!sent && <div className="mp-switch">
+        {how === "join" ? <button type="button" className="mp-link" onClick={() => switchTo("phone")}>Already a member? Sign in with your number</button>
+          : <button type="button" className="mp-link" onClick={() => switchTo("join")}>New here? Join {businessName}</button>}
+        {how !== "email" ? <button type="button" className="mp-link" onClick={() => switchTo("email")}>Signed up with email? Sign in with email</button>
+          : <button type="button" className="mp-link" onClick={() => switchTo("phone")}>Sign in with your number instead</button>}
+      </div>}
+      <p className="mp-fine">You stay signed in on this browser for up to 8 hours.</p>
+    </>, title);
+  }
+
+  const status = subscriptionDisplay(membership);
+  return shell(<>
+    <MemberClubCard apiBase="" tenantSlug={slug} getToken={getToken} expanded={expanded} onExpandedChange={setExpanded} refreshKey={cardRefresh} onMembershipChange={setMembership} />
+    {note && <p className="mp-muted" role="status">{note}</p>}
+    {error && <p className="mp-error" role="alert">{error}</p>}
+    {plans.length > 0 && <Card title="Memberships">
+      <ul className="mp-plans">{plans.map((p) => <li key={p.id}>
+        <div><strong>{p.name}</strong><span><Money cents={p.priceCents} /> {p.billingCadence === "annual" ? "a year" : "a month"}</span>{p.description && <small>{p.description}</small>}</div>
+        <Button variant="primary" className="tv-btn--business" disabled={!p.stripeConfigured} onClick={() => subscribe(p.id)}>{p.stripeConfigured ? "Join" : "Not available yet"}</Button>
+      </li>)}</ul>
+      <p className="mp-fine mp-plans__note">Your membership starts once payment goes through. You can cancel any time; it ends when your paid period does.</p>
+    </Card>}
+    <div className="mp-actions">
+      {status.canCancel || status.scheduled ? <Button disabled={canceling || !status.canCancel} onClick={cancel}>{canceling ? "Cancelling…" : status.scheduled ? "Cancellation scheduled" : "Cancel at period end"}</Button> : null}
+      <Button variant="ghost" onClick={signOut}>Sign out</Button>
+    </div>
+  </>, `Your ${pass}`);
 }
