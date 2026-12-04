@@ -3,8 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { BarChart3, Download, PackageOpen } from "lucide-react";
 import { api } from "../api";
-import { Badge, Button, Card, DataTable, EmptyState, Field, Money, type Column } from "./index";
-import { Loading, Msg, Select } from "./SettingsPages";
+import { Badge, Button, Card, DataTable, EmptyState, Field, Money, type Column, Select, LoadingRows, Message } from "./index";
 import "./pages.css";
 
 type Row = Record<string, any>;
@@ -60,9 +59,9 @@ export function ReportsPage() {
       <Button variant="primary" disabled={busy} onClick={run}>{busy ? "Running…" : "Update"}</Button>
       <a className="tv-btn tv-btn--secondary tv-btn--md tv-pg-linkbtn" href={`/api/admin/reports/${report}?${query}&format=csv`}><Download size={16} aria-hidden />Export CSV</a>
     </div>
-    <Msg error={error} />
+    {error && <Message>{error}</Message>}
     <Card title={info?.[1]} action={<span className="tv-pg-note">{info?.[2]}</span>}>
-      {!rows ? <Loading label="Running report" />
+      {!rows ? <LoadingRows label="Running report" />
         : rows.length === 0 ? <EmptyState icon={<BarChart3 size={28} aria-hidden />} title="Nothing in this date range" body="Try a longer range, or check back once members have been active." />
         : <div className="tv-pg-table"><DataTable columns={columns} rows={rows} rowKey={(r) => JSON.stringify(r)} /></div>}
     </Card>
@@ -73,7 +72,7 @@ export function CatalogPage() {
   const [items, setItems] = useState<Row[]>();
   const [error, setError] = useState("");
   useEffect(() => { api<{ items: Row[] }>("/api/admin/catalog").then((d) => setItems(d.items)).catch((e) => setError((e as Error).message)); }, []);
-  if (!items) return error ? <Msg error={error} /> : <Loading label="Loading menu" />;
+  if (!items) return error ? <Message>{error}</Message> : <LoadingRows label="Loading menu" />;
   if (!items.length) return <div className="tv-pg"><Card><EmptyState icon={<PackageOpen size={28} aria-hidden />} title="No menu items yet" body="Items on your menu show here and in the member app's menu. Ask Tenvo to load your menu." /></Card></div>;
   const groups = [...new Set(items.map((i) => i.category || "general"))];
   return <div className="tv-pg">

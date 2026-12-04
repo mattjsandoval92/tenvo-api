@@ -8,7 +8,7 @@ import { PackageOpen } from "lucide-react";
 import { buildNav, buildPlaces, isNavKey, navContext, navItem, placeOfPage, staffPage, type NavKey } from "./navigation";
 import { Shell } from "./ui2/Shell";
 import { ColdBeerToday } from "./ui2/ColdBeerToday";
-import { PaymentsPanel } from "./PaymentsPanel";
+import { PaymentsPage } from "./ui2/PaymentsPage";
 import { PosTestConsole } from "./PosTestConsole";
 import { MembersPanel, PlansPanel } from "./Phase4Panels";
 import { CheckInPage, AttendancePage } from "./ui2/ClubPages";
@@ -24,7 +24,7 @@ import { Shift4Panel } from "./Shift4Panel";
 import { SquarePanel } from "./SquarePanel";
 import { PointsPanel } from "./PointsPanel";
 
-import { ClubTiersPanel } from "./ClubPanels";
+import { ClubTiersPage } from "./ui2/ClubTiersPage";
 import { MemberPage } from "./MemberPage";
 import { AuthView } from "./AuthView";
 import { api, type Session } from "./api";
@@ -155,13 +155,13 @@ function StaffApp() {
     active === "design" ? (isPlatformAdmin ? <DesignPreview /> : <section className="card" role="alert"><h2>Platform administrator access required</h2></section>) :
     active === "rewards-test" ? (isPlatformAdmin ? <RewardsTestPanel key={`${session.staff.id}-rewards-test`} /> : <section className="card" role="alert" data-testid="rewards-test-restricted"><p className="eyebrow">SYNTHETIC / SQUARE SANDBOX</p><h2>Platform administrator access required</h2><p>The synthetic rewards tester is limited to Tenvo platform administrators. Your account has no access to this beta test workspace, and live rewards are not affected.</p></section>) :
     active === "payments" && !canPayments ? <section className="card" role="alert"><h2>Owner access required</h2><p>Membership payments are available only to the workspace owner or a platform administrator with a selected workspace. Your account cannot view this payment history.</p></section> :
-    active === "payments" && canPayments ? <PaymentsPanel key={`${session.staff.id}-${session.tenantId}-payments`} scopeKey={`${session.staff.id}:${session.tenantId}`} /> :
+    active === "payments" && canPayments ? <PaymentsPage key={`${session.staff.id}-${session.tenantId}-payments`} scopeKey={`${session.staff.id}:${session.tenantId}`} /> :
     active === "square" && canSquare && session.tenantId ? <SquarePanel key={`${session.tenantId}-square`} /> :
     active === "coldbeer" && isCbt ? <ColdBeerPanel key={session.tenantId} session={session} /> :
     // A Cold Beer business's Today is about its bars, not memberships.
     active === "overview" && isCbt && !isStaff ? <ColdBeerToday onBars={() => go("coldbeer")} onOpenBar={(id) => { const q = new URLSearchParams(window.location.search); q.set("bar", id); window.history.replaceState(window.history.state, "", `${window.location.pathname}?${q}`); go("coldbeer"); }} /> :
     club && active === "checkin" ? <CheckInPage /> :
-    club && active === "clubtiers" && !isStaff ? <ClubTiersPanel role={session.staff.role} /> :
+    club && active === "clubtiers" && !isStaff ? <ClubTiersPage role={session.staff.role} /> :
     club && active === "attendance" && !isStaff ? <AttendancePage /> :
     club && isStaff ? <CheckInPage /> :
     club && clubHidden.includes(active) ? <OverviewPanel onMembers={()=>setActive("members")} onBrand={()=>setActive("brand")} /> :

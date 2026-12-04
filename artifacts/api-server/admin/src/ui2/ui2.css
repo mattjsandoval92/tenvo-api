@@ -155,3 +155,4 @@ textarea.tv-field__control { padding: var(--tv-space-3) var(--tv-space-4); min-h
 @keyframes tv-pulse { 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { .tv-skel span { animation: none; } }
 @media (max-width: 899px) { .tv-back { height: 44px; } }
+.tv-select { appearance: auto; }

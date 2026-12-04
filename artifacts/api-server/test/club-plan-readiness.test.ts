@@ -31,6 +31,9 @@ vi.mock("../src/server/services/member-identification", () => ({
   IdentificationMemberNotFoundError: class extends Error {},
   MemberCodeCapacityExhaustedError: class extends Error {},
 }));
+vi.mock("../src/server/tenant-modules", () => ({
+  clubPreset: vi.fn(async () => "hammer"),
+}));
 vi.mock("../src/server/services/club-tiers", () => ({
   ClubTierConflictError: class extends Error {},
   ClubTierTenantScopeError: class extends Error {},
@@ -84,6 +87,7 @@ describe("club plan readiness response", () => {
       { id: "paid-mug-plan", active: true, stripeConfigured: true },
     ]);
     expect(response.body.checkoutReady).toBe(true);
+    expect(response.body.templatePack).toBe("hammer");
   });
 
   it("keeps activation metadata out of the customer plan response", async () => {
@@ -95,6 +99,7 @@ describe("club plan readiness response", () => {
 
     expect(response.body.plans).toHaveLength(1);
     expect(response.body.plans[0]).not.toHaveProperty("active");
+    expect(response.body).not.toHaveProperty("templatePack");
   });
 });
 
