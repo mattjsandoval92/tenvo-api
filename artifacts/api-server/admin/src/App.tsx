@@ -10,7 +10,10 @@ import { Shell } from "./ui2/Shell";
 import { ColdBeerToday } from "./ui2/ColdBeerToday";
 import { PaymentsPanel } from "./PaymentsPanel";
 import { PosTestConsole } from "./PosTestConsole";
-import { LocationsPanel, MembersPanel, PlansPanel, ReportsPanel, SettingsPanel, StaffPanel } from "./Phase4Panels";
+import { MembersPanel, PlansPanel } from "./Phase4Panels";
+import { CheckInPage, AttendancePage } from "./ui2/ClubPages";
+import { CatalogPage, ReportsPage } from "./ui2/ReportsCatalogPages";
+import { BusinessSettingsPage, LocationsPage, StaffPage } from "./ui2/SettingsPages";
 import { BrandPanel } from "./BrandPanel";
 
 import {RedemptionPanel} from "./RedemptionPanel";
@@ -21,7 +24,7 @@ import { Shift4Panel } from "./Shift4Panel";
 import { SquarePanel } from "./SquarePanel";
 import { PointsPanel } from "./PointsPanel";
 
-import { AttendancePanel, AttendanceReport, ClubTiersPanel } from "./ClubPanels";
+import { ClubTiersPanel } from "./ClubPanels";
 import { MemberPage } from "./MemberPage";
 import { AuthView } from "./AuthView";
 import { api, type Session } from "./api";
@@ -157,25 +160,25 @@ function StaffApp() {
     active === "coldbeer" && isCbt ? <ColdBeerPanel key={session.tenantId} session={session} /> :
     // A Cold Beer business's Today is about its bars, not memberships.
     active === "overview" && isCbt && !isStaff ? <ColdBeerToday onBars={() => go("coldbeer")} onOpenBar={(id) => { const q = new URLSearchParams(window.location.search); q.set("bar", id); window.history.replaceState(window.history.state, "", `${window.location.pathname}?${q}`); go("coldbeer"); }} /> :
-    club && active === "checkin" ? <AttendancePanel /> :
+    club && active === "checkin" ? <CheckInPage /> :
     club && active === "clubtiers" && !isStaff ? <ClubTiersPanel role={session.staff.role} /> :
-    club && active === "attendance" && !isStaff ? <AttendanceReport /> :
-    club && isStaff ? <AttendancePanel /> :
+    club && active === "attendance" && !isStaff ? <AttendancePage /> :
+    club && isStaff ? <CheckInPage /> :
     club && clubHidden.includes(active) ? <OverviewPanel onMembers={()=>setActive("members")} onBrand={()=>setActive("brand")} /> :
     active === "points" && hasPoints ? <PointsPanel session={session} /> :
     (active === "redeem" || (session.staff.role === "staff" && !hasPoints)) ? <RedemptionPanel/> :
     active === "integrations" ? <Shift4Panel /> :
-    active === "catalog" ? <DataPanel endpoint="/api/admin/catalog" noun="Catalog" /> :
+    active === "catalog" ? <CatalogPage /> :
     active === "push" ? <PushPanel tenantId={session.tenantId} /> : active === "events" ? <EventsPanel tenantId={session.tenantId} /> :
-    active === "reports" ? <ReportsPanel /> :
+    active === "reports" ? <ReportsPage /> :
     active === "members" ? <MembersPanel role={session.staff.role} club={club} points={hasPoints} /> :
     active === "pos-test" && import.meta.env.DEV ? <PosTestConsole /> :
     active === "plans" ? <PlansPanel /> :
-    active === "locations" ? <LocationsPanel /> :
-    active === "staff" ? <StaffPanel /> :
+    active === "locations" ? <LocationsPage /> :
+    active === "staff" ? <StaffPage role={session.staff.role} meId={session.staff.id} /> :
     active === "brand" ? <BrandPanel businessName={tenantName} /> :
      active === "socials" ? <SocialsPanel role={session.staff.role} /> :
-    active === "settings" ? <SettingsPanel role={session.staff.role} onSaved={refetchSession} /> :
+    active === "settings" ? <BusinessSettingsPage role={session.staff.role} onSaved={refetchSession} /> :
     <OverviewPanel onMembers={()=>setActive("members")} onBrand={()=>setActive("brand")} />;
 
   const signOut = async () => { await api("/api/staff/logout", { method: "POST" }); setSession(null); setPlatform(true); };
