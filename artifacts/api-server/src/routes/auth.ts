@@ -578,10 +578,14 @@ router.get("/staff/me", requireStaff("staff", true), async (req: TenantRequest, 
   const tenant = req.session.staffTenantId
     ? await db.query.tenants.findFirst({ where: eq(tenants.id, req.session.staffTenantId) })
     : undefined;
+  const viewingAsOwner = staff.role === "platform_admin" && !!tenant && req.session.staffViewAs === "owner";
   res.json({
-    staff: { id: staff.id, name: staff.name, role: staff.role },
+    staff: { id: staff.id, name: staff.name, role: viewingAsOwner ? "owner" : staff.role },
+    // Present only while a platform administrator is looking at the business as its owner.
+    ...(viewingAsOwner ? { viewingAs: "owner" } : {}),
     tenantId: req.session.staffTenantId ?? null,
     tenantSlug: tenant?.slug ?? null,
+    tenantName: tenant?.name ?? null,
     operatingMode: tenant?.operatingMode ?? "loyalty",
     // Per-business settings the dashboard uses to decide what to show.
     coldBeer: tenant ? [...await coldBeerCapabilities(tenant.id).catch(() => new Set<string>())] : [],
@@ -602,22 +606,45 @@ router.get("/staff/tenants", requireStaff("platform_admin"), async (_req: Tenant
   res.json({ tenants: availableTenants });
 });
 
-router.post("/staff/switch-tenant", requireStaff("platform_admin"), async (req: TenantRequest, res) => {
+router.post("/staff/switch-tenant", requireStaff("platform_admin", false, { allowWhileViewingAsOwner: true }), async (req: TenantRequest, res) => {
   const tenantId = typeof req.body?.tenantId === "string" ? req.body.tenantId : "";
+  const viewAs = req.body?.viewAs;
+  if (viewAs !== undefined && viewAs !== "owner") {
+    res.status(400).json({ error: "INVALID_VIEW_AS", message: "You can only view a business as its owner." });
+    return;
+  }
   const tenant = tenantId ? await db.query.tenants.findFirst({ where: eq(tenants.id, tenantId) }) : undefined;
   if (!tenant || tenant.status !== "active") {
     res.status(400).json({ error: "INVALID_TENANT", message: "An active tenant is required." });
     return;
   }
   req.session.staffTenantId = tenant.id;
+  if (viewAs === "owner") req.session.staffViewAs = "owner";
+  else delete req.session.staffViewAs;
   await db.insert(adminAuditLogs).values({
     tenantId: tenant.id,
     staffUserId: req.session.staffUserId!,
-    action: "tenant.switched",
+    action: viewAs === "owner" ? "tenant.viewed_as_owner" : "tenant.switched",
     entityType: "tenant",
     entityId: tenant.id,
     details: { tenantId: tenant.id, source: "platform_admin_switch" },
   });
+  res.status(204).end();
+});
+
+// Ends "View as owner". The administrator stays on the same business with their own access.
+router.post("/staff/view-as/exit", requireStaff("platform_admin", true, { allowWhileViewingAsOwner: true }), async (req: TenantRequest, res) => {
+  if (req.session.staffViewAs && req.session.staffTenantId) {
+    await db.insert(adminAuditLogs).values({
+      tenantId: req.session.staffTenantId,
+      staffUserId: req.session.staffUserId!,
+      action: "tenant.view_as_owner_ended",
+      entityType: "tenant",
+      entityId: req.session.staffTenantId,
+      details: {},
+    });
+  }
+  delete req.session.staffViewAs;
   res.status(204).end();
 });
 

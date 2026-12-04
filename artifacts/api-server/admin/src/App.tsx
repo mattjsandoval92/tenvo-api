@@ -64,6 +64,7 @@ function StaffApp() {
   const [tenantName, setTenantName] = useState("Workspace");
   useEffect(() => { document.documentElement.classList.toggle("dark", dark); localStorage.setItem("tenvo-admin-appearance", dark ? "dark" : "light"); }, [dark]);
   const [session, setSession] = useState<Session | null>();
+  const [platformClient, setPlatformClient] = useState<string | null>(null);
   const [platform, setPlatform] = useState(() => { const p = new URLSearchParams(window.location.search).get("panel"); return p !== "socials" && p !== "square" && p !== "payments" && p !== "rewards-test" && p !== "design"; });
   const [active, setActive] = useState<NavKey>(() => { const p = new URLSearchParams(window.location.search).get("panel"); return p === "clubtiers" ? "clubtiers" : p === "socials" ? "socials" : p === "square" ? "square" : p === "payments" ? "payments" : p === "rewards-test" ? "rewards-test" : p === "design" ? "design" : "overview"; });
   useEffect(() => {
@@ -126,6 +127,14 @@ function StaffApp() {
   // Shown when the business has Cold Beer Tracker switched on, whatever its name.
   const isCbt = !!session.coldBeer?.length;
   const refetchSession = async () => setSession(await api<Session>("/api/staff/me"));
+  const viewingAsOwner = session.viewingAs === "owner";
+  // Back to this client's page on the platform, with the administrator's own access.
+  const exitOwnerView = async () => {
+    await api("/api/staff/view-as/exit", { method: "POST" });
+    setPlatformClient(session.tenantId);
+    await refetchSession();
+    setPlatform(true);
+  };
   if(staffMode && session.tenantId && !showPlatform) return <StaffPwa key={session.tenantId} session={session} name={tenantName} onLogout={async()=>{await api("/api/staff/logout",{method:"POST"});setSession(null);setPlatform(true)}}/>;
   const canSquare = session.staff.role === "owner" || session.staff.role === "platform_admin";
   const canPayments = (session.staff.role === "owner" || session.staff.role === "platform_admin") && !!session.tenantId;
@@ -135,7 +144,7 @@ function StaffApp() {
   const visibleGroups = groupNav(visibleNav, navCtx);
   const navButton = ({ key, label, icon: Icon }: typeof ALL_NAV[number]) => <button key={key} type="button" disabled={!session.tenantId && key !== "events" && key !== "rewards-test" && key !== "design"} title={!session.tenantId && key === "events" ? "Select a tenant workspace to manage events" : undefined} aria-label={label} aria-current={!showPlatform && active === key ? "page" : undefined} className={!showPlatform && active === key ? "active" : ""} onClick={() => {go(key);setPlatform(false)}} data-testid={`nav-${key}`}><Icon size={18} aria-hidden="true" /><span>{label}</span></button>;
   const content =
-    showPlatform ? <PlatformPanel onSelect={async()=>{setSession(await api<Session>("/api/staff/me"));setPlatform(false);setActive("overview")}}/> :
+    showPlatform ? <PlatformPanel openClientId={platformClient} onOpenClient={setPlatformClient} onSelect={async()=>{setSession(await api<Session>("/api/staff/me"));setPlatform(false);setActive("overview")}}/> :
     active === "design" ? (isPlatformAdmin ? <DesignPreview /> : <section className="card" role="alert"><h2>Platform administrator access required</h2></section>) :
     active === "rewards-test" ? (isPlatformAdmin ? <RewardsTestPanel key={`${session.staff.id}-rewards-test`} /> : <section className="card" role="alert" data-testid="rewards-test-restricted"><p className="eyebrow">SYNTHETIC / SQUARE SANDBOX</p><h2>Platform administrator access required</h2><p>The synthetic rewards tester is limited to Tenvo platform administrators. Your account has no access to this beta test workspace, and live rewards are not affected.</p></section>) :
     active === "payments" && !canPayments ? <section className="card" role="alert"><h2>Owner access required</h2><p>Membership payments are available only to the workspace owner or a platform administrator with a selected workspace. Your account cannot view this payment history.</p></section> :
@@ -165,7 +174,7 @@ function StaffApp() {
 
   return (
     <div className="admin-app"><a className="skip-link" href="#workspace-main">Skip to content</a>
-      <div className="app-topbar"><a className="staff-launch-button" href="/admin/?staff=1">Staff check-in app</a><a className="wordmark" href="/admin/">tenvo<sup>®</sup></a><span className="workspace-pill"><Monitor size={18}/>{showPlatform ? "Super admin" : rewardsTestActive ? "Sandbox tester" : isCbt && isStaff ? "Staff dashboard" : "Owner dashboard"}</span><span className="connection-label"><i/>Hosted workspace</span></div>
+      <div className="app-topbar"><a className="staff-launch-button" href="/admin/?staff=1">Staff check-in app</a><a className="wordmark" href="/admin/">tenvo<sup>®</sup></a><span className="workspace-pill"><Monitor size={18}/>{showPlatform ? "Super admin" : viewingAsOwner ? "Owner view" : rewardsTestActive ? "Sandbox tester" : isCbt && isStaff ? "Staff dashboard" : "Owner dashboard"}</span><span className="connection-label"><i/>Hosted workspace</span></div>
       <div className="shell">
       <aside className="workspace-sidebar">
          <div className="workspace-identity"><div className="workspace-avatar">{showPlatform || rewardsTestActive ? "T" : tenantName.slice(0,2).toUpperCase()}</div><div><strong>{showPlatform?"Tenvo platform":rewardsTestActive?"Synthetic rewards tester":tenantName}</strong><small>{showPlatform?"All client workspaces":rewardsTestActive?"Square Sandbox only":"Client workspace"}</small></div></div>
@@ -179,12 +188,13 @@ function StaffApp() {
             {!visibleNav.some(item => item.key === active) && !showPlatform && <option value={active} disabled>{activeLabel}</option>}
           </select>
         </label>
-                 <nav aria-label="Workspace">{session.staff.role === "platform_admin" && <div className="nav-group"><button type="button" aria-label="All clients" aria-current={showPlatform ? "page" : undefined} className={showPlatform?"active":""} onClick={()=>setPlatform(true)} data-testid="nav-all-clients"><ShieldCheck size={18} aria-hidden="true"/><span>All clients</span></button></div>}{visibleGroups.map(group => { const items = group.items; return items.length ? <div className="nav-group" role="group" aria-labelledby={`nav-group-${group.key}`} key={group.key}><p className="nav-group-label" id={`nav-group-${group.key}`}>{group.label}</p>{items.map(navButton)}</div> : null; })}</nav>
-        <div className="sidebar-footer"><strong>{session.staff.name}</strong><small>{session.staff.role.replaceAll("_"," ")}</small><button onClick={async()=>{await api("/api/staff/logout",{method:"POST"});setSession(null);setPlatform(true)}}><LogOut size={16}/>Sign out</button></div>
+                 <nav aria-label="Workspace">{session.staff.role === "platform_admin" && <div className="nav-group"><button type="button" aria-label="All clients" aria-current={showPlatform ? "page" : undefined} className={showPlatform?"active":""} onClick={()=>{setPlatform(true);setPlatformClient(null)}} data-testid="nav-all-clients"><ShieldCheck size={18} aria-hidden="true"/><span>All clients</span></button></div>}{visibleGroups.map(group => { const items = group.items; return items.length ? <div className="nav-group" role="group" aria-labelledby={`nav-group-${group.key}`} key={group.key}><p className="nav-group-label" id={`nav-group-${group.key}`}>{group.label}</p>{items.map(navButton)}</div> : null; })}</nav>
+        <div className="sidebar-footer"><strong>{session.staff.name}</strong><small>{viewingAsOwner ? "Tenvo admin, viewing as owner" : session.staff.role.replaceAll("_"," ")}</small><button onClick={async()=>{await api("/api/staff/logout",{method:"POST"});setSession(null);setPlatform(true)}}><LogOut size={16}/>Sign out</button></div>
       </aside>
       <div className="workspace-main">
         <div className="workspace-toolbar"><span>Workspace <ChevronRight size={16}/> <b>{showPlatform?"All clients":activeLabel}</b></span><button type="button" aria-pressed={dark} onClick={()=>setDark(!dark)}>{dark?<Sun size={18}/>:<Moon size={18}/>} {dark?"Light mode":"Dark mode"}</button></div>
         <main id="workspace-main" tabIndex={-1}>
+          {viewingAsOwner && <div className="view-as-banner" role="status" data-testid="view-as-banner"><span>You are viewing {session.tenantName ?? tenantName} as its owner. Changes are turned off.</span><button type="button" onClick={() => exitOwnerView().catch(() => undefined)} data-testid="button-exit-owner-view">Exit owner view</button></div>}
           <header><div><p className="eyebrow">{showPlatform?"TENVO PLATFORM":rewardsTestActive?"SYNTHETIC / SQUARE SANDBOX":tenantName.toUpperCase()}</p><h1>{showPlatform?"Your client community.":active==="overview"?"Welcome back.":activeLabel}</h1><p className="muted page-description">{showPlatform?"Manage every brand from one place.":active==="overview"?"Here’s how your membership community is doing.":active==="rewards-test"?"Beta test only. Synthetic Square Sandbox workspace, isolated from real restaurant service. Live rewards are not enabled.":active==="payments"&&canPayments?"Read-only membership invoices from Stripe for this workspace.":"Manage your workspace."}</p></div></header>
           <div key={session.tenantId || "platform"}>{content}</div>
            <footer className="workspace-footer"><span><i/>Connected to hosted backend</span><span>{showPlatform?"Platform access":rewardsTestActive?"Synthetic Square Sandbox only":"Tenant-scoped workspace"}</span></footer>

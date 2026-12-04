@@ -16,6 +16,8 @@ declare module "express-session" {
     staffTenantId?: string;
     staffRole?: "platform_admin" | "owner" | "manager" | "staff";
     staffPasswordVersion?: number;
+    /** Set when a platform administrator is looking at a business exactly as its owner sees it. */
+    staffViewAs?: "owner";
   }
 }
 
@@ -82,7 +84,17 @@ export async function requireMember(
   }
 }
 
-export function requireStaff(minRole: keyof typeof roleRank = "staff", allowUnscopedAdmin = false) {
+const VIEW_ONLY_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/**
+ * `allowWhileViewingAsOwner` is only for the routes that start or end "View as owner"; every other
+ * route treats a viewing platform administrator as a read-only owner.
+ */
+export function requireStaff(
+  minRole: keyof typeof roleRank = "staff",
+  allowUnscopedAdmin = false,
+  { allowWhileViewingAsOwner = false }: { allowWhileViewingAsOwner?: boolean } = {},
+) {
   return async (req: TenantRequest, res: Response, next: NextFunction): Promise<void> => {
     const staffUserId = req.session?.staffUserId;
     const tenantId = req.session?.staffTenantId;
@@ -117,6 +129,20 @@ export function requireStaff(minRole: keyof typeof roleRank = "staff", allowUnsc
       }
       // Roles are mutable; the database is authoritative, not session state.
       req.session.staffRole = staff.role;
+      if (req.session.staffViewAs && (staff.role !== "platform_admin" || !tenantId)) delete req.session.staffViewAs;
+      if (req.session.staffViewAs === "owner" && !allowWhileViewingAsOwner) {
+        // "View as owner": the platform administrator gets the owner's pages and nothing they cannot see,
+        // and the server refuses every change, whatever the page sends.
+        if (roleRank.owner < roleRank[minRole]) {
+          res.status(403).json({ error: "VIEW_AS_OWNER_ACTIVE", message: "You are viewing this business as its owner. Exit owner view to use Tenvo tools." });
+          return;
+        }
+        if (!VIEW_ONLY_METHODS.has(req.method)) {
+          res.status(403).json({ error: "VIEW_AS_OWNER_READ_ONLY", message: "You are viewing this business as its owner, so changes are turned off. Exit owner view to make changes." });
+          return;
+        }
+        req.session.staffRole = "owner";
+      }
       // A platform administrator may authenticate before choosing a tenant, but
       // only platform-admin-protected actions (the context switch) may use it.
       if (!tenantId) {

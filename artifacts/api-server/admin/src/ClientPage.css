@@ -1,0 +1,35 @@
+.client-page { display: grid; gap: 24px; }
+.client-back { justify-self: start; display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; padding: 4px 0; color: var(--muted); font-size: 13px; }
+.client-back:hover { color: var(--foreground); }
+.client-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.client-head h2 { margin: 0 0 6px; font-size: 28px; }
+.client-head p { margin: 0; }
+.client-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.client-actions button, .client-owner-view > button { display: inline-flex; align-items: center; gap: 8px; }
+.client-columns { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 24px; align-items: start; }
+.client-main { display: grid; gap: 24px; min-width: 0; }
+.client-page .card h3 { margin: 0; }
+.client-modules { list-style: none; margin: 0; padding: 0; }
+.client-modules li { border-top: 1px solid var(--border); }
+.client-modules li:first-child { border-top: 0; }
+.client-modules label, .client-feature { display: flex; align-items: center; gap: 14px; padding: 14px 0; }
+.client-modules label { cursor: pointer; }
+.client-modules input[type="checkbox"] { width: 18px; height: 18px; flex: none; margin: 0; }
+.client-modules span { display: grid; gap: 2px; flex: 1; }
+.client-modules small { font-size: 13px; }
+.client-feature button { flex: none; }
+.client-owner-view { position: sticky; top: 24px; display: grid; gap: 12px; }
+.client-owner-view p { margin: 0; }
+.client-owner-group ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
+.client-owner-view > button { justify-content: center; margin-top: 4px; }
+.client-settings { display: grid; gap: 16px; }
+.client-settings .key-value input { min-width: 0; }
+.client-list { list-style: none; margin: 0; padding: 0; }
+.client-list li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0; border-top: 1px solid var(--border); flex-wrap: wrap; }
+.client-list li:first-child { border-top: 0; }
+.client-list h3 { margin: 0 0 4px; font-size: 16px; }
+.client-list p { margin: 0; font-size: 13px; }
+.client-list-actions { display: flex; gap: 8px; }
+.view-as-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 16px; margin-bottom: 24px; border-radius: 8px; color: #fff; background: var(--info); font-size: 14px; }
+.view-as-banner button { color: var(--info); background: #fff; border-color: #fff; font-weight: 600; }
+@media (max-width: 1100px) { .client-columns { grid-template-columns: 1fr; } .client-owner-view { position: static; } }
