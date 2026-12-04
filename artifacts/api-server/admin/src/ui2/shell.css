@@ -88,3 +88,5 @@
 /* Owner view banner on v2 tokens: readable in both appearances. */
 .tv-shell__main .view-as-banner { margin: 0; padding: 10px 12px 10px 16px; color: var(--tv-text); background: var(--tv-info-subtle); border: 1px solid var(--tv-info); border-radius: var(--tv-radius-lg); font: 500 14px/20px var(--tv-font); }
 .tv-shell__main .view-as-banner button { color: var(--tv-text); background: var(--tv-surface); border: 1px solid var(--tv-border-strong); border-radius: var(--tv-radius-md); min-height: 32px; padding: 6px 12px; font: 500 14px/20px var(--tv-font); box-shadow: var(--tv-shadow-control); }
+/* Five places must fit a 375 px phone: tabs share the width instead of a fixed 72 px each. */
+.tv-shell .tv-tabitem { flex: 1 1 0; width: auto; min-width: 0; }

@@ -1,4 +1,3 @@
-import { PushPanel } from "./PushPanel";
 import { PolicyLinks } from "./PolicyLinks";
 import {StaffPwa} from "./StaffPwa";
 import { ColdBeerPanel } from "./ColdBeerPanel";
@@ -8,6 +7,8 @@ import { PackageOpen } from "lucide-react";
 import { buildNav, buildPlaces, isNavKey, navContext, navItem, placeOfPage, staffPage, type NavKey } from "./navigation";
 import { Shell } from "./ui2/Shell";
 import { ColdBeerToday } from "./ui2/ColdBeerToday";
+import { EventsPage, UpdatesPage } from "./ui2/ContentPages";
+import { MembersPage } from "./ui2/MembersPage";
 import { PaymentsPage } from "./ui2/PaymentsPage";
 import { PosTestConsole } from "./PosTestConsole";
 import { MembersPanel, PlansPanel } from "./Phase4Panels";
@@ -29,7 +30,6 @@ import { MemberPage } from "./MemberPage";
 import { AuthView } from "./AuthView";
 import { api, type Session } from "./api";
 import { DesignPreview } from "./ui2/DesignPreview";
-import { EventsPanel } from "./EventsPanel";
 import { SocialsPanel } from "./SocialsPanel";
 
 // Panels addressable by ?panel= with real history entries.
@@ -169,9 +169,10 @@ function StaffApp() {
     (active === "redeem" || (session.staff.role === "staff" && !hasPoints)) ? <RedemptionPanel/> :
     active === "integrations" ? <Shift4Panel /> :
     active === "catalog" ? <CatalogPage /> :
-    active === "push" ? <PushPanel tenantId={session.tenantId} /> : active === "events" ? <EventsPanel tenantId={session.tenantId} /> :
+    active === "push" ? <UpdatesPage role={session.staff.role} /> : active === "events" ? <EventsPage /> :
     active === "reports" ? <ReportsPage /> :
-    active === "members" ? <MembersPanel role={session.staff.role} club={club} points={hasPoints} /> :
+    // Points businesses keep the older page for now: it has their Purchase Points tab.
+    active === "members" ? (hasPoints ? <MembersPanel role={session.staff.role} club={club} points={hasPoints} /> : <MembersPage role={session.staff.role} club={club} benefits={!isCbt} />) :
     active === "pos-test" && import.meta.env.DEV ? <PosTestConsole /> :
     active === "plans" ? <PlansPanel /> :
     active === "locations" ? <LocationsPage /> :

@@ -150,7 +150,7 @@ const PAGE_PLACE: Partial<Record<NavKey, PlaceKey>> = {
 };
 /** Short tab labels inside a place. */
 export const TAB_LABEL: Partial<Record<NavKey, string>> = {
-  overview: "Summary", reports: "Reports", coldbeer: "Bars", brand: "App content", settings: "Business",
+  push: "Updates", overview: "Summary", reports: "Reports", coldbeer: "Bars", brand: "App content", settings: "Business",
   square: "Square", integrations: "POS", "rewards-test": "Rewards test", design: "Design system", "pos-test": "POS test",
 };
 
