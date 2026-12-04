@@ -134,3 +134,46 @@ export function navContext(session: Session, dev = false): NavContext {
     dev,
   };
 }
+
+/* Service UI v2: five places instead of a long menu (Figma "Tenvo — Dashboard Overhaul", Structure).
+   Today, the business's own module (Bars for Cold Beer), Members, Content and Settings. Pages that
+   share a place become tabs at the top of it. Keys stay the same, so ?panel= links keep working. */
+export type PlaceKey = "today" | "module" | "members" | "content" | "settings" | "tenvo";
+export type Place = { key: PlaceKey; label: string; icon: any; pages: Item[] };
+
+const PAGE_PLACE: Partial<Record<NavKey, PlaceKey>> = {
+  overview: "today", reports: "today",
+  members: "members",
+  push: "content", events: "content", brand: "content", socials: "content",
+  locations: "settings", staff: "settings", square: "settings", integrations: "settings", catalog: "settings", settings: "settings",
+  "rewards-test": "tenvo", design: "tenvo", "pos-test": "tenvo",
+};
+/** Short tab labels inside a place. */
+export const TAB_LABEL: Partial<Record<NavKey, string>> = {
+  overview: "Summary", reports: "Reports", coldbeer: "Bars", brand: "App content", settings: "Business",
+  square: "Square", integrations: "POS", "rewards-test": "Rewards test", design: "Design system", "pos-test": "POS test",
+};
+
+/** The module place takes its name from what the business runs. */
+function moduleLabel(ctx: NavContext): { label: string; icon: any } {
+  if (ctx.coldBeer) return { label: "Bars", icon: Beer };
+  if (ctx.club) return { label: "Club", icon: CreditCard };
+  if (ctx.modules.includes("points")) return { label: "Loyalty", icon: Star };
+  return { label: "Memberships", icon: CreditCard };
+}
+
+export function buildPlaces(items: Item[], ctx: NavContext): Place[] {
+  const mod = moduleLabel(ctx);
+  const defs: Array<Omit<Place, "pages">> = [
+    { key: "today", label: "Today", icon: LayoutDashboard },
+    { key: "module", label: mod.label, icon: mod.icon },
+    { key: "members", label: "Members", icon: Users },
+    { key: "content", label: "Content", icon: Megaphone },
+    { key: "settings", label: "Settings", icon: Settings },
+    { key: "tenvo", label: "Tenvo", icon: FlaskConical },
+  ];
+  return defs
+    .map((d) => ({ ...d, pages: items.filter((i) => (PAGE_PLACE[i.key] ?? "module") === d.key) }))
+    .filter((p) => p.pages.length);
+}
+export const placeOfPage = (places: Place[], key: NavKey) => places.find((p) => p.pages.some((i) => i.key === key));

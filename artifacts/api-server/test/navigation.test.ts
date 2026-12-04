@@ -1,6 +1,6 @@
 // The owner dashboard menu comes from core pages plus each business's modules, never from its name.
 import { describe, expect, it } from "vitest";
-import { buildNav, groupNav, staffPage, type NavContext } from "../admin/src/navigation";
+import { buildNav, buildPlaces, groupNav, staffPage, type NavContext } from "../admin/src/navigation";
 
 const keys = (ctx: NavContext) => buildNav(ctx).map((i) => i.key).sort();
 const base: NavContext = { role: "owner", club: false, modules: [], coldBeer: false, allowedSections: null };
@@ -64,5 +64,27 @@ describe("dashboard menu", () => {
     expect(groupNav(buildNav(hammer), hammer).map((g) => g.label)).toEqual(["Everyone", "Club memberships", "Content", "Settings"]);
     expect(groupNav(buildNav(base), base).map((g) => g.label)).toEqual(["Everyone", "Memberships", "Content", "Settings"]);
     expect(groupNav(buildNav(coldBeer), coldBeer).map((g) => g.label)).toEqual(["Everyone", "Cold Beer", "Content", "Settings"]);
+  });
+});
+
+describe("v2 places", () => {
+  const places = (ctx: NavContext) => buildPlaces(buildNav(ctx), ctx).map((p) => [p.label, p.pages.map((i) => i.key)]);
+
+  it("gives Cold Beer's owner Bars, Members, Content and Settings, every page kept", () => {
+    expect(places(coldBeer)).toEqual([
+      ["Bars", ["coldbeer"]], ["Members", ["members"]],
+      ["Content", ["push", "events", "brand", "socials"]], ["Settings", ["staff", "settings"]],
+    ]);
+  });
+
+  it("gives Hammer Burger's owner Today, Club, Members, Content and Settings with all 16 pages", () => {
+    const p = places(hammer);
+    expect(p.map(([label]) => label)).toEqual(["Today", "Club", "Members", "Content", "Settings"]);
+    expect(p.flatMap(([, pages]) => pages as string[]).sort()).toEqual(keys(hammer));
+  });
+
+  it("keeps Tenvo's own tools in a Tenvo place for platform admins only", () => {
+    expect(places({ ...coldBeer, role: "platform_admin", allowedSections: null }).map(([l]) => l)).toContain("Tenvo");
+    expect(places(coldBeer).map(([l]) => l)).not.toContain("Tenvo");
   });
 });
