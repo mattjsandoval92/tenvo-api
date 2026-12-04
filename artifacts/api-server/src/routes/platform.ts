@@ -15,9 +15,12 @@ router.get("/platform/tenants", requireStaff("platform_admin"), async (_req, res
     (SELECT count(*)::int FROM staff_users s WHERE s.tenant_id=t.id AND s.active=true) AS staff,
     (SELECT count(*)::int FROM memberships m WHERE m.tenant_id=t.id AND m.status='active') AS memberships,
     COALESCE((t.features->'coldBeer'->>'directory')::boolean,false) AS cold_beer,
-    t.features AS features
+    t.operating_mode, t.features AS features
     FROM tenants t ORDER BY t.name`);
-  res.json({ tenants: result.rows.map(({ features, ...row }: Record<string, unknown>) => ({ ...row, modules: enabledModules(features) })) });
+  res.json({ tenants: result.rows.map(({ features, ...row }: Record<string, unknown>) => {
+    const sections = (features as Record<string, unknown> | null)?.adminSections;
+    return { ...row, modules: enabledModules(features), admin_sections: Array.isArray(sections) ? sections : null };
+  }) });
 });
 router.post("/platform/tenants", requireStaff("platform_admin"), async (req: TenantRequest, res) => {
   const parsed = z.object({name:z.string().trim().min(2).max(100), slug:z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60)}).strict().safeParse(req.body);

@@ -1,5 +1,5 @@
 export type Staff = { id: string; name: string; role: string };
-export type Session = { staff: Staff; tenantId: string | null; tenantSlug: string | null; operatingMode?: "loyalty" | "club"; coldBeer?: string[]; modules?: string[]; adminSections?: string[] | null };
+export type Session = { staff: Staff; tenantId: string | null; tenantSlug: string | null; tenantName?: string | null; viewingAs?: "owner"; operatingMode?: "loyalty" | "club"; coldBeer?: string[]; modules?: string[]; adminSections?: string[] | null };
 
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
