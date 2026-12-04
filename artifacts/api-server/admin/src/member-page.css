@@ -1,0 +1,37 @@
+/* Member web page (Service UI v2). One phone-width column; the business band carries its colours. */
+.mp { min-height: 100dvh; background: var(--tv-subtle); }
+.mp-app { max-width: 480px; margin: 0 auto; min-height: 100dvh; background: var(--tv-canvas); display: flex; flex-direction: column; }
+.mp-band { padding: calc(40px + env(safe-area-inset-top, 0px)) 24px 28px; background: var(--tv-band, var(--tv-inverse)); color: var(--tv-band-text, var(--tv-text-inverse)); }
+.mp-eyebrow { margin: 0 0 10px; color: var(--tv-band-accent, var(--tv-band-text, var(--tv-text-inverse))); font: 500 12px/16px var(--tv-font); letter-spacing: .08em; text-transform: uppercase; }
+.mp-band h1 { margin: 0; font: 600 26px/32px var(--tv-font); letter-spacing: -0.01em; text-wrap: balance; }
+.mp-main { display: grid; gap: 20px; align-content: start; padding: 28px 24px 32px; flex: 1; }
+.mp-form { display: grid; gap: 20px; }
+.mp-muted { margin: 0; color: var(--tv-text-2); font-size: 15px; line-height: 22px; }
+.mp-fine { margin: 0; color: var(--tv-text-3); font-size: 13px; line-height: 18px; }
+.mp-error { margin: 0; padding: 12px 14px; border-radius: var(--tv-radius-md); background: var(--tv-error-subtle); color: var(--tv-error); font-size: 15px; line-height: 22px; }
+.mp-switch { display: grid; gap: 4px; justify-items: start; }
+.mp-link { border: 0; background: none; padding: 10px 0; min-height: 44px; color: var(--tv-text-2); font: 500 15px/22px var(--tv-font); text-align: left; cursor: pointer; text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--tv-border-strong); }
+.mp-link:hover { color: var(--tv-text); }
+.mp-link:focus-visible { outline: 2px solid var(--tv-focus); outline-offset: 2px; border-radius: 2px; }
+.mp-card { display: grid; gap: 16px; padding: 20px; border: 1px solid var(--tv-border); border-radius: var(--tv-radius-lg); background: var(--tv-surface); box-shadow: var(--tv-shadow-raised); }
+.mp-card h2 { margin: 0 0 8px; font: 600 22px/28px var(--tv-font); }
+.mp-card__badges { display: flex; gap: 6px; flex-wrap: wrap; }
+.mp-card__code { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 14px 16px; border-radius: var(--tv-radius-md); background: var(--tv-subtle); }
+.mp-card__code span { color: var(--tv-text-2); font-size: 13px; }
+.mp-card__code strong { font: 600 28px/32px var(--tv-font); letter-spacing: .12em; font-variant-numeric: tabular-nums; }
+.mp-card__notice { display: grid; gap: 4px; padding: 12px 14px; border-radius: var(--tv-radius-md); background: var(--tv-warning-subtle); color: var(--tv-warning); }
+.mp-card__notice p { margin: 0; font-size: 14px; line-height: 20px; }
+.mp-card__qr { display: grid; place-items: center; padding: 16px; border-radius: var(--tv-radius-md); background: #fff; }
+.mp-plans { list-style: none; margin: 0; padding: 0; }
+.mp-plans li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-top: 1px solid var(--tv-border); }
+.mp-plans li:first-child { border-top: 0; }
+.mp-plans li div { display: grid; gap: 2px; min-width: 0; }
+.mp-plans span { color: var(--tv-text-2); font-size: 14px; }
+.mp-plans small { color: var(--tv-text-3); font-size: 13px; }
+.mp-plans__note { padding: 0 20px 16px; }
+.mp-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: space-between; }
+.mp-foot { display: flex; justify-content: center; gap: 24px; padding: 16px 24px calc(20px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--tv-border); }
+.mp-foot a { display: inline-flex; align-items: center; min-height: 44px; color: var(--tv-text-2); font-size: 13px; }
+/* Shield from the older dashboard stylesheet, which styles bare header and main elements. */
+.mp .mp-band { display: block; margin: 0; }
+.mp .mp-main { margin: 0; max-width: none; }

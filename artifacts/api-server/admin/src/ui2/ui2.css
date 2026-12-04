@@ -11,6 +11,10 @@
 .tv-btn--block { width: 100%; }
 .tv-btn--primary { background: var(--tv-primary); color: var(--tv-on-primary); box-shadow: var(--tv-shadow-control); }
 .tv-btn--primary:hover:not(:disabled) { background: var(--tv-primary-hover); }
+/* Customer-facing surfaces (staff app, member page): the business's colour on the one main action, set
+   through --tv-business-action by business-brand.ts only when its text colour is readable. */
+.tv-btn--primary.tv-btn--business { background: var(--tv-business-action, var(--tv-primary)); color: var(--tv-on-business-action, var(--tv-on-primary)); }
+.tv-btn--primary.tv-btn--business:hover:not(:disabled) { background: var(--tv-business-action, var(--tv-primary-hover)); filter: brightness(.94); }
 .tv-btn--secondary { background: var(--tv-secondary); color: var(--tv-text); border-color: var(--tv-border); box-shadow: var(--tv-shadow-control); }
 .tv-btn--secondary:hover:not(:disabled) { border-color: var(--tv-border-strong); }
 .tv-btn--ghost { background: transparent; color: var(--tv-text); }
