@@ -20,6 +20,7 @@ import {
 import { requireStaff } from "../middlewares/auth";
 import type { TenantRequest } from "../server/request-context";
 import { getTenantMode, requireLoyaltyMode } from "../server/services/tenant-mode";
+import { enabledModules } from "../server/tenant-module-config";
 
 const router: IRouter = Router();
 
@@ -81,14 +82,7 @@ const staffSchema = z.object({
   permissions: z.record(z.boolean()).default({}),
   temporaryPassword: z.string().min(12).max(200),
 });
-const settingsSchema = z.object({
-  operatingMode: z.enum(["loyalty", "club"]),
-  vocabulary: z.record(z.unknown()),
-  features: z.record(z.unknown()),
-  homeLayout: z.enum(["hero_pass", "catalog_first", "sunlit-welcome", "neon-catalog"]),
-  tabs: z.array(z.string().trim().min(1).max(80)).max(12),
-  orderingMode: z.string().trim().min(1).max(80),
-});
+const homeLayout = z.enum(["hero_pass", "catalog_first", "sunlit-welcome", "neon-catalog"]);
 
 type DbRow = Record<string, unknown>;
 
@@ -564,6 +558,14 @@ router.post("/admin/staff/:id/reset-password", requireStaff("owner"), async (req
   res.status(204).end();
 });
 
+// Business settings an owner manages. Program settings (mode, words, tabs, flags, modules) are set by Tenvo
+// on the platform client page (PUT /api/platform/tenants/:id/settings) and only shown here.
+const PLATFORM_SETTINGS = ["operatingMode", "vocabulary", "features", "tabs", "orderingMode"];
+const businessSettingsSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  homeLayout,
+}).partial().strict();
+
 router.get("/admin/settings", requireStaff("manager"), async (req: TenantRequest, res): Promise<void> => {
   const tenant = await db.query.tenants.findFirst({ where: eq(tenants.id, req.tenantId!) });
   if (!tenant) {
@@ -573,12 +575,10 @@ router.get("/admin/settings", requireStaff("manager"), async (req: TenantRequest
   res.json({
     settings: {
       name: tenant.name,
-      operatingMode: tenant.operatingMode,
-      vocabulary: tenant.vocabulary,
-      features: tenant.features,
       homeLayout: tenant.homeLayout,
-      tabs: tenant.tabs,
-      orderingMode: tenant.posProvider,
+      operatingMode: tenant.operatingMode,
+      modules: enabledModules(tenant.features),
+      coldBeer: Boolean((tenant.features as Record<string, any> | null)?.coldBeer?.directory),
       stripe: {
         connected: Boolean(tenant.stripeAccountId),
         onboardingComplete: tenant.stripeOnboardingComplete,
@@ -588,26 +588,24 @@ router.get("/admin/settings", requireStaff("manager"), async (req: TenantRequest
   });
 });
 
-const PLATFORM_MANAGED_FEATURES = ["coldBeer", "adminSections", "modules"];
 router.patch("/admin/settings", requireStaff("owner"), async (req: TenantRequest, res): Promise<void> => {
-  const parsed = settingsSchema.partial().safeParse(req.body);
-  if (!parsed.success) return invalid(res, parsed.error.flatten());
-  const { orderingMode, ...settings } = parsed.data;
-  if (settings.features) {
-    // Module enrolment and menu sections are set by platform administrators
-    // (PUT /api/platform/tenants/:id/cold-beer). An owner's settings save keeps them unchanged.
-    const current = await db.query.tenants.findFirst({ columns: { features: true }, where: eq(tenants.id, req.tenantId!) });
-    const saved = (current?.features ?? {}) as Record<string, unknown>;
-    const kept = Object.fromEntries(PLATFORM_MANAGED_FEATURES.filter((k) => saved[k] !== undefined).map((k) => [k, saved[k]]));
-    const incoming = Object.fromEntries(Object.entries(settings.features as Record<string, unknown>).filter(([k]) => !PLATFORM_MANAGED_FEATURES.includes(k)));
-    settings.features = { ...incoming, ...kept };
+  const platformFields = Object.keys(req.body ?? {}).filter((k) => PLATFORM_SETTINGS.includes(k));
+  if (platformFields.length) {
+    res.status(403).json({
+      error: "PLATFORM_MANAGED_SETTING",
+      message: "Tenvo sets the program, member-app words, tabs and features for this business. Ask Tenvo to change them.",
+      fields: platformFields,
+    });
+    return;
   }
+  const parsed = businessSettingsSchema.safeParse(req.body);
+  if (!parsed.success) return invalid(res, parsed.error.flatten());
+  if (!Object.keys(parsed.data).length) return invalid(res, { body: "Send a business name or home layout." });
   const [tenant] = await db.update(tenants).set({
-    ...settings,
-    ...(orderingMode ? { posProvider: orderingMode } : {}),
+    ...parsed.data,
     updatedAt: new Date(),
     configVersion: sql`${tenants.configVersion} + 1`,
-  }).where(eq(tenants.id, req.tenantId!)).returning();
+  }).where(eq(tenants.id, req.tenantId!)).returning({ name: tenants.name, homeLayout: tenants.homeLayout });
   res.json({ settings: tenant });
 });
 
