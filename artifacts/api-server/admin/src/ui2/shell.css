@@ -84,3 +84,7 @@
 .tv-shell .tv-navitem { border-radius: var(--tv-radius-md); padding: 0 var(--tv-space-3); box-shadow: none; }
 .tv-shell .tv-navitem span { font-size: 14px; display: inline; }
 .tv-shell .tv-shell__tabs button { border-radius: 0; box-shadow: none; min-height: 0; }
+
+/* Owner view banner on v2 tokens: readable in both appearances. */
+.tv-shell__main .view-as-banner { margin: 0; padding: 10px 12px 10px 16px; color: var(--tv-text); background: var(--tv-info-subtle); border: 1px solid var(--tv-info); border-radius: var(--tv-radius-lg); font: 500 14px/20px var(--tv-font); }
+.tv-shell__main .view-as-banner button { color: var(--tv-text); background: var(--tv-surface); border: 1px solid var(--tv-border-strong); border-radius: var(--tv-radius-md); min-height: 32px; padding: 6px 12px; font: 500 14px/20px var(--tv-font); box-shadow: var(--tv-shadow-control); }
