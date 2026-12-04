@@ -405,23 +405,52 @@ export function ReportsPanel() {
   return <section className="card"><div className="card-heading"><div><p className="eyebrow">INDEXED AGGREGATES</p><h2>Reports</h2></div><button className="primary" onClick={run}>Run report</button></div><div className="filters"><Field label="Report"><select value={report} onChange={(e) => setReport(e.target.value)}>{reportOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field><Field label="From"><input type="date" value={start} onChange={(e) => setStart(e.target.value)} /></Field><Field label="To"><input type="date" value={end} onChange={(e) => setEnd(e.target.value)} /></Field><a className="button-link" href={`/api/admin/reports/${report}?${query}&format=csv`}>Export CSV</a></div><Notice error={error} />{rows.length === 0 ? <div className="empty"><h3>No report rows</h3><p>Choose a date range and run this report.</p></div> : <div className="table-wrap"><table><thead><tr>{Object.keys(rows[0]).map((key) => <th key={key}>{key.replaceAll("_", " ")}</th>)}</tr></thead><tbody>{rows.map((row, index) => <tr key={index}>{Object.keys(rows[0]).map((key) => <td key={key} className={typeof row[key] === "number" ? "ui-num" : /^\d{4}-\d{2}-\d{2}/.test(String(row[key] ?? "")) ? "ui-mono" : undefined}>{String(row[key] ?? "")}</td>)}</tr>)}</tbody></table></div>}</section>;
 }
 
-export function SettingsPanel({ role = "owner", onModeChange }: { role?: string; onModeChange?: () => void }) {
+const MODULE_LABELS: Record<string, string> = { club: "Club memberships", points: "Loyalty points", square: "Square", shift4: "Shift4 POS" };
+const LAYOUTS: Array<[string, string]> = [["hero_pass", "Hero pass"], ["catalog_first", "Catalog first"], ["sunlit-welcome", "Sunlit welcome"], ["neon-catalog", "Neon catalog"]];
+
+/** Business settings: what an owner manages. Program settings are set by Tenvo and shown read-only. */
+export function SettingsPanel({ role = "owner", onSaved }: { role?: string; onSaved?: () => void }) {
   const [settings, setSettings] = useState<AnyRow>();
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [saving, setSaving] = useState(false);
   useEffect(() => { api<{ settings: AnyRow }>("/api/admin/settings").then((payload) => setSettings(payload.settings)).catch((cause) => setError(cause.message)); }, []);
-  async function changeMode(next: string) {
-    if (!confirm(next === "club" ? "Switch to club mode? Points, reward redemption and POS are disabled." : "Switch to legacy loyalty mode?")) return;
-    try { await api("/api/admin/settings", { method: "PATCH", body: JSON.stringify({ operatingMode: next }) }); setMessage("Operating mode updated."); onModeChange?.(); }
-    catch (cause) { setError((cause as Error).message); }
-  }
   if (!settings) return <section className="card"><Notice error={error} /><p>Loading settings…</p></section>;
-  async function save() { if (!settings) return; try { await api("/api/admin/settings", { method: "PATCH", body: JSON.stringify({ vocabulary: settings.vocabulary, features: settings.features, homeLayout: settings.homeLayout, tabs: settings.tabs, orderingMode: settings.orderingMode }) }); setMessage("Tenant settings saved."); } catch (cause) { setError((cause as Error).message); } }
-  return <section className="card"><div className="card-heading"><div><p className="eyebrow">TENANT CONFIGURATION</p><h2>Tenant settings</h2></div><button className="primary" onClick={save}>Save settings</button></div><Notice error={error} success={message} /><div className="form-grid"><div className="status-card"><strong>Operating mode</strong><select aria-label="Operating mode" disabled={role !== "owner"} value={settings.operatingMode ?? "loyalty"} onChange={(e) => changeMode(e.target.value)}><option value="loyalty">Legacy loyalty</option><option value="club">Club membership</option></select><small>Club mode disables points, reward and benefit redemption, and POS. Legacy loyalty is untouched.{role !== "owner" ? " Only owners can change this." : ""}</small></div><div className="two-col"><Field label="Home layout"><select value={settings.homeLayout} onChange={(e) => setSettings({ ...settings, homeLayout: e.target.value })}><option value="hero_pass">Hero pass</option><option value="catalog_first">Catalog first</option><option value="sunlit-welcome">Sunlit welcome</option><option value="neon-catalog">Neon catalog</option></select></Field><Field label="Ordering mode"><input value={settings.orderingMode} onChange={(e) => setSettings({ ...settings, orderingMode: e.target.value })} /></Field></div><Field label="Tab set (comma separated)"><input value={settings.tabs.join(", ")} onChange={(e) => setSettings({ ...settings, tabs: e.target.value.split(",").map((item) => item.trim()).filter(Boolean) })} /></Field><div className="two-col"><KeyValueEditor title="Vocabulary" value={settings.vocabulary} onChange={(v) => setSettings({ ...settings, vocabulary: v })} /><KeyValueEditor title="Feature flags" value={settings.features} onChange={(v) => setSettings({ ...settings, features: v })} /></div><div className="status-card"><strong>Stripe connection</strong><span>{settings.stripe.connected ? `Connected (${settings.stripe.accountId})` : "Not connected"}</span><small>{settings.stripe.onboardingComplete ? "Onboarding complete" : "Onboarding incomplete"}</small></div></div></section>;
-}
-
-function KeyValueEditor({ title, value, onChange }: { title: string; value: AnyRow; onChange: (value: AnyRow) => void }) {
-  // Structured values (module settings such as coldBeer) are managed elsewhere and kept as-is.
-  const entries = Object.entries(value).filter(([, item]) => item === null || typeof item !== "object");
-  return <fieldset><legend>{title}</legend>{entries.map(([key, item]) => <div className="key-value" key={key}><input aria-label={`${title} key`} value={key} readOnly /><input aria-label={`${title} value`} value={String(item)} onChange={(e) => onChange({ ...value, [key]: e.target.value })} /><button type="button" onClick={() => { const next = { ...value }; delete next[key]; onChange(next); }}>×</button></div>)}<button type="button" onClick={() => onChange({ ...value, [`key_${entries.length + 1}`]: "" })}>+ Add field</button></fieldset>;
+  const canEdit = role === "owner" || role === "platform_admin";
+  const features = [...(settings.modules ?? []).map((m: string) => MODULE_LABELS[m] ?? m), ...(settings.coldBeer ? ["Cold Beer Tracker"] : [])];
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (!settings) return;
+    setSaving(true); setError(""); setMessage("");
+    try {
+      await api("/api/admin/settings", { method: "PATCH", body: JSON.stringify({ name: settings.name, homeLayout: settings.homeLayout }) });
+      setMessage("Business settings saved."); onSaved?.();
+    } catch (cause) { setError((cause as Error).message); } finally { setSaving(false); }
+  }
+  return <>
+    <section className="card">
+      <form onSubmit={save}>
+        <div className="card-heading"><div><p className="eyebrow">YOUR BUSINESS</p><h2>Business settings</h2></div>{canEdit && <button className="primary" disabled={saving}>{saving ? "Saving…" : "Save changes"}</button>}</div>
+        <Notice error={error} success={message} />
+        <div className="two-col">
+          <Field label="Business name"><input value={settings.name ?? ""} onChange={(e) => setSettings({ ...settings, name: e.target.value })} required minLength={2} maxLength={100} disabled={!canEdit} /></Field>
+          <Field label="Member app home screen"><select value={settings.homeLayout} onChange={(e) => setSettings({ ...settings, homeLayout: e.target.value })} disabled={!canEdit}>{LAYOUTS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field>
+        </div>
+        {!canEdit && <small className="muted">Only owners can change business settings.</small>}
+      </form>
+    </section>
+    <section className="card">
+      <div className="card-heading"><div><p className="eyebrow">PAYMENTS</p><h2>Stripe</h2></div></div>
+      <p>{settings.stripe?.connected ? `Connected (${settings.stripe.accountId})` : "Not connected"}</p>
+      <small className="muted">{settings.stripe?.onboardingComplete ? "Onboarding complete." : "Onboarding not finished yet."}</small>
+    </section>
+    <section className="card" data-testid="settings-program">
+      <div className="card-heading"><div><p className="eyebrow">SET UP BY TENVO</p><h2>Your program</h2></div></div>
+      <div className="two-col">
+        <div><small className="muted">Program</small><p><strong>{settings.operatingMode === "club" ? "Club memberships" : "Memberships and rewards"}</strong></p></div>
+        <div><small className="muted">Features</small><p><strong>{features.length ? features.join(", ") : "Core pages"}</strong></p></div>
+      </div>
+      <small className="muted">To change your program, member-app tabs or features, contact Tenvo.</small>
+    </section>
+  </>;
 }

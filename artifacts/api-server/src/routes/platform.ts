@@ -121,4 +121,60 @@ router.put("/platform/tenants/:id/modules", requireStaff("platform_admin"), asyn
     res.status(500).json({ message: "Unable to update this client's modules." });
   } finally { client.release(); }
 });
+// Program and app settings that Tenvo sets for a business: operating mode, member-app words, tabs, ordering
+// mode and plain feature flags. Owners see the result but change only their business details.
+const PLATFORM_MANAGED_FEATURES = ["coldBeer", "adminSections", "modules"];
+const plainFlags = (features: unknown) => Object.fromEntries(
+  Object.entries((features ?? {}) as Record<string, unknown>).filter(([k, v]) => !PLATFORM_MANAGED_FEATURES.includes(k) && (v === null || typeof v !== "object")),
+);
+const flagValue = z.union([z.string().max(200), z.number(), z.boolean(), z.null()]);
+const clientSettingsInput = z.object({
+  operatingMode: z.enum(["loyalty", "club"]).optional(),
+  vocabulary: z.record(z.string().trim().min(1).max(60), z.string().max(200)).optional(),
+  flags: z.record(z.string().trim().min(1).max(60), flagValue).optional(),
+  tabs: z.array(z.string().trim().min(1).max(80)).max(12).optional(),
+  orderingMode: z.string().trim().min(1).max(80).optional(),
+}).strict();
+const clientSettingsOf = (t: Record<string, any>) => ({
+  operatingMode: t.operating_mode, vocabulary: t.vocabulary ?? {}, flags: plainFlags(t.features), tabs: t.tabs ?? [], orderingMode: t.pos_provider,
+});
+router.get("/platform/tenants/:id/settings", requireStaff("platform_admin"), async (req: TenantRequest, res) => {
+  const id = z.string().uuid().safeParse(req.params.id);
+  if (!id.success) { res.status(400).json({ message: "Unknown client." }); return; }
+  const tenant = (await pool.query("SELECT operating_mode, vocabulary, features, tabs, pos_provider FROM tenants WHERE id=$1", [id.data])).rows[0];
+  if (!tenant) { res.status(404).json({ message: "Client not found." }); return; }
+  res.json({ settings: clientSettingsOf(tenant) });
+});
+router.put("/platform/tenants/:id/settings", requireStaff("platform_admin"), async (req: TenantRequest, res) => {
+  const id = z.string().uuid().safeParse(req.params.id);
+  const parsed = clientSettingsInput.safeParse(req.body);
+  if (!id.success || !parsed.success) { res.status(400).json({ message: "Check the program settings: names up to 60 characters, values up to 200, and at most 12 tabs." }); return; }
+  const v = parsed.data;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const tenant = (await client.query("SELECT features FROM tenants WHERE id=$1 FOR UPDATE", [id.data])).rows[0];
+    if (!tenant) { await client.query("ROLLBACK"); res.status(404).json({ message: "Client not found." }); return; }
+    // Flags replace the plain flags only. Modules, Cold Beer and menu settings are kept as they are.
+    const saved = (tenant.features ?? {}) as Record<string, unknown>;
+    const structured = Object.fromEntries(Object.entries(saved).filter(([k, val]) => PLATFORM_MANAGED_FEATURES.includes(k) || (val !== null && typeof val === "object")));
+    const features = v.flags ? { ...v.flags, ...structured } : saved;
+    const updated = (await client.query(
+      `UPDATE tenants SET operating_mode=COALESCE($2,operating_mode), vocabulary=COALESCE($3,vocabulary), features=$4,
+         tabs=COALESCE($5,tabs), pos_provider=COALESCE($6,pos_provider), config_version=config_version+1, updated_at=now()
+       WHERE id=$1 RETURNING operating_mode, vocabulary, features, tabs, pos_provider`,
+      [id.data, v.operatingMode ?? null, v.vocabulary ? JSON.stringify(v.vocabulary) : null, JSON.stringify(features), v.tabs ? JSON.stringify(v.tabs) : null, v.orderingMode ?? null],
+    )).rows[0];
+    await client.query(
+      "INSERT INTO admin_audit_logs(tenant_id,staff_user_id,action,entity_type,entity_id,details) VALUES($1,$2,'tenant.settings_updated','tenant',$1,$3)",
+      [id.data, req.session.staffUserId!, JSON.stringify({ changed: Object.keys(v) })],
+    );
+    await client.query("COMMIT");
+    res.json({ settings: clientSettingsOf(updated) });
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    req.log.error({ err: error, tenantId: id.data }, "Client settings update failed");
+    res.status(500).json({ message: "Unable to save this client's settings." });
+  } finally { client.release(); }
+});
 export default router;

@@ -87,9 +87,14 @@ describe.runIf(process.env.CBT_TEST_DATABASE==="true")("Cold Beer Tracker live b
     await owner.get("/api/cbt/admin/moderation").expect(200);
   });
   it("an owner's settings save cannot change module settings",async()=>{
-    // Reproduces the dashboard sending the module setting back as text.
-    await owner.patch("/api/admin/settings").send({features:{coldBeer:"[object Object]",adminSections:"coldbeer",customFlag:"on"}}).expect(200);
-    const row=(await pool.query("SELECT features FROM tenants WHERE id=$1",[tenant])).rows[0].features;
+    // Reproduces the old dashboard sending the module setting back as text. Feature flags are Tenvo's now.
+    const r=await owner.patch("/api/admin/settings").send({features:{coldBeer:"[object Object]",adminSections:"coldbeer",customFlag:"on"}}).expect(403);
+    expect(r.body).toMatchObject({error:"PLATFORM_MANAGED_SETTING",fields:["features"]});
+    let row=(await pool.query("SELECT features FROM tenants WHERE id=$1",[tenant])).rows[0].features;
+    expect(row.coldBeer).toEqual({directory:true,community:true}); expect(row.adminSections).toEqual(["coldbeer","events","staff"]); expect(row.customFlag).toBeUndefined();
+    // Tenvo's flag editor changes plain flags only and keeps the module settings.
+    await admin.put(`/api/platform/tenants/${tenant}/settings`).send({flags:{customFlag:"on",coldBeer:"text"}}).expect(200);
+    row=(await pool.query("SELECT features FROM tenants WHERE id=$1",[tenant])).rows[0].features;
     expect(row.coldBeer).toEqual({directory:true,community:true}); expect(row.adminSections).toEqual(["coldbeer","events","staff"]); expect(row.customFlag).toBe("on");
     expect([...await capabilities(tenant)].sort()).toEqual(["community","directory"]);
   });

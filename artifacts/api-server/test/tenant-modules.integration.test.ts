@@ -97,10 +97,42 @@ describe.runIf(process.env.CLUB_TEST_DATABASE === "true")("per-business modules"
 
   it("an owner's settings save cannot switch modules", async () => {
     await setModules(second, { points: { enabled: true } }).expect(200);
-    await owner.patch("/api/admin/settings").send({ features: { modules: { club: { enabled: true, preset: "hammer" } }, catalog: true } }).expect(200);
+    await owner.patch("/api/admin/settings").send({ features: { modules: { club: { enabled: true, preset: "hammer" } }, catalog: true } }).expect(403);
     const loaded = await loadTenantModules(second);
     expect(loaded?.modules.club.enabled).toBe(false);
     expect(loaded?.modules.points.enabled).toBe(true);
+  });
+
+  it("lets owners change business details only, and Tenvo change the program", async () => {
+    const before = (await pool.query("SELECT operating_mode, tabs, vocabulary FROM tenants WHERE id=$1", [second])).rows[0];
+    for (const body of [{ operatingMode: "loyalty" }, { vocabulary: { member: "Regular" } }, { tabs: ["home"] }, { orderingMode: "square" }, { name: "Renamed", operatingMode: "loyalty" }]) {
+      const r = await owner.patch("/api/admin/settings").send(body).expect(403);
+      expect(r.body.error).toBe("PLATFORM_MANAGED_SETTING");
+    }
+    expect((await pool.query("SELECT name, operating_mode, tabs, vocabulary FROM tenants WHERE id=$1", [second])).rows[0]).toMatchObject({ name: "Synthetic Second Club", ...before });
+    await owner.patch("/api/admin/settings").send({ name: "Synthetic Second Club Co", homeLayout: "catalog_first" }).expect(200);
+    await owner.patch("/api/admin/settings").send({ name: "x" }).expect(400);
+    await owner.patch("/api/admin/settings").send({}).expect(400);
+    const shown = (await owner.get("/api/admin/settings").expect(200)).body.settings;
+    expect(shown).toMatchObject({ name: "Synthetic Second Club Co", homeLayout: "catalog_first", operatingMode: "club", modules: ["points"] });
+    expect(shown).not.toHaveProperty("vocabulary");
+
+    await owner.get(`/api/platform/tenants/${second}/settings`).expect(403);
+    await owner.put(`/api/platform/tenants/${second}/settings`).send({ operatingMode: "loyalty" }).expect(403);
+    await admin.put(`/api/platform/tenants/${second}/settings`).send({ operatingMode: "nope" }).expect(400);
+    await admin.put(`/api/platform/tenants/${second}/settings`).send({ name: "Not here" }).expect(400);
+    await admin.put(`/api/platform/tenants/${randomUUID()}/settings`).send({ tabs: [] }).expect(404);
+    const saved = (await admin.put(`/api/platform/tenants/${second}/settings`).send({
+      operatingMode: "loyalty", vocabulary: { member: "Regular" }, tabs: ["home", "card"], orderingMode: "manual", flags: { catalog: true },
+    }).expect(200)).body.settings;
+    expect(saved).toEqual({ operatingMode: "loyalty", vocabulary: { member: "Regular" }, flags: { catalog: true }, tabs: ["home", "card"], orderingMode: "manual" });
+    expect((await admin.get(`/api/platform/tenants/${second}/settings`).expect(200)).body.settings).toEqual(saved);
+    expect((await owner.get("/api/staff/me").expect(200)).body.operatingMode).toBe("loyalty");
+    // Flags never touch module settings.
+    expect((await loadTenantModules(second))?.modules.points.enabled).toBe(true);
+    const audit = await pool.query("SELECT details FROM admin_audit_logs WHERE tenant_id=$1 AND action='tenant.settings_updated'", [second]);
+    expect(audit.rows).toHaveLength(1);
+    await admin.put(`/api/platform/tenants/${second}/settings`).send({ operatingMode: "club" }).expect(200);
   });
 
   it("moves the legacy business into module settings once, without overwriting later changes", async () => {

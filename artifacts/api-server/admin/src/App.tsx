@@ -160,7 +160,7 @@ function StaffApp() {
     active === "staff" ? <StaffPanel /> :
     active === "brand" ? <BrandPanel businessName={tenantName} /> :
      active === "socials" ? <SocialsPanel role={session.staff.role} /> :
-    active === "settings" ? <SettingsPanel role={session.staff.role} onModeChange={refetchSession} /> :
+    active === "settings" ? <SettingsPanel role={session.staff.role} onSaved={refetchSession} /> :
     <OverviewPanel onMembers={()=>setActive("members")} onBrand={()=>setActive("brand")} />;
 
   return (
