@@ -1,6 +1,7 @@
 /* Shared data helpers for the v2 Bars and Today pages (Cold Beer Tracker). */
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
+import { errorText } from "./index";
 
 export type Bar = {
   id: string; name: string; city: string; address: string; lat: number | null; lng: number | null;
@@ -28,7 +29,7 @@ export function when(iso: string | null | undefined) {
 }
 export const fullDate = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) : "Date not recorded");
 
-export const errorText = (e: unknown) => (e as { message?: string })?.message ?? "Something went wrong. Try again.";
+export { errorText };
 
 export function useBars() {
   const [bars, setBars] = useState<Bar[] | null>(null);

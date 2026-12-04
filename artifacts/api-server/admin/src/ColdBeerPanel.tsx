@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNo
 import { api, type Session } from "./api";
 import "./ColdBeerPanel.css";
 import { BarsPage } from "./ui2/BarsPage";
+import { BackLink } from "./ui2/index";
 
 type Row = Record<string, any>;
 type State = { bars: Row[]; partners: Row[]; locations: Row[]; staff: Row[]; assignments: Row[]; members: Row[]; plans: Row[]; memberControls: Row[]; offers: Row[]; store: Row | null; liveOffersEnabled: boolean; capabilities: string[]; synthetic: boolean };
@@ -34,7 +35,7 @@ export function ColdBeerPanel({ session }: { session: Session }) {
   const [advanced, setAdvanced] = useState(false);
   if (session.staff.role === "staff") return <StaffRedeem />;
   if (!advanced) return <BarsPage onAdvanced={() => setAdvanced(true)} />;
-  return <><button type="button" className="tv-crumb" onClick={() => setAdvanced(false)} data-testid="button-back-to-bars">← Back to bars</button><OwnerConsole /></>;
+  return <><BackLink label="Back to bars" onClick={() => setAdvanced(false)} /><OwnerConsole /></>;
 }
 
 function OwnerConsole() {

@@ -15,22 +15,13 @@
 .tv-barlist > .tv-barrow + .tv-barrow { border-top: 1px solid var(--tv-border); }
 .tv-bars__advanced { margin: 0; }
 .tv-linkbtn { border: 0; padding: 0; background: none; color: var(--tv-link); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; box-shadow: none !important; min-height: 0 !important; }
-.tv-msg { margin: 0; padding: 10px 12px; border-radius: var(--tv-radius-md); font: 500 14px/20px var(--tv-font); display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-.tv-msg--error { background: var(--tv-error-subtle); color: var(--tv-error); }
-.tv-msg--ok { background: var(--tv-success-subtle); color: var(--tv-success); }
 .tv-pad { margin: var(--tv-space-4); }
-.tv-bars-skel { display: grid; gap: 12px; }
-.tv-bars-skel span { height: 52px; border-radius: var(--tv-radius-md); background: var(--tv-subtle); animation: tv-pulse 1.2s ease-in-out infinite; }
-@keyframes tv-pulse { 50% { opacity: .55; } }
-@media (prefers-reduced-motion: reduce) { .tv-bars-skel span { animation: none; } }
 
 .tv-form { display: grid; gap: var(--tv-space-4); padding: var(--tv-space-4); }
 .tv-form--grid { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
 .tv-form--grid > .tv-msg, .tv-form--grid > .tv-form__actions { grid-column: 1 / -1; }
 .tv-form__actions { display: flex; justify-content: flex-end; gap: 8px; }
 
-.tv-crumb { justify-self: start; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px 0 4px; border: 0; border-radius: var(--tv-radius-md); background: transparent; color: var(--tv-text-2); font: 500 14px/20px var(--tv-font); cursor: pointer; box-shadow: none !important; }
-.tv-crumb:hover { background: var(--tv-subtle); color: var(--tv-text); }
 .tv-bar-detail__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
 .tv-bar-detail__head h2, .tv-bar-detail__head p { margin: 0; }
 .tv-bar-detail__grid { display: grid; grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); gap: var(--tv-space-4); align-items: start; }
@@ -61,6 +52,5 @@
   .tv-chips > * { flex: none; }
   .tv-bar-detail__grid, .tv-today__grid { grid-template-columns: minmax(0, 1fr); }
   .tv-today__stats { gap: var(--tv-space-3); }
-  .tv-crumb { height: 44px; }
 }
 .tv-shell .tv-barrow { border: 0; border-radius: 0; box-shadow: none; margin: 0; width: 100%; }

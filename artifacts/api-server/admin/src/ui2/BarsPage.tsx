@@ -2,9 +2,9 @@
    reading with the stepper, its history and details. The old tools (import, partners, audit log) stay
    one click away under "Import and advanced tools". */
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { ArrowLeft, Plus, Search, Thermometer } from "lucide-react";
+import { Plus, Search, Thermometer } from "lucide-react";
 import { api } from "../api";
-import { Badge, BarRow, Button, Card, Chip, DataTable, EmptyState, Field, Segmented, Stepper, TempPill, tempWord, type Column } from "./index";
+import { BackLink, Badge, BarRow, Button, LoadingRows, Message, Card, Chip, DataTable, EmptyState, Field, Segmented, Stepper, TempPill, tempWord, type Column } from "./index";
 import { barF, errorText, fullDate, needsRecheck, newReading, toF, useBars, usePhone, when, type Bar, type Reading } from "./coldbeer-data";
 import "./bars.css";
 
@@ -32,8 +32,8 @@ export function BarsPage({ onAdvanced }: { onAdvanced: () => void }) {
   useEffect(() => () => { if (barParam()) setBarParam(null, false); }, []);
   const go = (id: string | null) => { setBarParam(id); setOpen(id); window.scrollTo({ top: 0 }); };
 
-  if (error && !bars) return <div className="tv-msg tv-msg--error" role="alert">{error} <Button size="sm" onClick={reload}>Try again</Button></div>;
-  if (!bars) return <div className="tv-bars-skel" aria-label="Loading bars"><span /><span /><span /></div>;
+  if (error && !bars) return <Message>{error} <Button size="sm" onClick={reload}>Try again</Button></Message>;
+  if (!bars) return <LoadingRows label="Loading bars" />;
   const bar = open ? bars.find((b) => b.id === open) : undefined;
   if (open && bar) return <BarDetail bar={bar} onBack={() => go(null)} onChanged={reload} />;
   return <BarsList bars={bars} onOpen={go} onAdded={async (id) => { await reload(); go(id); }} onAdvanced={onAdvanced} />;
@@ -116,7 +116,7 @@ function AddBar({ onCancel, onAdded }: { onCancel: () => void; onAdded: (id: str
       <Field label="Bar name" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} help="As customers know it." autoFocus maxLength={200} />
       <Field label="City" value={v.city} onChange={(e) => setV({ ...v, city: e.target.value })} maxLength={120} />
       <Field label="Street address" value={v.address} onChange={(e) => setV({ ...v, address: e.target.value })} help="Optional. Helps customers find it." maxLength={500} />
-      {error && <p className="tv-msg tv-msg--error" role="alert">{error}</p>}
+      {error && <Message>{error}</Message>}
       <div className="tv-form__actions"><Button variant="ghost" size="sm" onClick={onCancel}>Cancel</Button><Button variant="primary" size="sm" type="submit" disabled={busy}>{busy ? "Adding…" : "Add bar"}</Button></div>
     </form>
   </Card>;
@@ -142,7 +142,7 @@ function BarDetail({ bar, onBack, onChanged }: { bar: Bar; onBack: () => void; o
   };
 
   return <div className="tv-bar-detail">
-    <button type="button" className="tv-crumb" onClick={onBack}><ArrowLeft size={16} aria-hidden />All bars</button>
+    <BackLink label="All bars" onClick={onBack} />
     <div className="tv-bar-detail__head">
       <div><h2 className="tv-heading">{bar.name}</h2><p className="tv-body-sm tv-muted">{[bar.city, bar.address].filter(Boolean).join(" · ") || "No address yet"}</p></div>
       <span className="tv-badges">{verificationBadge(bar.verification)}{bar.partner && <Badge tone="brand">Partner</Badge>}</span>
@@ -154,12 +154,12 @@ function BarDetail({ bar, onBack, onChanged }: { bar: Bar; onBack: () => void; o
           <Stepper value={temp} onChange={setTemp} />
           <div className="tv-log__verdict"><Badge tone={temp <= 35 ? "info" : "warning"}>{tempWord(temp)}</Badge></div>
           <Button variant="primary" size="lg" block onClick={save} disabled={busy}>{busy ? "Saving…" : `Save ${temp}°`}</Button>
-          {msg && <p className={`tv-msg ${msg.ok ? "tv-msg--ok" : "tv-msg--error"}`} role="status">{msg.text}</p>}
+          {msg && <Message tone={msg.ok ? "ok" : "error"}>{msg.text}</Message>}
         </div>
       </Card>
       <Card title="Reading history" action={history && <span className="tv-meta tv-faint">{history.length} {history.length === 1 ? "reading" : "readings"}</span>}>
-        {historyError ? <p className="tv-msg tv-msg--error tv-pad" role="alert">{historyError}</p>
-          : !history ? <div className="tv-bars-skel tv-pad"><span /><span /></div>
+        {historyError ? <div className="tv-pad"><Message>{historyError}</Message></div>
+          : !history ? <div className="tv-pad"><LoadingRows label="Loading readings" rows={2} /></div>
           : history.length === 0 ? <EmptyState title="No readings yet" body="Log the first one and it shows in the app within a minute." />
           : <ul className="tv-history">{history.map((r) => { const f = toF(r.temperature, r.unit); return <li key={r.id}><TempPill size="sm" value={f} /><span><span className="tv-label">{fullDate(r.measured_at)}</span><span className="tv-meta tv-faint">{r.source}</span></span></li>; })}</ul>}
       </Card>
@@ -190,7 +190,7 @@ function BarDetails({ bar, onSaved }: { bar: Bar; onSaved: () => Promise<unknown
       <Field label="City" value={v.city} onChange={(e) => setV({ ...v, city: e.target.value })} maxLength={120} />
       <Field label="Street address" value={v.address} onChange={(e) => setV({ ...v, address: e.target.value })} maxLength={500} />
       <div className="tv-field"><span className="tv-field__label">Verification</span><Segmented label="Verification" value={v.verification} onChange={(verification) => setV({ ...v, verification })} options={[{ value: "unverified", label: "Unverified" }, { value: "verified", label: "Verified" }, { value: "disputed", label: "Disputed" }]} /></div>
-      {msg && <p className={`tv-msg ${msg.ok ? "tv-msg--ok" : "tv-msg--error"}`} role="status">{msg.text}</p>}
+      {msg && <Message tone={msg.ok ? "ok" : "error"}>{msg.text}</Message>}
       <div className="tv-form__actions"><Button variant="primary" size="sm" type="submit" disabled={busy || !dirty}>{busy ? "Saving…" : "Save details"}</Button></div>
     </form>
   </Card>;

@@ -1,7 +1,7 @@
 /* Tenvo Service UI v2 — components. Each maps to a component in the Figma file
    "Tenvo — Dashboard Overhaul" (page 04 Components). Wrap a screen in <TvRoot> to use them. */
 import { useId, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
-import { ChevronRight, Minus, Plus, Search, Video, HelpCircle, Bell } from "lucide-react";
+import { ArrowLeft, ChevronRight, Minus, Plus, Search, Video, HelpCircle, Bell } from "lucide-react";
 import "./tokens.css";
 import "./ui2.css";
 
@@ -173,4 +173,25 @@ export function TopBar({ initials, onSearch, placeholder = "Search bars, members
 /** The business's own mark (its colour), shown in the workspace switcher only. */
 export function BusinessMark({ initials, color }: { initials: string; color?: string }) {
   return <span className="tv-mark" style={color ? { background: color } : undefined}>{initials}</span>;
+}
+
+/* Shared page pieces. Both v2 page sets (Today/Bars/Members/Content and the settings, club and money
+   pages) use these, so build new ones here instead of per page. */
+
+/** The text to show for a failed request. */
+export const errorText = (e: unknown) => (e as { message?: string } | null)?.message || "Something went wrong. Try again.";
+
+/** Inline result of an action: an error says how to fix it; success says what happened. */
+export function Message({ tone = "error", children }: { tone?: "error" | "ok"; children: ReactNode }) {
+  return <p className={cx("tv-msg", `tv-msg--${tone}`)} role={tone === "error" ? "alert" : "status"}>{children}</p>;
+}
+
+/** Back to the list a detail page came from. */
+export function BackLink({ label, onClick }: { label: string; onClick: () => void }) {
+  return <button type="button" className="tv-back" onClick={onClick}><ArrowLeft size={16} aria-hidden />{label}</button>;
+}
+
+/** Placeholder rows while a page loads. */
+export function LoadingRows({ label, rows = 3 }: { label: string; rows?: number }) {
+  return <div className="tv-skel" role="status" aria-label={label}>{Array.from({ length: rows }, (_, i) => <span key={i} />)}</div>;
 }

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Thermometer } from "lucide-react";
 import { api } from "../api";
-import { BarRow, Button, Card, EmptyState, StatTile } from "./index";
+import { BarRow, Button, Card, EmptyState, LoadingRows, Message, StatTile } from "./index";
 import { barF, needsRecheck, RECHECK_DAYS, useBars, usePhone, when } from "./coldbeer-data";
 import "./bars.css";
 
@@ -24,8 +24,8 @@ export function ColdBeerToday({ onOpenBar, onBars }: { onOpenBar: (id: string) =
     return { read, cold, coldest, recent, recheck, week };
   }, [bars]);
 
-  if (error && !bars) return <div className="tv-msg tv-msg--error" role="alert">{error} <Button size="sm" onClick={reload}>Try again</Button></div>;
-  if (!bars || !stats) return <div className="tv-bars-skel" aria-label="Loading"><span /><span /><span /></div>;
+  if (error && !bars) return <Message>{error} <Button size="sm" onClick={reload}>Try again</Button></Message>;
+  if (!bars || !stats) return <LoadingRows label="Loading today" />;
   if (bars.length === 0) return <Card><EmptyState icon={<Thermometer size={24} aria-hidden />} title="No bars yet" body="Add your first bar and log a reading. It shows in the app within a minute." action={<Button variant="primary" size="sm" onClick={onBars}>Go to Bars</Button>} /></Card>;
 
   const row = (b: (typeof bars)[number]) => <BarRow key={b.id} name={b.name} detail={b.city || undefined} when={when(b.measured_at)} temperature={barF(b)} onClick={() => onOpenBar(b.id)} />;
