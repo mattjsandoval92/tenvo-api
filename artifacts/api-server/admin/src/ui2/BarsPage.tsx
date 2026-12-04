@@ -5,10 +5,10 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Plus, Search, Thermometer } from "lucide-react";
 import { api } from "../api";
 import { BackLink, Badge, BarRow, Button, LoadingRows, Message, Card, Chip, DataTable, EmptyState, Field, Segmented, Stepper, TempPill, tempWord, type Column } from "./index";
-import { barF, errorText, fullDate, needsRecheck, newReading, toF, useBars, usePhone, when, type Bar, type Reading } from "./coldbeer-data";
+import { barF, errorText, fullDate, newReading, stale, toF, undated, useBars, usePhone, when, type Bar, type Reading } from "./coldbeer-data";
 import "./bars.css";
 
-type Filter = "all" | "cold" | "warm" | "recheck" | "unverified";
+type Filter = "all" | "cold" | "warm" | "undated" | "stale" | "unverified";
 type Sort = "coldest" | "name" | "recent";
 const PAGE = 50;
 
@@ -52,14 +52,15 @@ function BarsList({ bars, onOpen, onAdded, onAdvanced }: { bars: Bar[]; onOpen: 
     all: bars.length,
     cold: bars.filter((b) => (barF(b) ?? 99) <= 35).length,
     warm: bars.filter((b) => (barF(b) ?? -99) > 35).length,
-    recheck: bars.filter(needsRecheck).length,
+    undated: bars.filter(undated).length,
+    stale: bars.filter(stale).length,
     unverified: bars.filter((b) => b.verification !== "verified").length,
   }), [bars]);
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     return bars
       .filter((b) => !q || b.name.toLowerCase().includes(q) || b.city.toLowerCase().includes(q))
-      .filter((b) => filter === "all" || (filter === "cold" ? (barF(b) ?? 99) <= 35 : filter === "warm" ? (barF(b) ?? -99) > 35 : filter === "recheck" ? needsRecheck(b) : b.verification !== "verified"))
+      .filter((b) => filter === "all" || (filter === "cold" ? (barF(b) ?? 99) <= 35 : filter === "warm" ? (barF(b) ?? -99) > 35 : filter === "undated" ? undated(b) : filter === "stale" ? stale(b) : b.verification !== "verified"))
       .sort((a, b) => sort === "name" ? a.name.localeCompare(b.name)
         : sort === "recent" ? (b.measured_at ? Date.parse(b.measured_at) : 0) - (a.measured_at ? Date.parse(a.measured_at) : 0)
         : (barF(a) ?? 999) - (barF(b) ?? 999) || a.name.localeCompare(b.name));
@@ -69,10 +70,10 @@ function BarsList({ bars, onOpen, onAdded, onAdvanced }: { bars: Bar[]; onOpen: 
     { key: "reading", label: "Reading", width: 96, render: (b) => <TempPill size="sm" value={barF(b)} /> },
     { key: "bar", label: "Bar", primary: true, render: (b) => b.name },
     { key: "city", label: "City", width: "20%", render: (b) => b.city || "—" },
-    { key: "when", label: "Last reading", width: 140, render: (b) => <span className={!b.measured_at ? "tv-faint" : needsRecheck(b) ? "tv-warn-text" : undefined}>{when(b.measured_at)}</span> },
+    { key: "when", label: "Last reading", width: 140, render: (b) => <span className={undated(b) ? "tv-faint" : stale(b) ? "tv-warn-text" : undefined}>{when(b.measured_at, b.source)}</span> },
     { key: "status", label: "Status", width: 150, render: (b) => <span className="tv-badges">{verificationBadge(b.verification)}{b.partner && <Badge tone="brand">Partner</Badge>}</span> },
   ];
-  const chips: Array<[Filter, string]> = [["all", "All"], ["cold", "35° and under"], ["warm", "Warmer"], ["recheck", "Needs a recheck"], ["unverified", "Not verified"]];
+  const chips: Array<[Filter, string]> = [["all", "All"], ["cold", "35° and under"], ["warm", "Warmer"], ["undated", "No date yet"], ["stale", "Over 60 days"], ["unverified", "Not verified"]];
 
   return <div className="tv-bars">
     <div className="tv-bars__toolbar">
@@ -90,7 +91,7 @@ function BarsList({ bars, onOpen, onAdded, onAdvanced }: { bars: Bar[]; onOpen: 
       {shown.length === 0
         ? <EmptyState icon={<Thermometer size={24} aria-hidden />} title={query ? "No bars match" : "Nothing here"} body={query ? `Nothing matches “${query}”. Check the spelling or clear the search.` : "No bars fit this filter right now."} action={<Button size="sm" onClick={() => { setQuery(""); setFilter("all"); }}>Show all bars</Button>} />
         : phone
-          ? <div className="tv-barlist">{shown.slice(0, limit).map((b) => <BarRow key={b.id} name={b.name} detail={b.city || undefined} when={when(b.measured_at)} temperature={barF(b)} onClick={() => onOpen(b.id)} />)}</div>
+          ? <div className="tv-barlist">{shown.slice(0, limit).map((b) => <BarRow key={b.id} name={b.name} detail={b.city || undefined} when={when(b.measured_at, b.source)} temperature={barF(b)} onClick={() => onOpen(b.id)} />)}</div>
           : <DataTable columns={columns} rows={shown.slice(0, limit)} rowKey={(b) => b.id} onRowClick={(b) => onOpen(b.id)} />}
       {shown.length > 0 && <div className="tv-table-foot"><span>{Math.min(limit, shown.length)} of {shown.length} bars</span>{limit < shown.length && <Button size="sm" onClick={() => setLimit((l) => l + PAGE)}>Show more</Button>}</div>}
     </Card>
@@ -150,7 +151,7 @@ function BarDetail({ bar, onBack, onChanged }: { bar: Bar; onBack: () => void; o
     <div className="tv-bar-detail__grid">
       <Card title="Log a reading" className="tv-log">
         <div className="tv-log__body">
-          <p className="tv-body-sm tv-muted">{last === null ? "No reading yet. Start from 34° and adjust." : `Last reading ${last}° · ${when(bar.measured_at)}. One tap is one degree.`}</p>
+          <p className="tv-body-sm tv-muted">{last === null ? "No reading yet. Start from 34° and adjust." : `Last reading ${last}° · ${undated(bar) ? `${when(bar.measured_at, bar.source).replace(/^Imported/, "imported")}, date measured unknown` : when(bar.measured_at)}. One tap is one degree.`}</p>
           <Stepper value={temp} onChange={setTemp} />
           <div className="tv-log__verdict"><Badge tone={temp <= 35 ? "info" : "warning"}>{tempWord(temp)}</Badge></div>
           <Button variant="primary" size="lg" block onClick={save} disabled={busy}>{busy ? "Saving…" : `Save ${temp}°`}</Button>
@@ -161,7 +162,7 @@ function BarDetail({ bar, onBack, onChanged }: { bar: Bar; onBack: () => void; o
         {historyError ? <div className="tv-pad"><Message>{historyError}</Message></div>
           : !history ? <div className="tv-pad"><LoadingRows label="Loading readings" rows={2} /></div>
           : history.length === 0 ? <EmptyState title="No readings yet" body="Log the first one and it shows in the app within a minute." />
-          : <ul className="tv-history">{history.map((r) => { const f = toF(r.temperature, r.unit); return <li key={r.id}><TempPill size="sm" value={f} /><span><span className="tv-label">{fullDate(r.measured_at)}</span><span className="tv-meta tv-faint">{r.source}</span></span></li>; })}</ul>}
+          : <ul className="tv-history">{history.map((r) => { const f = toF(r.temperature, r.unit); return <li key={r.id}><TempPill size="sm" value={f} /><span><span className="tv-label">{fullDate(r.measured_at, r.source)}</span><span className="tv-meta tv-faint">{r.source}</span></span></li>; })}</ul>}
       </Card>
     </div>
     <BarDetails bar={bar} onSaved={onChanged} />
