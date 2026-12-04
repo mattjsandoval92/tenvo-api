@@ -193,6 +193,30 @@ describe("Phase 4 tenant isolation and report performance", () => {
     expect(await bcrypt.compare(nextPin, hashes.pin_hash)).toBe(true);
   });
 
+  it("signs a staff member out everywhere when an owner resets their password", async () => {
+    const email = `reset-signout-${suffix}@example.test`;
+    const created = await db.execute(sql`
+      INSERT INTO staff_users (tenant_id, email, password_hash, name, role, active)
+      VALUES (${tenantA}, ${email}, ${await bcrypt.hash(password, 10)}, 'Phase 4 reset target', 'staff', true)
+      RETURNING id
+    `);
+    const targetId = rows<{ id: string }>(created)[0]!.id;
+    const target = request.agent(app);
+    await target.post("/api/staff/login").send({ email, password }).expect(200);
+    await target.get("/api/staff/me").expect(200);
+
+    const nextPassword = `reset-${suffix}-new`;
+    await agent.post(`/api/admin/staff/${targetId}/reset-password`).send({ password: nextPassword }).expect(204);
+
+    // Their existing session ends; the owner who reset it stays signed in.
+    const ended = await target.get("/api/staff/me").expect(401);
+    expect(ended.body.error).toBe("STAFF_SESSION_INVALID");
+    await agent.get("/api/staff/me").expect(200);
+    // The old password no longer works and the new one does.
+    await request(app).post("/api/staff/login").send({ email, password }).expect(401);
+    await request(app).post("/api/staff/login").send({ email, password: nextPassword }).expect(200);
+  });
+
   it("does not let dashboard staff issue memberships", async () => {
     const before = await db.execute(sql`
       SELECT count(*)::int AS count

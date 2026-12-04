@@ -546,15 +546,19 @@ router.post("/admin/staff/:id/reset-pin", requireStaff("owner"), async (req: Ten
 router.post("/admin/staff/:id/reset-password", requireStaff("owner"), async (req: TenantRequest, res): Promise<void> => {
   const parsed = z.object({ password: z.string().min(12).max(200) }).safeParse(req.body);
   if (!parsed.success) return invalid(res, parsed.error.flatten());
+  // A new password ends every session signed in with the old one (requireStaff compares versions).
   const [staff] = await db.update(staffUsers).set({
     passwordHash: await bcrypt.hash(parsed.data.password, 12),
+    passwordVersion: sql`${staffUsers.passwordVersion} + 1`,
   }).where(
     and(eq(staffUsers.id, idParam(req.params.id)), eq(staffUsers.tenantId, req.tenantId!)),
-  ).returning({ id: staffUsers.id });
+  ).returning({ id: staffUsers.id, passwordVersion: staffUsers.passwordVersion });
   if (!staff) {
     res.status(404).json({ error: "STAFF_NOT_FOUND", message: "Staff user not found." });
     return;
   }
+  // Someone resetting their own password stays signed in on this device.
+  if (staff.id === req.session.staffUserId) req.session.staffPasswordVersion = staff.passwordVersion;
   res.status(204).end();
 });
 
