@@ -1,0 +1,47 @@
+/* Sign-in, reset and invite screens: Motion backdrop (AuthBackdrop.tsx) behind a white v2 card.
+   The card re-declares the old theme variables so it reads the same in light and dark mode. */
+.tv-auth { position: relative; min-height: 100dvh; isolation: isolate; overflow: hidden; background: #0b0e1c; }
+.tv-auth .login-shell { position: relative; background: transparent; padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom)); }
+
+.tv-auth__bg { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none;
+  background: radial-gradient(120% 90% at 50% -10%, #1a1f45 0%, #0e1120 55%, #090b16 100%); }
+.tv-auth__glow { position: absolute; border-radius: 50%; opacity: .72; mix-blend-mode: screen; will-change: transform; }
+.tv-auth__dots { position: absolute; inset: 0;
+  background-image: radial-gradient(rgb(255 255 255 / .55) 1px, transparent 1.4px); background-size: 24px 24px;
+  opacity: .08; -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 45%, #000, transparent); mask-image: radial-gradient(ellipse 80% 70% at 50% 45%, #000, transparent); }
+.tv-auth__dots--lit { opacity: .55; background-image: radial-gradient(rgb(196 192 255 / .9) 1.1px, transparent 1.6px); }
+.tv-auth__vignette { position: absolute; inset: 0; background: radial-gradient(130% 100% at 50% 50%, transparent 55%, rgb(5 6 14 / .7) 100%); }
+
+.tv-auth .login-card {
+  --background: #ffffff; --foreground: #191d2e; --card: #ffffff; --secondary: #f6f8fa; --tertiary: #eef1f5;
+  --muted: #687385; --border: #e3e8ee; --primary: #4e46dc; --primary-hover: #3f37c4; --accent-soft: #f2f2ff;
+  --destructive: #c0362c; --success: #0e7c4a;
+  width: min(100%, 400px); padding: 36px 32px 32px; color: var(--foreground);
+  font-family: Geist, Inter, ui-sans-serif, system-ui, sans-serif;
+  background: #fff; border: 1px solid rgb(255 255 255 / .7); border-radius: 16px;
+  box-shadow: 0 1px 0 rgb(255 255 255 / .5) inset, 0 2px 6px rgb(5 8 30 / .18), 0 32px 80px -12px rgb(5 8 30 / .55);
+}
+@supports (backdrop-filter: blur(1px)) { .tv-auth .login-card { background: rgb(255 255 255 / .975); backdrop-filter: blur(16px) saturate(1.4); } }
+.tv-auth .login-card .wordmark { font-size: 18px; letter-spacing: .14em; color: var(--foreground); }
+.tv-auth .login-card .wordmark sup { font-size: 9px; color: var(--muted); }
+.tv-auth .login-card .eyebrow { margin-top: 32px; color: var(--primary); letter-spacing: .12em; }
+.tv-auth .login-card h1 { font-size: 28px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; margin: 0 0 6px; }
+.tv-auth .login-card .muted { font-size: 14px; line-height: 1.5; }
+.tv-auth .login-card form { gap: 14px; margin-top: 24px; }
+.tv-auth .login-card label { font-size: 13px; font-weight: 500; color: var(--foreground); }
+.tv-auth .login-card input { height: 44px; border-radius: 8px; border-color: var(--border); background: #fff; transition: border-color .15s, box-shadow .15s; }
+.tv-auth .login-card input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px rgb(78 70 220 / .18); }
+.tv-auth .login-card button.primary { height: 44px; border-radius: 8px; font-weight: 600; box-shadow: 0 1px 2px rgb(30 25 120 / .3), 0 0 0 1px rgb(255 255 255 / .12) inset; transition: background .15s, transform .15s; }
+.tv-auth .login-card button.primary:active { transform: translateY(1px); }
+.tv-auth .login-card button:not(.primary):not(.text-button):not(.back-button):not(.password-toggle) { border-radius: 8px; }
+.tv-auth .login-card .text-button { color: var(--primary); }
+
+.tv-auth__policy { margin-top: 20px; padding-top: 4px; border-top: 1px solid var(--border); }
+.tv-auth__policy nav { margin-top: 4px !important; gap: 0 18px !important; }
+.tv-auth__policy a { min-height: 40px !important; font-size: 12px; color: var(--muted) !important; text-decoration: none; }
+.tv-auth__policy a:hover { color: var(--foreground) !important; text-decoration: underline; }
+
+@media (max-width: 599px) {
+  .tv-auth .login-card { padding: 28px 22px 24px; border-radius: 14px; }
+  .tv-auth .login-card h1 { font-size: 24px; }
+}
