@@ -3,6 +3,7 @@ import {ensureMemberReviewLogins} from './server/member-review-auth';
 import { ensureMemberDeletion } from "./server/member-lifecycle";
 import { startAccountDeletionWorker } from "./server/member-deletion";
 import {ensurePush,checkPushReceipts} from "./routes/push";
+import { ensureShopify } from "./server/shopify-connection";
 import {ensureLaunchFeatures} from "./routes/launch-features";
 import {ensureStaffVisits} from "./routes/staff-activity";
 import { ensureSignupPreferences } from "./routes/signup";
@@ -40,6 +41,7 @@ async function start(): Promise<void> {
   void synchronizeInstagramConnections();
   setInterval(synchronizeInstagramConnections, 60 * 60 * 1000).unref();
  await ensurePush();
+ await ensureShopify();
  void checkPushReceipts();
  setInterval(checkPushReceipts,60000).unref();
  await ensureLaunchFeatures();

@@ -20,6 +20,7 @@ import { baseUrls } from "./config/base-urls";
 import { pool } from "@workspace/db";
 import { stripeWebhookHandler } from "./routes/stripe-webhook";
 import squareWebhooksRouter from "./routes/square-webhooks";
+import { shopifyWebhookHandler } from "./routes/shopify";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -193,6 +194,8 @@ app.use(
 );
 // Must precede JSON parsing: Shift4 signs the exact request bytes.
 app.use("/api/integrations/shift4", shift4Router);
+// Shopify signs the raw body of every webhook (app/uninstalled and the privacy topics).
+app.post("/api/shopify/webhooks", express.raw({ type: "application/json", limit: "256kb" }), shopifyWebhookHandler);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
