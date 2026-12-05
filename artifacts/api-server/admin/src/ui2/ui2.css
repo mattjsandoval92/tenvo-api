@@ -156,3 +156,11 @@ textarea.tv-field__control { padding: var(--tv-space-3) var(--tv-space-4); min-h
 @media (prefers-reduced-motion: reduce) { .tv-skel span { animation: none; } }
 @media (max-width: 899px) { .tv-back { height: 44px; } }
 .tv-select { appearance: auto; }
+/* UploadButton */
+.tv-upload { display: grid; gap: var(--tv-space-2); justify-items: start; }
+.tv-upload__input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.tv-upload label.tv-btn { cursor: pointer; }
+.tv-upload__input:focus-visible + label { outline: 2px solid var(--tv-focus); outline-offset: 2px; }
+.tv-upload--disabled { opacity: .55; cursor: default !important; pointer-events: none; }
+.tv-upload__bar { display: block; width: 220px; max-width: 100%; height: 4px; border-radius: 999px; background: var(--tv-subtle); overflow: hidden; }
+.tv-upload__bar i { display: block; height: 100%; background: var(--tv-primary); transition: width .2s; }

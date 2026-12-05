@@ -1,7 +1,7 @@
 /* Tenvo Service UI v2 — components. Each maps to a component in the Figma file
    "Tenvo — Dashboard Overhaul" (page 04 Components). Wrap a screen in <TvRoot> to use them. */
-import { useId, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
-import { ArrowLeft, ChevronRight, Minus, Plus, Search, Video, HelpCircle, Bell } from "lucide-react";
+import { useId, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { ArrowLeft, ChevronRight, Upload, Minus, Plus, Search, Video, HelpCircle, Bell } from "lucide-react";
 import "./tokens.css";
 import "./ui2.css";
 
@@ -199,4 +199,46 @@ export function LoadingRows({ label, rows = 3 }: { label: string; rows?: number 
 /** Native select in the Field style: label above, 48 px box, optional helper below. */
 export function Select({ label, help, children, className, ...rest }: { label: string; help?: string; children: ReactNode } & SelectHTMLAttributes<HTMLSelectElement>) {
   return <label className="tv-field"><span className="tv-field__label">{label}</span><select className={cx("tv-field__control", "tv-select", className)} {...rest}>{children}</select>{help && <span className="tv-field__help">{help}</span>}</label>;
+}
+
+/** What POST /api/admin/media returns. `url` is absolute https and can be saved or sent to apps as-is. */
+export type MediaUpload = { url: string; kind: "image" | "video"; contentType: string; bytes: number; width?: number; height?: number; durationSeconds?: number };
+const ACCEPT: Record<string, string> = {
+  image: "image/jpeg,image/png,image/webp",
+  video: "video/mp4,video/quicktime",
+  "image,video": "image/jpeg,image/png,image/webp,video/mp4,video/quicktime",
+};
+/** Pick a photo or video, upload it with progress, and hand back the stored file. Replaces pasted links. */
+export function UploadButton({ accept, label, onUploaded, disabled, variant = "secondary" }: {
+  accept: "image" | "video" | "image,video"; label: string; onUploaded: (media: MediaUpload) => void; disabled?: boolean; variant?: ButtonVariant;
+}) {
+  const inputId = useId();
+  const [progress, setProgress] = useState<number | null>(null);
+  const [error, setError] = useState("");
+  function send(file: File) {
+    setError(""); setProgress(0);
+    const body = new FormData(); body.append("file", file);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/admin/media");
+    xhr.withCredentials = true;
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) setProgress(Math.round((e.loaded / e.total) * 100)); };
+    xhr.onload = () => {
+      setProgress(null);
+      let data: any = {}; try { data = JSON.parse(xhr.responseText || "{}"); } catch { /* not JSON */ }
+      if (xhr.status >= 200 && xhr.status < 300 && data.url) onUploaded(data as MediaUpload);
+      else setError(data.message || (xhr.status === 413 ? "That file is too big." : "The upload didn't finish. Try again."));
+    };
+    xhr.onerror = () => { setProgress(null); setError("The upload didn't finish. Check your connection and try again."); };
+    xhr.send(body);
+  }
+  const busy = progress !== null;
+  return <div className="tv-upload">
+    <input id={inputId} className="tv-upload__input" type="file" accept={ACCEPT[accept]} disabled={disabled || busy}
+      onChange={(e) => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ""; if (f) send(f); }} />
+    <label htmlFor={inputId} className={cx("tv-btn", `tv-btn--${variant}`, "tv-btn--md", (disabled || busy) && "tv-upload--disabled")} aria-disabled={disabled || busy}>
+      <Upload size={16} aria-hidden />{busy ? `Uploading ${progress}%` : label}
+    </label>
+    {busy && <span className="tv-upload__bar" role="progressbar" aria-valuenow={progress ?? 0} aria-valuemin={0} aria-valuemax={100} aria-label="Upload progress"><i style={{ width: `${progress}%` }} /></span>}
+    {error && <Message>{error}</Message>}
+  </div>;
 }

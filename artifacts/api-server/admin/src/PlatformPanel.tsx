@@ -9,7 +9,8 @@ import "./ui2/pages.css";
 import "./ClientPage.css";
 
 export function PlatformPanel({ onSelect, openClientId, onOpenClient }: {
-  onSelect: () => Promise<void>;
+  /** Called after switching into a workspace; `page` opens a specific page (default Today). */
+  onSelect: (page?: "brand") => Promise<void>;
   /** The client page to show, or null for the list. Kept by the shell so "Exit owner view" can return here. */
   openClientId: string | null;
   onOpenClient: (id: string | null) => void;
@@ -18,9 +19,9 @@ export function PlatformPanel({ onSelect, openClientId, onOpenClient }: {
   const [adding, setAdding] = useState(false), [name, setName] = useState(""), [slug, setSlug] = useState("");
   async function refresh() { const data = await api<{ tenants: Client[] }>("/api/platform/tenants"); setClients(data.tenants); }
   useEffect(() => { refresh().catch((e) => setError(errorText(e))); }, []);
-  async function enter(id: string, viewAs?: "owner") {
+  async function enter(id: string, viewAs?: "owner", page?: "brand") {
     await api("/api/staff/switch-tenant", { method: "POST", body: JSON.stringify(viewAs ? { tenantId: id, viewAs } : { tenantId: id }) });
-    await onSelect();
+    await onSelect(page);
   }
   async function create(e: FormEvent) {
     e.preventDefault(); setBusy(true); setError(""); setOk("");

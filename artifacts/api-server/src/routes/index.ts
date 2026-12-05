@@ -13,6 +13,7 @@ import stripeBillingRouter from "./stripe-billing";
 import adminContentRouter from "./admin-content";
 import adminOperationsRouter from "./admin-operations";
 import adminBrandRouter from "./admin-brand";
+import adminMediaRouter from "./admin-media";
 import clubRouter from "./club";
 
 import overviewRouter from "./admin-overview";
@@ -56,6 +57,8 @@ router.use(adminSocialsRouter);
 router.use(stripeBillingRouter);
 router.use(adminContentRouter);
 router.use(adminOperationsRouter);
+// Before the brand router: its /assets/* handler 404s anything that is not a brand asset.
+router.use(adminMediaRouter);
 router.use(adminBrandRouter);
 
 export default router;

@@ -38,15 +38,22 @@ describe("Phase 0f brand manager gate", () => {
       RETURNING id
     `);
     tenantId = (tenant.rows[0] as { id: string }).id;
+    // App design is set by Tenvo: a platform administrator edits it inside the business's workspace.
     await db.execute(sql`
       INSERT INTO staff_users (tenant_id, email, password_hash, name, role, active)
-      VALUES (${tenantId}, ${`owner-${suffix}@example.test`}, ${passwordHash}, 'Brand owner', 'owner', true)
+      VALUES (${tenantId}, ${`owner-${suffix}@example.test`}, ${passwordHash}, 'Brand owner', 'owner', true),
+             (NULL, ${`admin-${suffix}@example.test`}, ${passwordHash}, 'Brand admin', 'platform_admin', true)
     `);
+    const owner = request.agent(app);
+    await owner.post("/api/staff/login").send({ email: `owner-${suffix}@example.test`, password }).expect(200);
+    await owner.patch("/api/admin/tenant/preview").send(passingTheme).expect(403);
+    await owner.post("/api/admin/tenant/publish").send({}).expect(403);
     agent = request.agent(app);
     await agent.post("/api/staff/login").send({
-      email: `owner-${suffix}@example.test`,
+      email: `admin-${suffix}@example.test`,
       password,
     }).expect(200);
+    await agent.post("/api/staff/switch-tenant").send({ tenantId }).expect(204);
   });
 
   afterAll(async () => {
