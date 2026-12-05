@@ -1,3 +1,4 @@
+import { marketingFor } from "./member-preferences";
 import { Router, type IRouter, type Response } from "express";
 import bcrypt from "bcryptjs";
 import { and, asc, eq, ilike, inArray, or, sql } from "drizzle-orm";
@@ -153,7 +154,8 @@ router.get("/admin/members", requireStaff("manager"), async (req: TenantRequest,
     : eq(members.tenantId, req.tenantId!);
   const rows = await db.select().from(members).where(where).orderBy(asc(members.name)).limit(100);
   // App sign-ups give a contact email; show it where a sign-in email is absent.
-  res.json({ members: rows.map((m) => ({ ...m, email: m.email ?? m.contactEmail })) });
+  const marketing = await marketingFor(req.tenantId!, rows.map((m) => m.id));
+  res.json({ members: rows.map((m) => ({ ...m, email: m.email ?? m.contactEmail, marketing: marketing.get(m.id) ?? { zip: null, emailOptIn: false, smsOptIn: false } })) });
 });
 
 router.get("/admin/members/:id", requireStaff("manager"), async (req: TenantRequest, res): Promise<void> => {

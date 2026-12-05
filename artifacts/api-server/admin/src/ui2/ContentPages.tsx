@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Bell, CalendarDays, Megaphone, Plus } from "lucide-react";
 import { api } from "../api";
-import { BackLink, Badge, Button, Card, Chip, EmptyState, Field, LoadingRows, Message, Segmented, TextArea, UploadButton, errorText } from "./index";
+import { BackLink, Badge, Button, Card, Chip, EmptyState, Field, LoadingRows, Message, Segmented, Select, TextArea, UploadButton, errorText } from "./index";
 import "./content.css";
 
 /* ---------------- Updates ---------------- */
@@ -62,6 +62,8 @@ export function UpdatesPage({ role }: { role: string }) {
 function UpdateEditor({ post, push, owner, onDone }: { post: Post | null; push: PushInfo | null; owner: boolean; onDone: (notice?: string) => void }) {
   const [v, setV] = useState({ title: post?.title ?? "", body: post?.body ?? "", linkUrl: post?.linkUrl ?? "", imageUrl: post?.imageUrl ?? "" });
   const [notify, setNotify] = useState(false);
+  // Members choose which kinds of notifications they get in the app; this one only goes to people who kept this kind on.
+  const [topic, setTopic] = useState<"updates" | "coldSpots" | "events" | "club">("updates");
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -85,7 +87,7 @@ function UpdateEditor({ post, push, owner, onDone }: { post: Post | null; push: 
       const body = { title: v.title.trim(), body: v.body.trim(), linkUrl: v.linkUrl.trim() || null, imageUrl: v.imageUrl || null };
       if (status === "published" && notify) {
         // Sending a notification also publishes the update (server side), so the link is added after.
-        const sent = await api<{ message?: string; campaign: { status: string; accepted: number } }>("/api/admin/push", { method: "POST", body: JSON.stringify({ id: crypto.randomUUID(), title: body.title, body: body.body, confirm: true }) });
+        const sent = await api<{ message?: string; campaign: { status: string; accepted: number } }>("/api/admin/push", { method: "POST", body: JSON.stringify({ id: crypto.randomUUID(), title: body.title, body: body.body, topic, confirm: true }) });
         if (body.linkUrl || body.imageUrl) {
           const latest = (await api<{ posts: Post[] }>("/api/admin/posts")).posts.find((p) => p.title === body.title && p.status === "published");
           if (latest) await api(`/api/admin/posts/${latest.id}`, { method: "PATCH", body: JSON.stringify({ linkUrl: body.linkUrl, imageUrl: body.imageUrl }) });
@@ -122,9 +124,15 @@ function UpdateEditor({ post, push, owner, onDone }: { post: Post | null; push: 
             <input type="checkbox" className="tv-check__box" checked={notify} disabled={!canNotify} onChange={(e) => { setNotify(e.target.checked); setConfirming(false); }} />
             <span><span className="tv-label"><Bell size={14} aria-hidden /> Also send as a notification</span><span className="tv-meta tv-faint">{recipients > 0 ? `Goes to ${recipients} ${recipients === 1 ? "member" : "members"} with notifications on. Title up to ${NOTIFY_TITLE}, message up to ${NOTIFY_BODY} characters.` : "No members have turned on notifications yet. The update still shows in the app."}</span></span>
           </label>}
+          {notify && <Select label="Notification type" value={topic} onChange={(e) => { setTopic(e.target.value as typeof topic); setConfirming(false); }} help="Members can turn each type off in the app. Only members who kept this type on get the alert; everyone still sees the update.">
+            <option value="updates">Inspector updates</option>
+            <option value="coldSpots">New cold spots</option>
+            <option value="events">Events</option>
+            <option value="club">Cold Beer Club</option>
+          </Select>}
           {error && <Message>{error}</Message>}
           {confirming && <div className="tv-confirm" role="alertdialog" aria-label="Confirm notification">
-            <p className="tv-body-sm">This sends a notification to {recipients} {recipients === 1 ? "phone" : "phones"} now. It can’t be unsent.</p>
+            <p className="tv-body-sm">This sends a notification now to members with notifications on who kept this type on (up to {recipients} {recipients === 1 ? "member" : "members"}). It can’t be unsent.</p>
             <div className="tv-form__actions"><Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>Cancel</Button><Button size="sm" variant="primary" disabled={busy} onClick={() => save("published")}>{busy ? "Sending…" : "Send now"}</Button></div>
           </div>}
           {!confirming && <div className="tv-form__actions tv-form__actions--split">
