@@ -7,7 +7,7 @@ import { BackLink, Badge, Button, Card, DataTable, EmptyState, Field, LoadingRow
 import { usePhone } from "./coldbeer-data";
 import "./content.css";
 
-type Member = { id: string; name: string; email: string | null; phone: string | null; phoneVerifiedAt?: string | null; status: string; memberSince: string | null; createdAt: string };
+type Member = { id: string; name: string; email: string | null; phone: string | null; phoneVerifiedAt?: string | null; status: string; memberSince: string | null; createdAt: string; marketing?: { zip: string | null; emailOptIn: boolean; smsOptIn: boolean } };
 type Profile = {
   member: { id: string; name: string; email: string | null; phone: string | null; status: string; member_since: string | null; created_at: string; lifetime_value_cents: number; visit_count: number; last_seen: string | null; average_days_between_visits: number | null; preferred_location: string | null };
   redemptions: Array<{ id: string; redeemed_at: string; benefit_key: string; quantity: number; source: string | null; note: string | null; location_name: string }>;
@@ -17,7 +17,7 @@ const displayName = (m: { name: string }) => (m.name.trim() ? m.name : "No name 
 const fmtPhone = (p: string | null) => { const d = (p ?? "").replace(/\D/g, "").replace(/^1(?=\d{10}$)/, ""); return d.length === 10 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : p ?? ""; };
 const day = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—");
 
-export function MembersPage({ role, club, benefits }: { role: string; club: boolean; benefits: boolean }) {
+export function MembersPage({ role, club, benefits, marketing = false }: { role: string; club: boolean; benefits: boolean; marketing?: boolean }) {
   const [rows, setRows] = useState<Member[] | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -41,12 +41,19 @@ export function MembersPage({ role, club, benefits }: { role: string; club: bool
     { key: "name", label: "Name", primary: true, render: (m) => <span className={m.name.trim() ? undefined : "tv-faint"}>{displayName(m)}</span> },
     { key: "phone", label: "Phone", width: 170, render: (m) => fmtPhone(m.phone) || <span className="tv-faint">—</span> },
     { key: "email", label: "Email", width: "28%", render: (m) => m.email || <span className="tv-faint">—</span> },
+    ...(marketing ? [
+      { key: "zip", label: "ZIP", width: 80, render: (m: Member) => m.marketing?.zip || <span className="tv-faint">—</span> },
+      { key: "offers", label: "Offers", width: 150, render: (m: Member) => m.marketing?.emailOptIn || m.marketing?.smsOptIn
+        ? <span style={{ display: "inline-flex", gap: 6 }}>{m.marketing.emailOptIn && <Badge tone="success">Email</Badge>}{m.marketing.smsOptIn && <Badge tone="success">Text</Badge>}</span>
+        : <span className="tv-faint">None</span> },
+    ] as Array<Column<Member>> : []),
     { key: "since", label: "Joined", width: 130, render: (m) => day(m.memberSince ?? m.createdAt) },
     { key: "status", label: "Status", width: 110, render: (m) => (m.status === "active" ? <Badge tone="success">Active</Badge> : <Badge>{m.status[0].toUpperCase() + m.status.slice(1)}</Badge>) },
   ];
   return <div className="tv-content">
     <div className="tv-content__bar">
       <label className="tv-search-field"><Search size={16} aria-hidden /><input className="tv-search-field__input" type="search" placeholder="Search name, email or phone" aria-label="Search members" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
+      {marketing && <a className="tv-btn tv-btn--secondary tv-btn--sm" style={{ textDecoration: "none" }} href="/api/admin/marketing/members.csv" download>Export marketing list</a>}
       <span className="tv-meta tv-faint">{rows.length === 100 ? "Showing the first 100. Search to narrow it down." : `${rows.length} ${rows.length === 1 ? "member" : "members"}`}</span>
     </div>
     {notice && <Message tone="ok">{notice}</Message>}

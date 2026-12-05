@@ -1,6 +1,7 @@
 import memberReviewAuthRouter from './member-review-auth';
 import memberDeletionRouter from "./member-deletion";
 import {pushRouter} from "./push";
+import {memberPreferencesRouter} from "./member-preferences";
 import {launchFeaturesRouter} from "./launch-features";
 import staffActivityRouter from "./staff-activity";
 import { Router, type IRouter } from "express";
@@ -42,6 +43,7 @@ router.use(shopifyRouter);
 
 router.use(launchFeaturesRouter);
 router.use(pushRouter);
+router.use(memberPreferencesRouter);
 router.use(shift4StatusRouter);
 router.use(purchasePointsRouter);
 router.use(platformRouter);

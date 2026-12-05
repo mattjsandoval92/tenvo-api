@@ -170,7 +170,7 @@ function StaffApp() {
     active === "push" ? <UpdatesPage role={session.staff.role} /> : active === "events" ? <EventsPage /> :
     active === "reports" ? <ReportsPage /> :
     // Points businesses keep the older page for now: it has their Purchase Points tab.
-    active === "members" ? (hasPoints && !club ? <MembersWithPoints session={session} role={session.staff.role} benefits={!isCbt} /> : <MembersPage role={session.staff.role} club={club} benefits={!isCbt} />) :
+    active === "members" ? (hasPoints && !club ? <MembersWithPoints session={session} role={session.staff.role} benefits={!isCbt} /> : <MembersPage role={session.staff.role} club={club} benefits={!isCbt} marketing={isCbt} />) :
     active === "pos-test" && import.meta.env.DEV ? <PosTestConsole /> :
     active === "plans" ? <MembershipsPage /> :
     active === "locations" ? <LocationsPage /> :
