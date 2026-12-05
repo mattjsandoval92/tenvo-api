@@ -9,13 +9,14 @@ import { Shell } from "./ui2/Shell";
 import { ColdBeerToday } from "./ui2/ColdBeerToday";
 import { EventsPage, UpdatesPage } from "./ui2/ContentPages";
 import { MembersPage } from "./ui2/MembersPage";
+import { AppContentPage } from "./ui2/AppContentPage";
+import { SocialsPage } from "./ui2/SocialsPage";
 import { PaymentsPage } from "./ui2/PaymentsPage";
 import { PosTestConsole } from "./PosTestConsole";
 import { MembersPanel, PlansPanel } from "./Phase4Panels";
 import { CheckInPage, AttendancePage } from "./ui2/ClubPages";
 import { CatalogPage, ReportsPage } from "./ui2/ReportsCatalogPages";
 import { BusinessSettingsPage, LocationsPage, StaffPage } from "./ui2/SettingsPages";
-import { BrandPanel } from "./BrandPanel";
 
 import {RedemptionPanel} from "./RedemptionPanel";
 import {OverviewPanel} from "./OverviewPanel";
@@ -30,7 +31,6 @@ import { MemberPage } from "./MemberPage";
 import { AuthView } from "./AuthView";
 import { api, type Session } from "./api";
 import { DesignPreview } from "./ui2/DesignPreview";
-import { SocialsPanel } from "./SocialsPanel";
 
 // Panels addressable by ?panel= with real history entries.
 const DEEP_PANELS: NavKey[] = ["square", "payments", "rewards-test", "design"];
@@ -177,8 +177,8 @@ function StaffApp() {
     active === "plans" ? <PlansPanel /> :
     active === "locations" ? <LocationsPage /> :
     active === "staff" ? <StaffPage role={session.staff.role} meId={session.staff.id} /> :
-    active === "brand" ? <BrandPanel businessName={tenantName} /> :
-     active === "socials" ? <SocialsPanel role={session.staff.role} /> :
+    active === "brand" ? <AppContentPage businessName={session.tenantName ?? tenantName} /> :
+     active === "socials" ? <SocialsPage role={session.staff.role} /> :
     active === "settings" ? <BusinessSettingsPage role={session.staff.role} onSaved={refetchSession} /> :
     <OverviewPanel onMembers={()=>setActive("members")} onBrand={()=>setActive("brand")} />;
 
