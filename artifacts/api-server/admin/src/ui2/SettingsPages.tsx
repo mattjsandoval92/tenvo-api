@@ -12,7 +12,7 @@ const shortDate = (iso?: string | null) => iso ? new Date(iso).toLocaleDateStrin
 
 /* ---------- Business settings ---------- */
 
-const MODULE_LABELS: Record<string, string> = { club: "Club memberships", points: "Loyalty points", square: "Square", shift4: "Shift4 POS" };
+const MODULE_LABELS: Record<string, string> = { club: "Club memberships", points: "Loyalty points", square: "Square", shift4: "Shift4 POS", shopify: "Shopify" };
 const LAYOUTS: Array<[string, string]> = [["hero_pass", "Hero pass"], ["catalog_first", "Catalog first"], ["sunlit-welcome", "Sunlit welcome"], ["neon-catalog", "Neon catalog"]];
 
 export function BusinessSettingsPage({ role, onSaved }: { role: string; onSaved?: () => void }) {

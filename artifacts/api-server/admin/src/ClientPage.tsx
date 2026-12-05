@@ -21,6 +21,7 @@ export const MODULES: Array<{ key: string; label: string; detail: string }> = [
   { key: "points", label: "Loyalty points", detail: "Points page for staff and points in the member app." },
   { key: "square", label: "Square", detail: "Square connection and catalog pages." },
   { key: "shift4", label: "Shift4", detail: "POS connection page." },
+  { key: "shopify", label: "Shopify", detail: "Shop tab under Today: the owner connects their store and sees its sales, best sellers and recent orders." },
 ];
 // Pages a Cold Beer Tracker owner needs. Sent when the feature is switched on; cleared when it is switched off.
 const COLD_BEER_SECTIONS = ["overview", "coldbeer", "members", "events", "push", "socials", "brand", "staff", "settings"];

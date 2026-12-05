@@ -32,6 +32,12 @@ describe("dashboard menu", () => {
     expect(keys({ ...base, modules: ["points", "shift4", "square"] })).toEqual(expect.arrayContaining(["points", "integrations", "square", "catalog"]));
   });
 
+  it("shows the Shop tab to owners of businesses with the Shopify module", () => {
+    expect(keys({ ...base, modules: ["shopify"] })).toContain("shop");
+    expect(keys(base)).not.toContain("shop");
+    expect(keys({ ...base, role: "manager", modules: ["shopify"] })).not.toContain("shop");
+  });
+
   it("does not show a Hammer Burger page to a second club business that lacks the module", () => {
     const second = keys({ ...base, club: true, modules: ["club"] });
     expect(second).toContain("checkin");

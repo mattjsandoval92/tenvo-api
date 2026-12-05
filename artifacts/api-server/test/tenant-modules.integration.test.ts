@@ -78,6 +78,16 @@ describe.runIf(process.env.CLUB_TEST_DATABASE === "true")("per-business modules"
     expect(listed.modules).toEqual(["club", "points"]);
   });
 
+  it("switches the Shopify module on and off without touching the others", async () => {
+    const before = (await owner.get("/api/staff/me").expect(200)).body.modules as string[];
+    expect(before).not.toContain("shopify");
+    await setModules(second, { shopify: { enabled: true } }).expect(200);
+    expect((await owner.get("/api/staff/me").expect(200)).body.modules).toEqual([...before, "shopify"]);
+    await setModules(second, { shopify: { enabled: false } }).expect(200);
+    expect((await owner.get("/api/staff/me").expect(200)).body.modules).toEqual(before);
+    await setModules(second, { shopify: { enabled: "yes" } }).expect(400);
+  });
+
   it("keeps Hammer content packs to businesses that use them", async () => {
     expect(await clubPreset(second)).toBeNull();
     expect((await owner.get("/api/admin/club/plans").expect(200)).body.templatePack).toBeNull();

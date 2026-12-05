@@ -10,7 +10,7 @@
  * without a preset still gets checkout, owner billing and the benefits configured on its module.
  */
 
-export const MODULE_KEYS = ["club", "points", "square", "shift4"] as const;
+export const MODULE_KEYS = ["club", "points", "square", "shift4", "shopify"] as const;
 export type ModuleKey = (typeof MODULE_KEYS)[number];
 
 /** The Hammer Burger content pack. A preset name, not a tenant check. */
@@ -40,6 +40,8 @@ export type TenantModules = {
   points: { enabled: boolean };
   square: { enabled: boolean };
   shift4: { enabled: boolean };
+  /** Shop tab: Shopify store numbers read live through the owner's OAuth connection. */
+  shopify: { enabled: boolean };
 };
 
 const record = (value: unknown): Record<string, unknown> =>
@@ -78,6 +80,7 @@ export function parseModules(raw: unknown): TenantModules {
     points: { enabled: record(m.points).enabled === true },
     square: { enabled: record(m.square).enabled === true },
     shift4: { enabled: record(m.shift4).enabled === true },
+    shopify: { enabled: record(m.shopify).enabled === true },
   };
 }
 
@@ -112,6 +115,7 @@ export const LEGACY_HAMMER_MODULES = {
   points: { enabled: true },
   square: { enabled: true },
   shift4: { enabled: false },
+  shopify: { enabled: false },
 } satisfies Record<ModuleKey, unknown>;
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

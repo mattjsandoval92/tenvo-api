@@ -90,7 +90,7 @@ const modulesInput = z.object({
     sandboxCheckout: z.boolean().optional(),
     benefits: z.array(benefitInput).max(20).optional(),
   }).strict().optional(),
-  points: toggle.optional(), square: toggle.optional(), shift4: toggle.optional(),
+  points: toggle.optional(), square: toggle.optional(), shift4: toggle.optional(), shopify: toggle.optional(),
 }).strict();
 router.put("/platform/tenants/:id/modules", requireStaff("platform_admin"), async (req: TenantRequest, res) => {
   const id = z.string().uuid().safeParse(req.params.id);
@@ -108,6 +108,7 @@ router.put("/platform/tenants/:id/modules", requireStaff("platform_admin"), asyn
       points: v.points ?? current.points,
       square: v.square ?? current.square,
       shift4: v.shift4 ?? current.shift4,
+      shopify: v.shopify ?? current.shopify,
     };
     const saved = parseModules(modules);
     const features = { ...(tenant.features ?? {}), modules: saved };
