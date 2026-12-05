@@ -77,7 +77,7 @@ function LoginForm({ onLogin, onForgot }: { onLogin: (s: Session) => void; onFor
   return (
     <main className="login-shell">
       <section className="login-card">
-        <div className="wordmark">tenvo<sup>®</sup></div>
+        <div className="tv-auth__mark" role="img" aria-label="Tenvo">Tenvo</div>
         <p className="eyebrow">YOUR TENVO WORKSPACE</p>
         <h1>Welcome back</h1>
         <p className="muted">Owners, staff, and platform admins sign in here.</p>
