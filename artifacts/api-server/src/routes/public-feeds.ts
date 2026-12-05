@@ -2,6 +2,7 @@
 //   GET /api/public/:slug/bars    Cold Beer directory with each bar's latest reading
 //   GET /api/public/:slug/events  published events
 //   GET /api/public/:slug/posts   published owner updates
+//   GET /api/public/:slug/socials what the owner chose to show from Instagram, plus profile links
 // Mounted before the credentialed CORS policy: these carry no cookies and no personal data, so any
 // origin may read them. Responses are cacheable and answer If-None-Match with 304.
 import { createHash } from "node:crypto";
@@ -10,6 +11,8 @@ import { pool } from "@workspace/db";
 import { resolvePublicTenantBySlug } from "../server/tenant-resolution";
 import type { TenantRequest } from "../server/request-context";
 import { capabilities } from "../cbt/core";
+import { getTenantSocialSettings } from "../server/social-settings";
+import { publicSocialPosts } from "../server/instagram-connection";
 
 const router: IRouter = Router();
 const MAX_ROWS = 2000;
@@ -108,6 +111,21 @@ router.get("/:slug/posts", resolvePublicTenantBySlug, async (req: TenantRequest,
     )).rows;
     send(req, res, { posts: rows });
   } catch (error) { failed(req, res, error, "posts"); }
+});
+
+// Same public shape the member app gets in its tenant config: nothing about the connected account itself.
+// When the owner turns Socials off, the feed says so and returns no posts.
+router.get("/:slug/socials", resolvePublicTenantBySlug, async (req: TenantRequest, res) => {
+  try {
+    const settings = await getTenantSocialSettings(req.tenant!.id);
+    const posts = settings.showOnHome ? await publicSocialPosts(req.tenant!.id, settings) : [];
+    send(req, res, {
+      show: settings.showOnHome,
+      showFollowButton: settings.showFollowButton,
+      profiles: settings.profiles,
+      posts: posts.map(({ id, imageUrl, postUrl, caption, altText }) => ({ id, imageUrl, postUrl, caption, altText })),
+    });
+  } catch (error) { failed(req, res, error, "socials"); }
 });
 
 export default router;
