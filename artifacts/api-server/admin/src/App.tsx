@@ -18,7 +18,7 @@ import { CheckInPage, AttendancePage } from "./ui2/ClubPages";
 import { CatalogPage, ReportsPage } from "./ui2/ReportsCatalogPages";
 import { BusinessSettingsPage, LocationsPage, StaffPage } from "./ui2/SettingsPages";
 
-import {OverviewPanel} from "./OverviewPanel";
+import { TodayPage } from "./ui2/TodayPage";
 import {PlatformPanel} from "./PlatformPanel";
 
 import { SquarePanel } from "./SquarePanel";
@@ -161,7 +161,7 @@ function StaffApp() {
     club && active === "clubtiers" && !isStaff ? <ClubTiersPage role={session.staff.role} /> :
     club && active === "attendance" && !isStaff ? <AttendancePage /> :
     club && isStaff ? <CheckInPage /> :
-    club && clubHidden.includes(active) ? <OverviewPanel onMembers={()=>setActive("members")} onBrand={()=>setActive("brand")} /> :
+    club && clubHidden.includes(active) ? <TodayPage onMembers={()=>go("members")} /> :
     active === "points" && hasPoints ? <PointsPage session={session} /> :
     (active === "redeem" || (session.staff.role === "staff" && !hasPoints)) ? <RedeemPage /> :
     active === "integrations" ? <PosPage /> :
@@ -177,7 +177,7 @@ function StaffApp() {
     active === "brand" ? <AppContentPage businessName={session.tenantName ?? tenantName} /> :
      active === "socials" ? <SocialsPage role={session.staff.role} /> :
     active === "settings" ? <BusinessSettingsPage role={session.staff.role} onSaved={refetchSession} /> :
-    <OverviewPanel onMembers={()=>setActive("members")} onBrand={()=>setActive("brand")} />;
+    <TodayPage onMembers={()=>go("members")} />;
 
   const signOut = async () => { await api("/api/staff/logout", { method: "POST" }); setSession(null); setPlatform(true); };
   const place = placeOfPage(places, active);
