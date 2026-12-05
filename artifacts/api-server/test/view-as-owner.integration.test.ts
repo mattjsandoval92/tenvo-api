@@ -1,5 +1,5 @@
-// "View as owner": a platform administrator sees a business exactly as its owner does, and the server
-// refuses every change until they exit, whatever the page sends.
+// "View as owner": a platform administrator works in a business exactly as its owner does, including
+// making changes on their behalf. Tenvo-only tools stay closed until they exit; every change is audit logged.
 import { randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
@@ -42,7 +42,7 @@ describe.runIf(process.env.CLUB_TEST_DATABASE === "true")("view as owner", () =>
     await admin.post("/api/staff/switch-tenant").send({ tenantId: randomUUID(), viewAs: "owner" }).expect(400);
   });
 
-  it("shows the owner's dashboard and refuses every change", async () => {
+  it("shows the owner's dashboard and lets the administrator make the owner's changes", async () => {
     await admin.post("/api/staff/switch-tenant").send({ tenantId: tenant, viewAs: "owner" }).expect(204);
     expect(await audit("tenant.viewed_as_owner")).toBe(1);
     const me = (await admin.get("/api/staff/me").expect(200)).body;
@@ -51,11 +51,13 @@ describe.runIf(process.env.CLUB_TEST_DATABASE === "true")("view as owner", () =>
     // Owner pages read normally.
     expect((await admin.get("/api/admin/settings").expect(200)).body.settings.name).toBe("Synthetic View Client");
 
-    // Changes are refused, including ones an owner could make.
-    const refused = await admin.patch("/api/admin/settings").send({ name: "Changed While Viewing" }).expect(403);
-    expect(refused.body.error).toBe("VIEW_AS_OWNER_READ_ONLY");
-    await admin.post("/api/admin/events/samples").send({}).expect(403);
-    expect((await pool.query("SELECT name FROM tenants WHERE id=$1", [tenant])).rows[0].name).toBe("Synthetic View Client");
+    // Changes an owner could make go through, and each one is audit logged.
+    await admin.patch("/api/admin/settings").send({ name: "Changed While Viewing" }).expect(200);
+    expect((await pool.query("SELECT name FROM tenants WHERE id=$1", [tenant])).rows[0].name).toBe("Changed While Viewing");
+    await new Promise((r) => setTimeout(r, 200));
+    const logged = (await pool.query("SELECT details FROM admin_audit_logs WHERE tenant_id=$1 AND action='owner_view.change'", [tenant])).rows;
+    expect(logged.map((r) => r.details)).toContainEqual(expect.objectContaining({ method: "PATCH", path: "/api/admin/settings" }));
+    await admin.patch("/api/admin/settings").send({ name: "Synthetic View Client" }).expect(200);
 
     // Tenvo-only tools are out of reach until they exit.
     expect((await admin.get("/api/platform/tenants").expect(403)).body.error).toBe("VIEW_AS_OWNER_ACTIVE");

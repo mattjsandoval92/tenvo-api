@@ -1,6 +1,6 @@
 import type { NextFunction, Response } from "express";
 import { and, eq } from "drizzle-orm";
-import { db } from "@workspace/db";
+import { db, pool } from "@workspace/db";
 import { memberSessions, members, staffUsers } from "@workspace/db/schema";
 import { findMemberSession } from "../server/member-auth";
 import {
@@ -131,17 +131,23 @@ export function requireStaff(
       req.session.staffRole = staff.role;
       if (req.session.staffViewAs && (staff.role !== "platform_admin" || !tenantId)) delete req.session.staffViewAs;
       if (req.session.staffViewAs === "owner" && !allowWhileViewingAsOwner) {
-        // "View as owner": the platform administrator gets the owner's pages and nothing they cannot see,
-        // and the server refuses every change, whatever the page sends.
+        // "View as owner": the platform administrator works exactly as the business owner would, with the
+        // owner's pages and the owner's permissions, so they can make changes on the owner's behalf.
+        // Tenvo-only tools stay out of reach until they exit, and every change is audit logged.
         if (roleRank.owner < roleRank[minRole]) {
           res.status(403).json({ error: "VIEW_AS_OWNER_ACTIVE", message: "You are viewing this business as its owner. Exit owner view to use Tenvo tools." });
           return;
         }
-        if (!VIEW_ONLY_METHODS.has(req.method)) {
-          res.status(403).json({ error: "VIEW_AS_OWNER_READ_ONLY", message: "You are viewing this business as its owner, so changes are turned off. Exit owner view to make changes." });
-          return;
-        }
         req.session.staffRole = "owner";
+        if (!VIEW_ONLY_METHODS.has(req.method) && tenantId) {
+          res.on("finish", () => {
+            if (res.statusCode >= 400) return;
+            void pool.query(
+              "INSERT INTO admin_audit_logs(tenant_id,staff_user_id,action,entity_type,entity_id,details) VALUES($1,$2,'owner_view.change','tenant',$1,$3)",
+              [tenantId, staffUserId, JSON.stringify({ method: req.method, path: req.originalUrl.split("?")[0], status: res.statusCode })],
+            ).catch((err) => req.log.error({ err }, "Owner view audit failed"));
+          });
+        }
       }
       // A platform administrator may authenticate before choosing a tenant, but
       // only platform-admin-protected actions (the context switch) may use it.
