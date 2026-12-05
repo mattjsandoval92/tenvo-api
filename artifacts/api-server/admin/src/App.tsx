@@ -65,7 +65,7 @@ function StaffApp() {
   const staffMode = new URLSearchParams(window.location.search).get("staff") === "1";
   const [dark, setDark] = useState(() => localStorage.getItem("tenvo-admin-appearance") !== "light");
   const [tenantName, setTenantName] = useState("Workspace");
-  useEffect(() => { document.documentElement.classList.toggle("dark", dark); localStorage.setItem("tenvo-admin-appearance", dark ? "dark" : "light"); }, [dark]);
+  useEffect(() => { document.documentElement.classList.toggle("dark", dark); localStorage.setItem("tenvo-admin-appearance", dark ? "dark" : "light"); if (!staffMode) document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#0e1120" : "#ffffff"); }, [dark, staffMode]);
   const [session, setSession] = useState<Session | null>();
   const [platformClient, setPlatformClient] = useState<string | null>(null);
   const [platform, setPlatform] = useState(() => { const p = new URLSearchParams(window.location.search).get("panel"); return p !== "socials" && p !== "shop" && p !== "square" && p !== "payments" && p !== "rewards-test" && p !== "design"; });

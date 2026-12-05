@@ -18,3 +18,4 @@
 @media (max-width: 767px) { .tv-shop__chart { height: 120px; gap: 1px; } .tv-shop__order-end .tv-badge { display: none; } }
 .tv-shop .tv-seg__opt { white-space: nowrap; }
 @media (max-width: 767px) { .tv-shop .tv-stat .tv-money-l { font-size: 22px; letter-spacing: -0.02em; } }
+@media (max-width: 767px) { .tv-shop__actions { width: 100%; flex-wrap: nowrap; } .tv-shop__actions .tv-seg { flex: 1; } .tv-shop__actions .tv-seg__opt { flex: 1; } .tv-shop__actions .tv-btn { flex: none; } }

@@ -260,8 +260,8 @@ export function SocialsPage({ role }: { role: string }) {
         <p className="tv-body-sm tv-muted tv-flush">{connected && authorization?.username ? `Connected as @${authorization.username}. ` : ""}{authorization?.message ?? "Checking the connection."}</p>
         {connected && <p className="tv-meta tv-faint tv-flush">{authorization?.lastSyncedAt ? `Last synced ${fmt(authorization.lastSyncedAt)}. ` : "Not synced yet. "}{authorization?.expiresAt ? `Access expires ${fmt(authorization.expiresAt)}.` : ""}</p>}
         {authorization?.status === "expired" && <Message>Instagram access expired. Reconnect to keep the feed updating.</Message>}
-        {authorization && authorization.requiredSetup.length > 0 && <ul className="tv-setup">{authorization.requiredSetup.map((item) => <li key={item} className="tv-body-sm">{item}</li>)}</ul>}
-        {authorization?.callbackUrl && !connected && <p className="tv-meta tv-faint tv-flush">Callback URL: <code>{authorization.callbackUrl}</code></p>}
+        {role === "platform_admin" && authorization && authorization.requiredSetup.length > 0 && <ul className="tv-setup">{authorization.requiredSetup.map((item) => <li key={item} className="tv-body-sm">{item}</li>)}</ul>}
+        {role === "platform_admin" && authorization?.callbackUrl && !connected && <p className="tv-meta tv-faint tv-flush">Callback URL: <code>{authorization.callbackUrl}</code></p>}
         <div className="tv-form__actions tv-form__actions--start">
           {authorization?.status !== "connected" && <Button size="sm" variant="primary" icon={<Link2 size={16} aria-hidden />} onClick={connect} disabled={!authorization?.canConnect || !!busy}>{busy === "connect" ? "Opening Instagram…" : authorization?.status === "expired" ? "Reconnect Instagram" : "Connect Instagram"}</Button>}
           {connected && <Button size="sm" icon={<RefreshCw size={16} aria-hidden />} onClick={() => action("refresh")} disabled={!!busy}>{busy === "refresh" ? "Refreshing…" : "Refresh feed"}</Button>}

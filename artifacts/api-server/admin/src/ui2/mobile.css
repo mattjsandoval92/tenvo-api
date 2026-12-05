@@ -1,0 +1,45 @@
+/* Phone and installed-app (PWA) polish for the v2 shell. Additive: every rule is scoped to tv- classes
+   or the shell, so the old global rules can't leak in and desktop is unchanged. */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+.tv-shell, .tv-sheet { -webkit-tap-highlight-color: transparent; }
+.tv-shell button, .tv-shell a, .tv-shell [role="tab"], .tv-sheet button { touch-action: manipulation; }
+
+/* Mobile browser bars come and go; dvh follows the visible area (vh stays as the fallback). */
+.tv-shell { min-height: 100dvh; }
+.tv-shell__side { height: 100dvh; }
+
+/* Long words, URLs and codes wrap instead of pushing the page sideways. */
+.tv-shell__page .tv-form { grid-template-columns: minmax(0, 1fr); }
+.tv-shell__page .tv-form--grid { grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); }
+.tv-shell__page p, .tv-shell__page li, .tv-shell__page code, .tv-shell__page .tv-meta { overflow-wrap: anywhere; }
+
+/* The More menu sits over a dimmed page; a tap outside closes it. */
+.tv-sheet-backdrop { position: fixed; inset: 0; z-index: 44; background: rgb(0 0 0 / .5); animation: tv-fade .15s ease-out; }
+.tv-sheet { animation: tv-rise .18s ease-out; padding-bottom: 8px; }
+@keyframes tv-fade { from { opacity: 0; } }
+@keyframes tv-rise { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { .tv-sheet-backdrop, .tv-sheet { animation: none; } }
+
+/* Owner-view banner: message, then the button, never squeezed side by side. */
+.tv-shell__main .view-as-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.tv-shell__main .view-as-banner > span { flex: 1 1 220px; }
+
+@media (max-width: 899px) {
+  /* Phones zoom into any field under 16px on focus (iPhone Chrome and Safari); keep fields at 16px. */
+  .tv-shell input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), .tv-shell select, .tv-shell textarea,
+  .login-shell input, .login-shell select { font-size: 16px !important; }
+
+  /* Installed app: content clears the notch and the rounded corners. */
+  .tv-shell__top { height: calc(56px + env(safe-area-inset-top, 0px)); padding-top: env(safe-area-inset-top, 0px); padding-left: max(var(--tv-space-4), env(safe-area-inset-left, 0px)); padding-right: max(var(--tv-space-4), env(safe-area-inset-right, 0px)); }
+  .tv-shell__main { padding-left: max(var(--tv-space-4), env(safe-area-inset-left, 0px)); padding-right: max(var(--tv-space-4), env(safe-area-inset-right, 0px)); }
+  .tv-shell__tabbar { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
+  .tv-tabitem { min-height: 48px; }
+
+  /* Sideways scrollers (sub-tabs, filter chips) scroll smoothly, stay inside the page and hide the bar. */
+  .tv-shell__tabs, .tv-chips { overscroll-behavior-inline: contain; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .tv-shell__tabs::-webkit-scrollbar, .tv-chips::-webkit-scrollbar { display: none; }
+
+  .tv-shell__main .view-as-banner button { flex: 1 1 100%; min-height: 44px; }
+  .tv-menu { max-width: calc(100vw - 24px); }
+}
+.login-shell, .loading { min-height: 100dvh; }
