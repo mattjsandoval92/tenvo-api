@@ -1,12 +1,12 @@
 /* One client, as Tenvo manages it: what it has switched on, its program settings, and the places its
    owner sees. "View as owner" opens the business exactly as the owner sees it, with changes refused by
    the server. "Open workspace" opens it with full platform access. Service UI v2. */
-import { useState } from "react";
-import { Eye, LogIn, Palette } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import { Eye, LogIn, Mail, Palette } from "lucide-react";
 import { api } from "./api";
 import { ClientSettings } from "./ClientSettings";
 import { buildNav, buildPlaces, TAB_LABEL, type NavContext } from "./navigation";
-import { Badge, BackLink, Button, Card, Message, StatTile, errorText } from "./ui2";
+import { Badge, BackLink, Button, Card, Field, Message, StatTile, errorText } from "./ui2";
 import "./ui2/pages.css";
 import "./ClientPage.css";
 
@@ -87,6 +87,7 @@ export function ClientPage({ client: c, onBack, onChanged, onEnter }: {
             </div></li>
           </ul>
         </Card>
+        <InviteOwner clientId={c.id} clientName={c.name} disabled={!active} onInvited={() => { onChanged().catch(() => undefined); }} />
         <Card title="App design" action={<Button size="sm" icon={<Palette size={16} aria-hidden />} disabled={busy || !active} onClick={() => enter(undefined, "brand")} data-testid="button-app-design">Edit app design</Button>}>
           <p className="tv-pg-note tv-pg-pad">Colours, type, logos and the app icon for this business's member app. Only Tenvo can change these; owners don't see this page.</p>
         </Card>
@@ -109,4 +110,31 @@ export function ClientPage({ client: c, onBack, onChanged, onEnter }: {
       </aside>
     </div>
   </section>;
+}
+
+/** Emails a one-time set-password link to the business's owner (POST /platform/tenants/:id/invite-owner). */
+function InviteOwner({ clientId, clientName, disabled, onInvited }: { clientId: string; clientName: string; disabled: boolean; onInvited: () => void }) {
+  const [name, setName] = useState(""), [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false), [error, setError] = useState(""), [ok, setOk] = useState("");
+  async function send(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true); setError(""); setOk("");
+    try {
+      const r = await api<{ staffId: string; created: boolean; email: string }>(`/api/platform/tenants/${clientId}/invite-owner`, { method: "POST", body: JSON.stringify({ name: name.trim(), email: email.trim() }) });
+      setOk(r.created ? `Invite sent to ${r.email}. The link works for 7 days.` : `New invite sent to ${r.email}. The earlier link no longer works.`);
+      setName(""); setEmail(""); onInvited();
+    } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+  return <Card title="Invite owner">
+    <form className="tv-pg-form" onSubmit={send} data-testid="form-invite-owner">
+      <p className="tv-pg-note">Emails the owner of {clientName} a link to set their password and sign in. Sending again replaces the earlier link.</p>
+      <div className="tv-pg-grid2">
+        <Field label="Owner's name" value={name} onChange={(e) => setName(e.target.value)} required maxLength={160} autoComplete="off" disabled={disabled || busy} />
+        <Field label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="off" disabled={disabled || busy} />
+      </div>
+      {error && <Message>{error}</Message>}
+      {ok && <Message tone="ok">{ok}</Message>}
+      <div className="tv-pg-actions"><Button type="submit" variant="primary" icon={<Mail size={16} aria-hidden />} disabled={disabled || busy || name.trim().length < 1 || !email.trim()} data-testid="button-invite-owner">{busy ? "Sending…" : "Send invite"}</Button></div>
+    </form>
+  </Card>;
 }
