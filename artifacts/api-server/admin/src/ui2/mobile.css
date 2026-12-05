@@ -43,3 +43,12 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .tv-menu { max-width: calc(100vw - 24px); }
 }
 .login-shell, .loading { min-height: 100dvh; }
+
+/* Bar rows on phones: the name gets the full width; when it was read moves under the city. */
+@media (max-width: 599px) {
+  .tv-shell .tv-barrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "pill text chev" "pill when chev"; column-gap: var(--tv-space-3); row-gap: 2px; align-items: center; }
+  .tv-shell .tv-barrow > :first-child { grid-area: pill; }
+  .tv-shell .tv-barrow__text { grid-area: text; align-self: end; }
+  .tv-shell .tv-barrow__when { grid-area: when; align-self: start; }
+  .tv-shell .tv-barrow > .tv-chevron { grid-area: chev; }
+}
