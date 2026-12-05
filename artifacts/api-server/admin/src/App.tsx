@@ -200,7 +200,7 @@ function StaffApp() {
       onSignOut={() => { signOut().catch(() => undefined); }}
       staffAppHref={session.tenantId ? "/admin/?staff=1" : undefined}
       allClients={isPlatformAdmin ? { active: showPlatform, onOpen: () => { setPlatform(true); setPlatformClient(null); } } : undefined}
-      banner={viewingAsOwner ? <div className="view-as-banner" role="status" data-testid="view-as-banner"><span>You are viewing {session.tenantName ?? tenantName} as its owner. Changes are turned off.</span><button type="button" onClick={() => exitOwnerView().catch(() => undefined)} data-testid="button-exit-owner-view">Exit owner view</button></div> : undefined}
+      banner={viewingAsOwner ? <div className="view-as-banner" role="status" data-testid="view-as-banner"><span>You are viewing {session.tenantName ?? tenantName} as its owner. You can make changes for them.</span><button type="button" onClick={() => exitOwnerView().catch(() => undefined)} data-testid="button-exit-owner-view">Exit owner view</button></div> : undefined}
       title={title}
       description={description}
     >
