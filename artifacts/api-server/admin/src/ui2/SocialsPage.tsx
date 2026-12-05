@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
    SocialsPanel (drafts never overwritten by a refresh, Instagram sign-in outside the preview frame). */
 import { ArrowDown, ArrowUp, Camera, ExternalLink, Eye, EyeOff, Link2, Plus, RefreshCw, Trash2, Unplug } from "lucide-react";
 import { api } from "../api";
-import { Badge, Button, Card, EmptyState, Field, LoadingRows, Message, Segmented } from "./index";
+import { Badge, Button, Card, EmptyState, Field, LoadingRows, Message, Segmented, UploadButton } from "./index";
 import "./brand.css";
 
 type Platform = "instagram" | "facebook" | "tiktok" | "youtube" | "x";
@@ -325,7 +325,10 @@ export function SocialsPage({ role }: { role: string }) {
         <span className="tv-label">Add a post</span>
         <p className="tv-meta tv-faint tv-flush">Use an https image link you have permission to show and a link to the public post. Works without connecting Instagram.</p>
         {(() => { const e = postErr(newPost); return <div className="tv-form__row">
-          <Field label="Image link" type="url" placeholder="https://…" value={newPost.imageUrl} onChange={(ev) => setNewPost({ ...newPost, imageUrl: ev.target.value })} error={fieldErr(e.imageUrl, addTried)} />
+          <div className="tv-field"><span className="tv-field__label">Photo</span>
+            {newPost.imageUrl ? <div className="tv-media-pick"><img src={newPost.imageUrl} alt="" /><span className="tv-form__actions tv-form__actions--start"><UploadButton accept="image" label="Replace" onUploaded={(m) => setNewPost({ ...newPost, imageUrl: m.url })} /><Button size="sm" variant="ghost" onClick={() => setNewPost({ ...newPost, imageUrl: "" })}>Remove</Button></span></div>
+              : <UploadButton accept="image" label="Upload photo" onUploaded={(m) => setNewPost({ ...newPost, imageUrl: m.url })} />}
+            {addTried && e.imageUrl && <span className="tv-field__help tv-err">Upload a photo for this post.</span>}</div>
           <Field label="Post link" type="url" placeholder="https://www.instagram.com/p/…" value={newPost.postUrl} onChange={(ev) => setNewPost({ ...newPost, postUrl: ev.target.value })} error={fieldErr(e.postUrl, addTried)} />
           <Field label="Caption (optional)" maxLength={500} value={newPost.caption} onChange={(ev) => setNewPost({ ...newPost, caption: ev.target.value })} />
           <Field label="Image description" maxLength={300} value={newPost.altText} onChange={(ev) => setNewPost({ ...newPost, altText: ev.target.value })} error={fieldErr(e.altText, addTried)} />

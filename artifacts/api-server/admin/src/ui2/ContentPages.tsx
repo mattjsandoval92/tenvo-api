@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Bell, CalendarDays, Megaphone, Plus } from "lucide-react";
 import { api } from "../api";
-import { BackLink, Badge, Button, Card, Chip, EmptyState, Field, LoadingRows, Message, Segmented, TextArea, errorText } from "./index";
+import { BackLink, Badge, Button, Card, Chip, EmptyState, Field, LoadingRows, Message, Segmented, TextArea, UploadButton, errorText } from "./index";
 import "./content.css";
 
 /* ---------------- Updates ---------------- */
@@ -60,7 +60,7 @@ export function UpdatesPage({ role }: { role: string }) {
 }
 
 function UpdateEditor({ post, push, owner, onDone }: { post: Post | null; push: PushInfo | null; owner: boolean; onDone: (notice?: string) => void }) {
-  const [v, setV] = useState({ title: post?.title ?? "", body: post?.body ?? "", linkUrl: post?.linkUrl ?? "" });
+  const [v, setV] = useState({ title: post?.title ?? "", body: post?.body ?? "", linkUrl: post?.linkUrl ?? "", imageUrl: post?.imageUrl ?? "" });
   const [notify, setNotify] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState("");
@@ -82,13 +82,13 @@ function UpdateEditor({ post, push, owner, onDone }: { post: Post | null; push: 
     if (status === "published" && notify && !confirming) { setConfirming(true); return; }
     setBusy(true);
     try {
-      const body = { title: v.title.trim(), body: v.body.trim(), linkUrl: v.linkUrl.trim() || null };
+      const body = { title: v.title.trim(), body: v.body.trim(), linkUrl: v.linkUrl.trim() || null, imageUrl: v.imageUrl || null };
       if (status === "published" && notify) {
         // Sending a notification also publishes the update (server side), so the link is added after.
         const sent = await api<{ message?: string; campaign: { status: string; accepted: number } }>("/api/admin/push", { method: "POST", body: JSON.stringify({ id: crypto.randomUUID(), title: body.title, body: body.body, confirm: true }) });
-        if (body.linkUrl) {
+        if (body.linkUrl || body.imageUrl) {
           const latest = (await api<{ posts: Post[] }>("/api/admin/posts")).posts.find((p) => p.title === body.title && p.status === "published");
-          if (latest) await api(`/api/admin/posts/${latest.id}`, { method: "PATCH", body: JSON.stringify({ linkUrl: body.linkUrl }) });
+          if (latest) await api(`/api/admin/posts/${latest.id}`, { method: "PATCH", body: JSON.stringify({ linkUrl: body.linkUrl, imageUrl: body.imageUrl }) });
         }
         onDone(sent.campaign.status === "posted" ? "Published. No one had notifications on, so no alert went out." : `Published and sent to ${sent.campaign.accepted} ${sent.campaign.accepted === 1 ? "phone" : "phones"}.`);
       } else if (post) {
@@ -113,6 +113,10 @@ function UpdateEditor({ post, push, owner, onDone }: { post: Post | null; push: 
         <form className="tv-form" onSubmit={(e: FormEvent) => { e.preventDefault(); save("published"); }}>
           <Field label="Title" value={v.title} onChange={(e) => setV({ ...v, title: e.target.value })} maxLength={titleMax} help={`${v.title.trim().length}/${titleMax}`} autoFocus />
           <TextArea label="Message" value={v.body} onChange={(e) => setV({ ...v, body: e.target.value })} rows={6} maxLength={bodyMax} help={`${v.body.trim().length}/${bodyMax}`} />
+          <div className="tv-field"><span className="tv-field__label">Photo (optional)</span>
+            {v.imageUrl ? <div className="tv-media-pick"><img src={v.imageUrl} alt="" /><span className="tv-form__actions tv-form__actions--start"><UploadButton accept="image" label="Replace photo" onUploaded={(m) => setV({ ...v, imageUrl: m.url })} disabled={busy} /><Button size="sm" variant="ghost" onClick={() => setV({ ...v, imageUrl: "" })}>Remove</Button></span></div>
+              : <UploadButton accept="image" label="Add photo" onUploaded={(m) => setV({ ...v, imageUrl: m.url })} disabled={busy} />}
+            <span className="tv-field__help">Shows at the top of the update in the app. JPEG or PNG, up to 10 MB.</span></div>
           <Field label="Link (optional)" value={v.linkUrl} onChange={(e) => setV({ ...v, linkUrl: e.target.value })} placeholder="https://" help="Adds a Learn more button, for tickets, a menu or an article." inputMode="url" />
           {!post && owner && <label className={`tv-check${canNotify ? "" : " tv-check--off"}`}>
             <input type="checkbox" className="tv-check__box" checked={notify} disabled={!canNotify} onChange={(e) => { setNotify(e.target.checked); setConfirming(false); }} />
@@ -134,7 +138,7 @@ function UpdateEditor({ post, push, owner, onDone }: { post: Post | null; push: 
       </Card>
       <aside className="tv-preview-card" aria-label="How it looks in the app">
         <span className="tv-meta tv-faint">In the app</span>
-        <div className="tv-appcard"><span className="tv-meta">Just now</span><strong>{v.title.trim() || "Your title"}</strong><p>{v.body.trim() || "Your message shows here."}</p>{v.linkUrl.trim() && <span className="tv-appcard__btn">Learn more</span>}</div>
+        <div className="tv-appcard">{v.imageUrl && <img className="tv-appcard__img" src={v.imageUrl} alt="" />}<span className="tv-meta">Just now</span><strong>{v.title.trim() || "Your title"}</strong><p>{v.body.trim() || "Your message shows here."}</p>{v.linkUrl.trim() && <span className="tv-appcard__btn">Learn more</span>}</div>
         {notify && <><span className="tv-meta tv-faint">On the lock screen</span><div className="tv-notif"><strong>{v.title.trim().slice(0, NOTIFY_TITLE) || "Your title"}</strong><span>{v.body.trim().slice(0, 110) || "Your message"}{v.body.trim().length > 110 ? "…" : ""}</span></div></>}
       </aside>
     </div>
@@ -251,7 +255,10 @@ function EventEditor({ event, locs, onDone }: { event: EventRow | null; locs: Lo
           {locs.length > 0 && <label className="tv-field"><span className="tv-field__label">Location (optional)</span><select className="tv-field__control tv-select" value={v.locationId} onChange={set("locationId")}><option value="">No location</option>{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>}
           <Field label="Capacity (optional)" type="number" min={1} value={v.rsvpCapacity} onChange={set("rsvpCapacity")} help="Leave blank for no limit." />
         </div>
-        <Field label="Image link (optional)" value={v.heroImageUrl} onChange={set("heroImageUrl")} placeholder="https://" inputMode="url" help="A wide photo works best." />
+        <div className="tv-field"><span className="tv-field__label">Photo (optional)</span>
+          {v.heroImageUrl ? <div className="tv-media-pick tv-media-pick--wide"><img src={v.heroImageUrl} alt="" /><span className="tv-form__actions tv-form__actions--start"><UploadButton accept="image" label="Replace photo" onUploaded={(m) => setV({ ...v, heroImageUrl: m.url })} disabled={busy} /><Button size="sm" variant="ghost" onClick={() => setV({ ...v, heroImageUrl: "" })}>Remove</Button></span></div>
+            : <UploadButton accept="image" label="Add photo" onUploaded={(m) => setV({ ...v, heroImageUrl: m.url })} disabled={busy} />}
+          <span className="tv-field__help">A wide photo works best. JPEG or PNG, up to 10 MB.</span></div>
         <div className="tv-field"><span className="tv-field__label">Visibility</span><Segmented label="Visibility" value={v.status} onChange={(status) => setV({ ...v, status })} options={[{ value: "draft", label: "Draft" }, { value: "published", label: "Published" }, { value: "canceled", label: "Canceled" }]} /><span className="tv-field__help">Only published events show in the app.</span></div>
         {error && <Message>{error}</Message>}
         <div className="tv-form__actions tv-form__actions--split">
@@ -260,7 +267,27 @@ function EventEditor({ event, locs, onDone }: { event: EventRow | null; locs: Lo
         </div>
       </form>
     </Card>
+    {event && <Rsvps eventId={event.id} />}
   </div>;
+}
+type Rsvp = { memberId: string; name: string; email: string | null; phone: string | null; status: "going"; createdAt: string };
+const fmtPhone = (p: string | null) => { const d = (p ?? "").replace(/\D/g, "").replace(/^1(?=\d{10}$)/, ""); return d.length === 10 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : p ?? ""; };
+/** Who said they're going. Rows only exist while someone is attending. */
+function Rsvps({ eventId }: { eventId: string }) {
+  const [data, setData] = useState<{ rsvps: Rsvp[]; counts: { going: number; capacity: number | null } } | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => { api<{ rsvps: Rsvp[]; counts: { going: number; capacity: number | null } }>(`/api/admin/events/${eventId}/rsvps`).then(setData).catch((e) => setError(errorText(e))); }, [eventId]);
+  const head = data ? `${data.counts.going} going${data.counts.capacity ? ` of ${data.counts.capacity}` : ""}` : undefined;
+  return <Card title="Who's going" action={head && <span className="tv-meta tv-faint">{head}</span>}>
+    {error ? <div className="tv-pad"><Message>{error}</Message></div>
+      : !data ? <div className="tv-pad"><LoadingRows label="Loading RSVPs" rows={2} /></div>
+      : data.rsvps.length === 0 ? <EmptyState title="No RSVPs yet" body="Members who tap Going in the app show up here." />
+      : <ul className="tv-rows">{data.rsvps.map((r) => <li key={r.memberId} className="tv-rowstatic">
+          <span className="tv-avatar" aria-hidden>{(r.name.trim()[0] ?? "?").toUpperCase()}</span>
+          <span className="tv-rowbtn__main"><span className="tv-label">{r.name.trim() || "No name yet"}</span><span className="tv-meta tv-faint">{[fmtPhone(r.phone), r.email].filter(Boolean).join(" · ") || "No contact details"}</span></span>
+          <span className="tv-meta tv-faint">{new Date(r.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</span>
+        </li>)}</ul>}
+  </Card>;
 }
 function addHours(local: string, h: number) {
   const d = new Date(local); d.setHours(d.getHours() + h);

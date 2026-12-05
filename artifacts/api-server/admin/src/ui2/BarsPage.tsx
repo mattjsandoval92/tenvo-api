@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Plus, Search, Thermometer } from "lucide-react";
 import { api } from "../api";
-import { BackLink, Badge, BarRow, Button, LoadingRows, Message, Card, Chip, DataTable, EmptyState, Field, Segmented, Stepper, TempPill, tempWord, type Column } from "./index";
+import { BackLink, Badge, BarRow, Button, LoadingRows, Message, UploadButton, Card, Chip, DataTable, EmptyState, Field, Segmented, Stepper, TempPill, tempWord, type Column } from "./index";
 import { barF, errorText, fullDate, newReading, stale, toF, undated, useBars, usePhone, when, type Bar, type Reading } from "./coldbeer-data";
 import "./bars.css";
 
@@ -165,6 +165,7 @@ function BarDetail({ bar, onBack, onChanged }: { bar: Bar; onBack: () => void; o
           : <ul className="tv-history">{history.map((r) => { const f = toF(r.temperature, r.unit); return <li key={r.id}><TempPill size="sm" value={f} /><span><span className="tv-label">{fullDate(r.measured_at, r.source)}</span><span className="tv-meta tv-faint">{r.source}</span></span></li>; })}</ul>}
       </Card>
     </div>
+    <BarVideo barId={bar.id} />
     <BarDetails bar={bar} onSaved={onChanged} />
   </div>;
 }
@@ -194,5 +195,52 @@ function BarDetails({ bar, onSaved }: { bar: Bar; onSaved: () => Promise<unknown
       {msg && <Message tone={msg.ok ? "ok" : "error"}>{msg.text}</Message>}
       <div className="tv-form__actions"><Button variant="primary" size="sm" type="submit" disabled={busy || !dirty}>{busy ? "Saving…" : "Save details"}</Button></div>
     </form>
+  </Card>;
+}
+
+type Video = { url: string; posterUrl?: string | null; durationSeconds?: number | null; updatedAt: string };
+/** The video's length, read in the browser (the server can't measure it). */
+const measure = (url: string) => new Promise<number | null>((resolve) => {
+  const el = document.createElement("video"); el.preload = "metadata"; el.muted = true; el.src = url;
+  const done = (v: number | null) => { el.removeAttribute("src"); el.load(); resolve(v); };
+  el.onloadedmetadata = () => done(Number.isFinite(el.duration) ? Math.round(el.duration) : null);
+  el.onerror = () => done(null); setTimeout(() => done(null), 15000);
+});
+const mmss = (s?: number | null) => (s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "");
+
+/** One video per bar. A new upload replaces the old one; it shows on the bar's page in the app. */
+function BarVideo({ barId }: { barId: string }) {
+  const [video, setVideo] = useState<Video | null | undefined>(undefined);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = () => api<{ video: Video | null }>(`/api/cbt/admin/bars/${barId}/video`).then((d) => setVideo(d.video)).catch((e) => { setVideo(null); setMsg({ ok: false, text: errorText(e) }); });
+  useEffect(() => { setMsg(null); load(); }, [barId]);
+  const save = async (url: string) => {
+    setBusy(true); setMsg(null);
+    try {
+      const durationSeconds = await measure(url);
+      const r = await api<{ video: Video }>(`/api/cbt/admin/bars/${barId}/video`, { method: "PUT", body: JSON.stringify({ url, durationSeconds }) });
+      setVideo(r.video ?? { url, durationSeconds, updatedAt: new Date().toISOString() });
+      setMsg({ ok: true, text: "Video saved. It shows on this bar's page in the app within a minute." });
+    } catch (e) { setMsg({ ok: false, text: errorText(e) }); } finally { setBusy(false); }
+  };
+  const remove = async () => {
+    if (!window.confirm("Remove this bar's video? It disappears from the app.")) return;
+    setBusy(true); setMsg(null);
+    try { await api(`/api/cbt/admin/bars/${barId}/video`, { method: "DELETE" }); setVideo(null); setMsg({ ok: true, text: "Video removed." }); }
+    catch (e) { setMsg({ ok: false, text: errorText(e) }); } finally { setBusy(false); }
+  };
+  return <Card title="Video" action={video?.durationSeconds ? <span className="tv-meta tv-faint">{mmss(video.durationSeconds)}</span> : undefined}>
+    <div className="tv-form">
+      {video === undefined ? <LoadingRows label="Loading video" rows={1} />
+        : video ? <video className="tv-barvideo" src={video.url} poster={video.posterUrl ?? undefined} controls playsInline preload="metadata" />
+        : <p className="tv-body-sm tv-muted tv-flush">No video yet. Add a short clip of the taps or a pour. Vertical works best.</p>}
+      {msg && <Message tone={msg.ok ? "ok" : "error"}>{msg.text}</Message>}
+      <div className="tv-form__actions tv-form__actions--start">
+        <UploadButton accept="video" label={video ? "Replace video" : "Upload video"} disabled={busy} onUploaded={(m) => save(m.url)} />
+        {video && <Button size="sm" variant="ghost" disabled={busy} onClick={remove}>Remove</Button>}
+      </div>
+      <p className="tv-meta tv-faint tv-flush">One video per bar. Uploading a new one replaces it. MP4 or MOV, up to 200 MB.</p>
+    </div>
   </Card>;
 }
