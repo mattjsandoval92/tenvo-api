@@ -1,35 +1,39 @@
-.rt { display: grid; gap: 1rem; font-family: "Instrument Sans", system-ui, sans-serif; }
-.rt .mono { font-family: "DM Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.rt-live { margin: 0; color: var(--muted); font-size: .875rem; }
-.rt-banner { display: flex; gap: .75rem; align-items: flex-start; padding: 1rem; border: 1px dashed var(--warning); border-radius: 12px; background: color-mix(in srgb, var(--warning) 10%, var(--card)); color: var(--foreground); }
+/* Rewards test (Tenvo-only Square sandbox tool), on Service UI v2 tokens. */
+.rt { display: grid; gap: 1rem; font-family: var(--tv-font); color: var(--tv-text); }
+/* IDs and counts read as quiet tabular text; v2 keeps mono for money. The pairing code below stays large. */
+.rt .mono { font-family: var(--tv-font); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; color: var(--tv-text-2); }
+.rt-live { margin: 0; color: var(--tv-text-2); font-size: .875rem; }
+.rt-banner { display: flex; gap: .75rem; align-items: flex-start; padding: 1rem; border: 1px dashed var(--tv-warning); border-radius: var(--tv-radius-lg); background: color-mix(in srgb, var(--tv-warning) 10%, var(--tv-surface)); color: var(--tv-text); }
 .rt-banner p { margin: .5rem 0 0; }
 .rt-tags { display: inline-flex; flex-wrap: wrap; gap: .25rem; }
 .rt-mt { margin-top: .75rem; }
 .rt-grid { display: grid; gap: 1rem; }
 @media (min-width: 900px) { .rt-grid { grid-template-columns: 1fr 1.2fr; } }
 .rt-kv { display: grid; gap: .5rem 1rem; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); margin: 0; }
-.rt-kv dt { font-size: .75rem; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.rt-kv dt { font-size: 13px; color: var(--tv-text-2); }
 .rt-kv dd { margin: .15rem 0 0; }
 .rt-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
-.rt-metrics > div { padding: .75rem; border: 1px solid var(--border); border-radius: 10px; background: var(--secondary); }
-.rt-metrics small { display: block; color: var(--muted); }
+.rt-metrics > div { padding: .75rem; border: 1px solid var(--tv-border); border-radius: var(--tv-radius-lg); background: var(--tv-subtle); }
+.rt-metrics small { display: block; color: var(--tv-text-2); }
 .rt-metrics strong { font-size: 1.6rem; }
 .rt-h3 { font-size: .95rem; margin: 1.25rem 0 .5rem; }
 .rt-rows, .rt-ops, .rt-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
-.rt-rows li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem; padding: .6rem .75rem; border: 1px solid var(--border); border-radius: 10px; min-height: 44px; }
+.rt-rows li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem; padding: .6rem .75rem; border: 1px solid var(--tv-border); border-radius: var(--tv-radius-lg); min-height: 44px; }
 .rt-rows li > span { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
-.rt-ops li { padding: .9rem; border: 1px solid var(--border); border-radius: 12px; display: grid; gap: .5rem; background: var(--card); }
+.rt-ops li { padding: .9rem; border: 1px solid var(--tv-border); border-radius: var(--tv-radius-lg); display: grid; gap: .5rem; background: var(--tv-surface); }
 .rt-op-main { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .rt-small { font-size: .85rem; margin: 0; }
 .rt-form, .rt-pair { display: grid; gap: .9rem; }
 @media (min-width: 768px) { .rt-pair { grid-template-columns: 2fr 1fr auto; align-items: end; } }
 .rt-seg { display: flex; gap: .5rem; border: 0; padding: 0; margin: 0; flex-wrap: wrap; }
 .rt-seg legend { margin-bottom: .4rem; }
-.rt-seg label { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; padding: 0 1rem; border: 1px solid var(--border); border-radius: 999px; cursor: pointer; }
-.rt-seg label:has(input:checked) { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 10%, transparent); }
-.rt-seg label:has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
-.rt-seg input { accent-color: var(--primary); }
-.rt-err { color: var(--destructive); }
+.rt-seg label { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; padding: 0 1rem; border: 1px solid var(--tv-border); border-radius: 999px; cursor: pointer; }
+.rt-seg label:has(input:checked) { border-color: var(--tv-primary); background: color-mix(in srgb, var(--tv-primary) 10%, transparent); }
+.rt-seg label:has(input:focus-visible) { outline: 2px solid var(--tv-primary); outline-offset: 2px; }
+.rt-seg input { accent-color: var(--tv-primary); }
+.rt-err { color: var(--tv-error); }
 .rt-actions { margin-top: .6rem; display: flex; gap: .5rem; flex-wrap: wrap; }
-.rt-code { margin-top: 1rem; padding: 1rem; border: 1px solid var(--primary); border-radius: 12px; display: grid; gap: .5rem; background: color-mix(in srgb, var(--primary) 6%, var(--card)); }
+.rt-code { margin-top: 1rem; padding: 1rem; border: 1px solid var(--tv-primary); border-radius: var(--tv-radius-lg); display: grid; gap: .5rem; background: color-mix(in srgb, var(--tv-primary) 6%, var(--tv-surface)); }
 .rt-code strong { font-size: 1.75rem; letter-spacing: .2em; }
+.rt-code strong { font-family: var(--tv-font); font-variant-numeric: tabular-nums; }
+.rt h2, .rt h3 { font-family: var(--tv-font); }

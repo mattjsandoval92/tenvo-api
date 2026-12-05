@@ -1,8 +1,12 @@
-/* Tenvo's client list. Each client opens its own page (ClientPage) for modules, program settings and
-   the owner's view; the list itself only summarises. */
+/* Tenvo's client list (Service UI v2). Each client opens its own page (ClientPage) for modules, program
+   settings and the owner's view; the list itself only summarises. */
 import { useEffect, useState, type FormEvent } from "react";
+import { Building2, Plus } from "lucide-react";
 import { api } from "./api";
 import { ClientPage, MODULES, type Client } from "./ClientPage";
+import { Badge, Button, Card, EmptyState, Field, LoadingRows, Message, StatTile, errorText } from "./ui2";
+import "./ui2/pages.css";
+import "./ClientPage.css";
 
 export function PlatformPanel({ onSelect, openClientId, onOpenClient }: {
   onSelect: () => Promise<void>;
@@ -10,50 +14,52 @@ export function PlatformPanel({ onSelect, openClientId, onOpenClient }: {
   openClientId: string | null;
   onOpenClient: (id: string | null) => void;
 }) {
-  const [clients, setClients] = useState<Client[]>([]), [error, setError] = useState(""), [busy, setBusy] = useState(false), [loaded, setLoaded] = useState(false);
-  const [name, setName] = useState(""), [slug, setSlug] = useState("");
-  async function refresh() { const data = await api<{ tenants: Client[] }>("/api/platform/tenants"); setClients(data.tenants); setLoaded(true); }
-  useEffect(() => { refresh().catch((e) => setError(e.message)); }, []);
+  const [clients, setClients] = useState<Client[]>(), [error, setError] = useState(""), [ok, setOk] = useState(""), [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState(false), [name, setName] = useState(""), [slug, setSlug] = useState("");
+  async function refresh() { const data = await api<{ tenants: Client[] }>("/api/platform/tenants"); setClients(data.tenants); }
+  useEffect(() => { refresh().catch((e) => setError(errorText(e))); }, []);
   async function enter(id: string, viewAs?: "owner") {
     await api("/api/staff/switch-tenant", { method: "POST", body: JSON.stringify(viewAs ? { tenantId: id, viewAs } : { tenantId: id }) });
     await onSelect();
   }
   async function create(e: FormEvent) {
-    e.preventDefault(); setBusy(true); setError("");
-    try { await api("/api/platform/tenants", { method: "POST", body: JSON.stringify({ name, slug }) }); setName(""); setSlug(""); await refresh(); }
-    catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    e.preventDefault(); setBusy(true); setError(""); setOk("");
+    try { await api("/api/platform/tenants", { method: "POST", body: JSON.stringify({ name, slug }) }); setOk(`${name} added.`); setName(""); setSlug(""); setAdding(false); await refresh(); }
+    catch (err) { setError(errorText(err)); } finally { setBusy(false); }
   }
 
+  if (!clients) return error ? <Message>{error}</Message> : <LoadingRows label="Loading clients" />;
   const open = clients.find((c) => c.id === openClientId);
   if (open) return <ClientPage client={open} onBack={() => onOpenClient(null)} onChanged={refresh} onEnter={enter} />;
-  if (openClientId && !loaded) return <p className="muted">Loading…</p>;
 
-  const moduleNames = (c: Client) => {
+  const features = (c: Client) => {
     const names = MODULES.filter((m) => c.modules?.includes(m.key)).map((m) => m.label);
     if (c.cold_beer) names.push("Cold Beer Tracker");
-    return names.length ? names.join(" · ") : "Core pages";
+    return names.length ? names.join(" · ") : "Core pages only";
   };
-  return <section>
-    <div className="metric-grid">
-      <div className="metric"><span>Clients</span><strong>{loaded ? clients.length : "—"}</strong></div>
-      <div className="metric"><span>Members</span><strong>{loaded ? clients.reduce((n, c) => n + c.members, 0) : "—"}</strong></div>
-      <div className="metric"><span>Active memberships</span><strong>{loaded ? clients.reduce((n, c) => n + c.memberships, 0) : "—"}</strong></div>
+  const autoSlug = (v: string) => v.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
+  return <div className="tv-pg tv-pg--wide">
+    <div className="client-stats">
+      <StatTile label="Clients" value={clients.length} />
+      <StatTile label="Members" value={clients.reduce((n, c) => n + c.members, 0).toLocaleString()} />
+      <StatTile label="Active memberships" value={clients.reduce((n, c) => n + c.memberships, 0).toLocaleString()} />
     </div>
-    {error && <p role="alert" className="error">{error}</p>}
-    <section className="card">
-      <div className="card-heading"><div><p className="eyebrow">TENVO PLATFORM</p><h2>Client workspaces</h2></div><button disabled={busy} onClick={() => refresh().catch((e) => setError(e.message))}>Refresh</button></div>
-      {loaded && !clients.length && <p className="muted">No clients yet. Add the first one below.</p>}
-      <ul className="client-list">{clients.map((c) => <li key={c.id} data-testid={`client-row-${c.slug}`}>
-        <div>
-          <h3>{c.name}</h3>
-          <p className="muted">{c.slug} · {c.status === "active" ? (c.operating_mode === "club" ? "Club memberships" : "Memberships and rewards") : c.status} · {c.members} members · {c.staff} staff</p>
-          <p>{moduleNames(c)}</p>
-        </div>
-        <div className="client-list-actions">
-          <button type="button" className="primary" onClick={() => onOpenClient(c.id)} data-testid={`button-manage-${c.slug}`}>Manage</button>
-        </div>
-      </li>)}</ul>
-    </section>
-    <section className="card"><h2>Add a client</h2><form className="platform-create" onSubmit={create}><label>Business name<input value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} /></label><label>Client slug<input value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="second-test-client" pattern="[a-z0-9]+(-[a-z0-9]+)*" required maxLength={60} /></label><button className="primary" disabled={busy}>Create workspace</button></form></section>
-  </section>;
+    {error && <Message>{error}</Message>}
+    {ok && <Message tone="ok">{ok}</Message>}
+    <Card title="Clients" action={<Button size="sm" variant={adding ? "secondary" : "primary"} icon={adding ? undefined : <Plus size={16} aria-hidden />} onClick={() => setAdding(!adding)}>{adding ? "Cancel" : "Add client"}</Button>}>
+      {adding && <form className="client-create" onSubmit={create}>
+        <Field label="Business name" value={name} onChange={(e) => { const v = e.target.value; if (!slug || slug === autoSlug(name)) setSlug(autoSlug(v)); setName(v); }} required maxLength={100} />
+        <Field label="Link name" value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="my-business" pattern="[a-z0-9]+(-[a-z0-9]+)*" required maxLength={60} help="Lowercase letters, numbers and dashes. Used in the member page link." />
+        <Button type="submit" variant="primary" disabled={busy}>{busy ? "Adding…" : "Add client"}</Button>
+      </form>}
+      {clients.length === 0 ? <EmptyState icon={<Building2 size={28} aria-hidden />} title="No clients yet" body="Add the first business to get started." />
+        : <ul className="tv-pg-list">{clients.map((c) => <li key={c.id} data-testid={`client-row-${c.slug}`}>
+          <button type="button" className="tv-pg-item tv-pg-item--top" onClick={() => onOpenClient(c.id)} data-testid={`button-manage-${c.slug}`}>
+            <span className="tv-pg-item__main"><strong>{c.name}</strong><span>{c.slug} · {c.operating_mode === "club" ? "Club memberships" : "Memberships and rewards"} · {c.members.toLocaleString()} members · {c.staff} staff</span><span className="tv-pg-wrap">{features(c)}</span></span>
+            <span />
+            <span className="tv-pg-item__end">{c.status === "active" ? <Badge tone="success">Active</Badge> : <Badge>{c.status}</Badge>}</span>
+          </button>
+        </li>)}</ul>}
+    </Card>
+  </div>;
 }
