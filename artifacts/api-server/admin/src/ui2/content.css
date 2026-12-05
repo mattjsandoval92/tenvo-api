@@ -52,3 +52,9 @@
 /* Old global rule styles every bare <aside>; the preview card is one. */
 .tv-shell aside.tv-preview-card { background: transparent; padding: 0; color: inherit; border: 0; }
 .tv-activity-check { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: 50%; background: var(--tv-success-subtle); color: var(--tv-success); }
+.tv-media-pick { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--tv-space-3); align-items: center; }
+.tv-media-pick img { width: 96px; height: 96px; object-fit: cover; border-radius: var(--tv-radius-md); background: var(--tv-subtle); }
+.tv-media-pick--wide { grid-template-columns: 160px minmax(0, 1fr); }
+.tv-media-pick--wide img { width: 160px; height: 90px; }
+.tv-appcard__img { width: calc(100% + 32px); margin: -16px -16px 4px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 18px 18px 0 0; }
+.tv-err { color: var(--tv-error); }

@@ -71,7 +71,8 @@ const ITEMS: Item[] = [
 
   { key: "push", label: "Announcements", icon: Megaphone, group: "content", minRole: "owner" },
   { key: "events", label: "Events", icon: CalendarDays, group: "content", minRole: "owner" },
-  { key: "brand", label: "App content", icon: Palette, group: "content" },
+  // App design is set by Tenvo, not the owner (the server enforces it too).
+  { key: "brand", label: "App content", icon: Palette, group: "content", minRole: "platform_admin" },
   { key: "socials", label: "Socials", icon: Camera, group: "content", minRole: "owner" },
 
   { key: "locations", label: "Locations", icon: MapPin, group: "setup" },

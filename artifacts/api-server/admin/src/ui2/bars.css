@@ -54,3 +54,5 @@
   .tv-today__stats { gap: var(--tv-space-3); }
 }
 .tv-shell .tv-barrow { border: 0; border-radius: 0; box-shadow: none; margin: 0; width: 100%; }
+.tv-barvideo { width: 100%; max-width: 320px; aspect-ratio: 9 / 16; max-height: 520px; border-radius: var(--tv-radius-lg); background: #000; object-fit: contain; }
+.tv-flush { margin: 0; }

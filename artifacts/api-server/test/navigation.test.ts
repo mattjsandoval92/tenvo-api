@@ -11,20 +11,20 @@ const hammer: NavContext = { ...base, club: true, modules: ["club", "points", "s
 const coldBeer: NavContext = { ...base, coldBeer: true, allowedSections: ["coldbeer", "members", "events", "push", "socials", "brand", "staff", "settings"] };
 
 describe("dashboard menu", () => {
-  it("gives Hammer Burger's owner the same 16 pages as before modules", () => {
+  it("gives Hammer Burger's owner the same pages as before modules, minus App content", () => {
     expect(keys(hammer)).toEqual([
-      "attendance", "brand", "catalog", "checkin", "clubtiers", "events", "locations", "members",
+      "attendance", "catalog", "checkin", "clubtiers", "events", "locations", "members",
       "overview", "payments", "push", "reports", "settings", "socials", "square", "staff",
     ]);
   });
 
-  it("gives Cold Beer's owner the same 8 pages as before modules", () => {
-    expect(keys(coldBeer)).toEqual(["brand", "coldbeer", "events", "members", "push", "settings", "socials", "staff"]);
+  it("gives Cold Beer's owner the same pages as before modules, minus App content", () => {
+    expect(keys(coldBeer)).toEqual(["coldbeer", "events", "members", "push", "settings", "socials", "staff"]);
   });
 
   it("gives a new business core pages only, with no POS, Square or catalog until switched on", () => {
     const k = keys(base);
-    expect(k).toEqual(["brand", "events", "locations", "members", "overview", "payments", "plans", "push", "redeem", "reports", "settings", "socials", "staff"]);
+    expect(k).toEqual(["events", "locations", "members", "overview", "payments", "plans", "push", "redeem", "reports", "settings", "socials", "staff"]);
     for (const m of ["square", "catalog", "integrations", "points", "checkin", "coldbeer"]) expect(k).not.toContain(m);
   });
 
@@ -73,11 +73,11 @@ describe("v2 places", () => {
   it("gives Cold Beer's owner Bars, Members, Content and Settings, every page kept", () => {
     expect(places(coldBeer)).toEqual([
       ["Bars", ["coldbeer"]], ["Members", ["members"]],
-      ["Content", ["push", "events", "brand", "socials"]], ["Settings", ["staff", "settings"]],
+      ["Content", ["push", "events", "socials"]], ["Settings", ["staff", "settings"]],
     ]);
   });
 
-  it("gives Hammer Burger's owner Today, Club, Members, Content and Settings with all 16 pages", () => {
+  it("gives Hammer Burger's owner Today, Club, Members, Content and Settings with all their pages", () => {
     const p = places(hammer);
     expect(p.map(([label]) => label)).toEqual(["Today", "Club", "Members", "Content", "Settings"]);
     expect(p.flatMap(([, pages]) => pages as string[]).sort()).toEqual(keys(hammer));
@@ -86,5 +86,12 @@ describe("v2 places", () => {
   it("keeps Tenvo's own tools in a Tenvo place for platform admins only", () => {
     expect(places({ ...coldBeer, role: "platform_admin", allowedSections: null }).map(([l]) => l)).toContain("Tenvo");
     expect(places(coldBeer).map(([l]) => l)).not.toContain("Tenvo");
+  });
+});
+
+describe("app design", () => {
+  it("is a Tenvo page: owners never see App content, platform admins do", () => {
+    expect(keys(hammer)).not.toContain("brand");
+    expect(keys({ ...hammer, role: "platform_admin" })).toContain("brand");
   });
 });
