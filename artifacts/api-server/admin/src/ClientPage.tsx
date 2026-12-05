@@ -1,11 +1,13 @@
-/* One client, as Tenvo manages it: what it has switched on, its program settings, and the pages its
+/* One client, as Tenvo manages it: what it has switched on, its program settings, and the places its
    owner sees. "View as owner" opens the business exactly as the owner sees it, with changes refused by
-   the server. "Open workspace" opens it with full platform access. */
+   the server. "Open workspace" opens it with full platform access. Service UI v2. */
 import { useState } from "react";
-import { ArrowLeft, Eye, LogIn } from "lucide-react";
+import { Eye, LogIn } from "lucide-react";
 import { api } from "./api";
 import { ClientSettings } from "./ClientSettings";
-import { buildNav, groupNav, type NavContext } from "./navigation";
+import { buildNav, buildPlaces, TAB_LABEL, type NavContext } from "./navigation";
+import { Badge, BackLink, Button, Card, Message, StatTile, errorText } from "./ui2";
+import "./ui2/pages.css";
 import "./ClientPage.css";
 
 export type Client = {
@@ -21,7 +23,7 @@ export const MODULES: Array<{ key: string; label: string; detail: string }> = [
   { key: "shift4", label: "Shift4", detail: "POS connection page." },
 ];
 // Pages a Cold Beer Tracker owner needs. Sent when the feature is switched on; cleared when it is switched off.
-const COLD_BEER_SECTIONS = ["coldbeer", "members", "events", "push", "socials", "brand", "staff", "settings"];
+const COLD_BEER_SECTIONS = ["overview", "coldbeer", "members", "events", "push", "socials", "brand", "staff", "settings"];
 
 export function ownerContext(c: Client): NavContext {
   return { role: "owner", club: c.operating_mode === "club", modules: c.modules ?? [], coldBeer: !!c.cold_beer, allowedSections: c.admin_sections ?? null };
@@ -37,70 +39,69 @@ export function ClientPage({ client: c, onBack, onChanged, onEnter }: {
   const active = c.status === "active";
   async function run(work: () => Promise<unknown>) {
     setBusy(true); setError("");
-    try { await work(); await onChanged(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    try { await work(); await onChanged(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
   const setModule = (key: string, enabled: boolean) => run(() => api(`/api/platform/tenants/${c.id}/modules`, { method: "PUT", body: JSON.stringify({ [key]: { enabled } }) }));
   const setColdBeer = (enabled: boolean) => run(() => api(`/api/platform/tenants/${c.id}/cold-beer`, {
     method: "PUT", body: JSON.stringify({ enabled, capabilities: { directory: true, community: false }, adminSections: enabled ? COLD_BEER_SECTIONS : null }),
   }));
-  const enter = (viewAs?: "owner") => { setBusy(true); setError(""); onEnter(c.id, viewAs).catch((e) => { setError((e as Error).message); setBusy(false); }); };
-  const ownerMenu = groupNav(buildNav(ownerContext(c)), ownerContext(c));
+  const enter = (viewAs?: "owner") => { setBusy(true); setError(""); onEnter(c.id, viewAs).catch((e) => { setError(errorText(e)); setBusy(false); }); };
+  const ctx = ownerContext(c);
+  const places = buildPlaces(buildNav(ctx), ctx).filter((p) => p.key !== "tenvo");
 
-  return <section className="client-page" data-testid={`client-page-${c.slug}`}>
-    <button type="button" className="client-back" onClick={onBack}><ArrowLeft size={16} aria-hidden="true" />All clients</button>
-    <div className="client-head">
+  return <section className="tv-pg tv-pg--wide client-page" data-testid={`client-page-${c.slug}`}>
+    <BackLink label="All clients" onClick={onBack} />
+    <div className="tv-pg-head">
       <div>
         <h2>{c.name}</h2>
-        <p className="muted">{c.slug} · {active ? "Active" : c.status} · {c.operating_mode === "club" ? "Club memberships" : "Memberships and rewards"}</p>
+        <p className="tv-pg-sub">{c.slug} · {c.operating_mode === "club" ? "Club memberships" : "Memberships and rewards"}</p>
       </div>
-      <div className="client-actions">
-        <button type="button" disabled={busy || !active} onClick={() => enter("owner")} data-testid="button-view-as-owner"><Eye size={16} aria-hidden="true" />View as owner</button>
-        <button type="button" className="primary" disabled={busy || !active} onClick={() => enter()} data-testid="button-open-workspace"><LogIn size={16} aria-hidden="true" />Open workspace</button>
+      <div className="tv-pg-actions">
+        {!active && <Badge>{c.status}</Badge>}
+        <Button icon={<Eye size={16} aria-hidden />} disabled={busy || !active} onClick={() => enter("owner")} data-testid="button-view-as-owner">View as owner</Button>
+        <Button variant="primary" icon={<LogIn size={16} aria-hidden />} disabled={busy || !active} onClick={() => enter()} data-testid="button-open-workspace">Open workspace</Button>
       </div>
     </div>
-    {error && <p role="alert" className="error">{error}</p>}
+    {error && <Message>{error}</Message>}
 
-    <div className="metric-grid">
-      <div className="metric"><span>Members</span><strong>{c.members}</strong></div>
-      <div className="metric"><span>Staff</span><strong>{c.staff}</strong></div>
-      <div className="metric"><span>Active memberships</span><strong>{c.memberships}</strong></div>
+    <div className="client-stats">
+      <StatTile label="Members" value={c.members.toLocaleString()} />
+      <StatTile label="Staff" value={c.staff.toLocaleString()} />
+      <StatTile label="Active memberships" value={c.memberships.toLocaleString()} />
     </div>
 
     <div className="client-columns">
       <div className="client-main">
-        <section className="card">
-          <div className="card-heading"><div><p className="eyebrow">MODULES</p><h3>What this business has</h3></div></div>
-          <ul className="client-modules">
+        <Card title="Modules">
+          <ul className="tv-pg-list">
             {MODULES.map((m) => <li key={m.key}>
-              <label>
-                <input type="checkbox" disabled={busy || !active} checked={!!c.modules?.includes(m.key)} onChange={(e) => setModule(m.key, e.target.checked)} data-testid={`module-${c.slug}-${m.key}`} />
-                <span><strong>{m.label}</strong><small>{m.detail}</small></span>
+              <label className="tv-pg-item client-module">
+                <span className="tv-pg-item__main"><strong>{m.label}</strong><span className="tv-pg-wrap">{m.detail}</span></span><span />
+                <span className="tv-pg-item__end"><input type="checkbox" className="tv-pg-switch" role="switch" aria-checked={!!c.modules?.includes(m.key)} disabled={busy || !active} checked={!!c.modules?.includes(m.key)} onChange={(e) => setModule(m.key, e.target.checked)} data-testid={`module-${c.slug}-${m.key}`} /></span>
               </label>
             </li>)}
-            <li>
-              <div className="client-feature">
-                <span><strong>Cold Beer Tracker</strong><small>{c.cold_beer ? "On. The owner sees the tracker and the pages it needs." : "Off."}</small></span>
-                <button type="button" disabled={busy || !active} onClick={() => setColdBeer(!c.cold_beer)} data-testid={`button-cold-beer-${c.slug}`}>{c.cold_beer ? "Turn off" : "Turn on"}</button>
-              </div>
-            </li>
+            <li><div className="tv-pg-item tv-pg-item--static">
+              <span className="tv-pg-item__main"><strong>Cold Beer Tracker</strong><span className="tv-pg-wrap">{c.cold_beer ? "On. The owner sees Bars and the pages it needs." : "Off."}</span></span><span />
+              <span className="tv-pg-item__end"><Button size="sm" disabled={busy || !active} onClick={() => setColdBeer(!c.cold_beer)} data-testid={`button-cold-beer-${c.slug}`}>{c.cold_beer ? "Turn off" : "Turn on"}</Button></span>
+            </div></li>
           </ul>
-        </section>
-
-        <section className="card">
-          <div className="card-heading"><div><p className="eyebrow">PROGRAM</p><h3>Program settings</h3></div></div>
+        </Card>
+        <Card title="Program settings">
           <ClientSettings key={c.id} clientId={c.id} clientName={c.name} onSaved={() => { onChanged().catch(() => undefined); }} />
-        </section>
+        </Card>
       </div>
 
-      <aside className="card client-owner-view" aria-labelledby="owner-menu-heading">
-        <p className="eyebrow">OWNER VIEW</p>
-        <h3 id="owner-menu-heading">Pages the owner sees</h3>
-        <p className="muted">Follows the modules and program on this page.</p>
-        {ownerMenu.map((g) => <div key={g.key} className="client-owner-group">
-          <p className="nav-group-label">{g.label}</p>
-          <ul>{g.items.map((i) => <li key={i.key}>{i.label}</li>)}</ul>
-        </div>)}
-        <button type="button" disabled={busy || !active} onClick={() => enter("owner")}><Eye size={16} aria-hidden="true" />View as owner</button>
+      <aside className="client-owner-view" aria-labelledby="owner-menu-heading">
+        <Card title={<span id="owner-menu-heading">What the owner sees</span>}>
+          <div className="tv-pg-form">
+            <p className="tv-pg-note">Their places and tabs, from the modules and program on this page.</p>
+            <ul className="client-places">{places.map((p) => { const Icon = p.icon; return <li key={p.key}>
+              <strong><Icon size={16} aria-hidden />{p.label}</strong>
+              {p.pages.length > 1 && <span>{p.pages.map((i) => TAB_LABEL[i.key] ?? i.label).join(" · ")}</span>}
+            </li>; })}</ul>
+            <Button block icon={<Eye size={16} aria-hidden />} disabled={busy || !active} onClick={() => enter("owner")}>View as owner</Button>
+          </div>
+        </Card>
       </aside>
     </div>
   </section>;

@@ -88,3 +88,16 @@
 .tv-pg-sub-section { display: grid; gap: var(--tv-space-3); padding-top: var(--tv-space-4); border-top: 1px solid var(--tv-border); }
 .tv-pg-h3 { margin: 0; font: 600 16px/22px var(--tv-font); }
 .tv-pg-price-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: var(--tv-space-3); align-items: center; padding: 12px 0; border-top: 1px solid var(--tv-border); }
+/* Loyalty pages */
+.tv-pg-list--boxed { border: 1px solid var(--tv-border); border-radius: var(--tv-radius-md); }
+.tv-pg-check { display: flex; align-items: center; gap: 10px; font: 500 14px/20px var(--tv-font); color: var(--tv-text); }
+.tv-pg-check input { width: 18px; height: 18px; accent-color: var(--tv-primary); }
+.tv-pg-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: var(--tv-space-4); }
+.tv-pg-stats > div { display: grid; gap: 4px; padding: var(--tv-space-4) var(--tv-space-5); border: 1px solid var(--tv-border); border-radius: var(--tv-radius-lg); background: var(--tv-surface); }
+.tv-pg-stats span { color: var(--tv-text-2); font-size: 13px; }
+.tv-pg-stats strong { font: 600 28px/32px var(--tv-font); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.tv-pg-pos { color: var(--tv-success); }
+.tv-pg-err { color: var(--tv-error) !important; }
+.tv-pg-tabs { max-width: 360px; }
+.tv-pg-slots--top li { align-items: start; }
+.tv-pg-slots--top li > .tv-btn { margin-top: 26px; justify-self: start; }

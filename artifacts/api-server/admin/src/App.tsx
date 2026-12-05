@@ -13,18 +13,15 @@ import { AppContentPage } from "./ui2/AppContentPage";
 import { SocialsPage } from "./ui2/SocialsPage";
 import { PaymentsPage } from "./ui2/PaymentsPage";
 import { PosTestConsole } from "./PosTestConsole";
-import { MembersPanel, PlansPanel } from "./Phase4Panels";
+import { MembershipsPage, MembersWithPoints, PointsPage, PosPage, RedeemPage } from "./ui2/LoyaltyPages";
 import { CheckInPage, AttendancePage } from "./ui2/ClubPages";
 import { CatalogPage, ReportsPage } from "./ui2/ReportsCatalogPages";
 import { BusinessSettingsPage, LocationsPage, StaffPage } from "./ui2/SettingsPages";
 
-import {RedemptionPanel} from "./RedemptionPanel";
 import {OverviewPanel} from "./OverviewPanel";
 import {PlatformPanel} from "./PlatformPanel";
 
-import { Shift4Panel } from "./Shift4Panel";
 import { SquarePanel } from "./SquarePanel";
-import { PointsPanel } from "./PointsPanel";
 
 import { ClubTiersPage } from "./ui2/ClubTiersPage";
 import { MemberPage } from "./MemberPage";
@@ -165,16 +162,16 @@ function StaffApp() {
     club && active === "attendance" && !isStaff ? <AttendancePage /> :
     club && isStaff ? <CheckInPage /> :
     club && clubHidden.includes(active) ? <OverviewPanel onMembers={()=>setActive("members")} onBrand={()=>setActive("brand")} /> :
-    active === "points" && hasPoints ? <PointsPanel session={session} /> :
-    (active === "redeem" || (session.staff.role === "staff" && !hasPoints)) ? <RedemptionPanel/> :
-    active === "integrations" ? <Shift4Panel /> :
+    active === "points" && hasPoints ? <PointsPage session={session} /> :
+    (active === "redeem" || (session.staff.role === "staff" && !hasPoints)) ? <RedeemPage /> :
+    active === "integrations" ? <PosPage /> :
     active === "catalog" ? <CatalogPage /> :
     active === "push" ? <UpdatesPage role={session.staff.role} /> : active === "events" ? <EventsPage /> :
     active === "reports" ? <ReportsPage /> :
     // Points businesses keep the older page for now: it has their Purchase Points tab.
-    active === "members" ? (hasPoints ? <MembersPanel role={session.staff.role} club={club} points={hasPoints} /> : <MembersPage role={session.staff.role} club={club} benefits={!isCbt} />) :
+    active === "members" ? (hasPoints && !club ? <MembersWithPoints session={session} role={session.staff.role} benefits={!isCbt} /> : <MembersPage role={session.staff.role} club={club} benefits={!isCbt} />) :
     active === "pos-test" && import.meta.env.DEV ? <PosTestConsole /> :
-    active === "plans" ? <PlansPanel /> :
+    active === "plans" ? <MembershipsPage /> :
     active === "locations" ? <LocationsPage /> :
     active === "staff" ? <StaffPage role={session.staff.role} meId={session.staff.id} /> :
     active === "brand" ? <AppContentPage businessName={session.tenantName ?? tenantName} /> :
