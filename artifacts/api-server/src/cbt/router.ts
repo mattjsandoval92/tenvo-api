@@ -1,4 +1,5 @@
 import express,{Router} from "express";
+import {deleteBarVideo,getBarVideo,setBarVideo} from "./videos";
 import {pool} from "@workspace/db";
 import {z} from "zod";
 import {requireMember,requireStaff} from "../middlewares/auth";
@@ -74,6 +75,9 @@ router.post("/admin/import",endpoint(async(req,res)=>{
   res.json({imported,synthetic:await isSynthetic(actor(req).tenantId)});
 }));
 router.put("/admin/partners/:barId",endpoint(async(req,res)=>res.json(await enrollPartner(actor(req),uuid.parse(req.params.barId),z.object({enrolled:z.boolean()}).strict().parse(req.body).enrolled))));
+router.get("/admin/bars/:id/video",endpoint(async(req,res)=>res.json(await getBarVideo(actor(req),uuid.parse(req.params.id)))));
+router.put("/admin/bars/:id/video",endpoint(async(req,res)=>res.json(await setBarVideo(actor(req),uuid.parse(req.params.id),req.body))));
+router.delete("/admin/bars/:id/video",endpoint(async(req,res)=>res.json(await deleteBarVideo(actor(req),uuid.parse(req.params.id)))));
 router.post("/admin/locations",endpoint(async(req,res)=>res.status(201).json(await saveLocation(actor(req),req.body))));
 router.put("/admin/assignments",endpoint(async(req,res)=>res.json(await assignStaff(actor(req),req.body))));
 router.post("/admin/offers",endpoint(async(req,res)=>res.json(await saveOffer(actor(req),req.body))));

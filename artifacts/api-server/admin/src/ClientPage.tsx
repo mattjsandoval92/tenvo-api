@@ -2,7 +2,7 @@
    owner sees. "View as owner" opens the business exactly as the owner sees it, with changes refused by
    the server. "Open workspace" opens it with full platform access. Service UI v2. */
 import { useState } from "react";
-import { Eye, LogIn } from "lucide-react";
+import { Eye, LogIn, Palette } from "lucide-react";
 import { api } from "./api";
 import { ClientSettings } from "./ClientSettings";
 import { buildNav, buildPlaces, TAB_LABEL, type NavContext } from "./navigation";
@@ -33,7 +33,7 @@ export function ClientPage({ client: c, onBack, onChanged, onEnter }: {
   client: Client;
   onBack: () => void;
   onChanged: () => Promise<void>;
-  onEnter: (id: string, viewAs?: "owner") => Promise<void>;
+  onEnter: (id: string, viewAs?: "owner", page?: "brand") => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const active = c.status === "active";
@@ -45,7 +45,7 @@ export function ClientPage({ client: c, onBack, onChanged, onEnter }: {
   const setColdBeer = (enabled: boolean) => run(() => api(`/api/platform/tenants/${c.id}/cold-beer`, {
     method: "PUT", body: JSON.stringify({ enabled, capabilities: { directory: true, community: false }, adminSections: enabled ? COLD_BEER_SECTIONS : null }),
   }));
-  const enter = (viewAs?: "owner") => { setBusy(true); setError(""); onEnter(c.id, viewAs).catch((e) => { setError(errorText(e)); setBusy(false); }); };
+  const enter = (viewAs?: "owner", page?: "brand") => { setBusy(true); setError(""); onEnter(c.id, viewAs, page).catch((e) => { setError(errorText(e)); setBusy(false); }); };
   const ctx = ownerContext(c);
   const places = buildPlaces(buildNav(ctx), ctx).filter((p) => p.key !== "tenvo");
 
@@ -85,6 +85,9 @@ export function ClientPage({ client: c, onBack, onChanged, onEnter }: {
               <span className="tv-pg-item__end"><Button size="sm" disabled={busy || !active} onClick={() => setColdBeer(!c.cold_beer)} data-testid={`button-cold-beer-${c.slug}`}>{c.cold_beer ? "Turn off" : "Turn on"}</Button></span>
             </div></li>
           </ul>
+        </Card>
+        <Card title="App design" action={<Button size="sm" icon={<Palette size={16} aria-hidden />} disabled={busy || !active} onClick={() => enter(undefined, "brand")} data-testid="button-app-design">Edit app design</Button>}>
+          <p className="tv-pg-note tv-pg-pad">Colours, type, logos and the app icon for this business's member app. Only Tenvo can change these; owners don't see this page.</p>
         </Card>
         <Card title="Program settings">
           <ClientSettings key={c.id} clientId={c.id} clientName={c.name} onSaved={() => { onChanged().catch(() => undefined); }} />

@@ -1,5 +1,4 @@
 import { presetOf } from "../server/tenant-modules";
-import { Storage } from "@google-cloud/storage";
 import JSZip from "jszip";
 import { eq } from "drizzle-orm";
 import { Router, type IRouter, type Response } from "express";
@@ -19,42 +18,15 @@ import {
   type AssetKind,
 } from "../server/brand-manager";
 import type { TenantRequest } from "../server/request-context";
+import { saveObject, sendObject } from "../server/object-storage";
 
 const router: IRouter = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
-const REPLIT_SIDECAR_ENDPOINT = "http://127.0.0.1:1106";
-const storage = new Storage({
-  credentials: {
-    audience: "replit",
-    subject_token_type: "access_token",
-    token_url: `${REPLIT_SIDECAR_ENDPOINT}/token`,
-    type: "external_account",
-    credential_source: {
-      url: `${REPLIT_SIDECAR_ENDPOINT}/credential`,
-      format: { type: "json", subject_token_field_name: "access_token" },
-    },
-    universe_domain: "googleapis.com",
-  },
-  projectId: "",
-});
-
-function bucket() {
-  const bucketId = process.env.DEFAULT_OBJECT_STORAGE_BUCKET_ID;
-  if (!bucketId) throw new Error("App Storage is not configured.");
-  return storage.bucket(bucketId);
-}
-
 function publicUrl(path: string): string {
   return `/api/assets/${path}`;
 }
 
-async function save(path: string, bytes: Buffer, contentType: string): Promise<void> {
-  await bucket().file(path).save(bytes, {
-    resumable: false,
-    contentType,
-    metadata: { cacheControl: "public, max-age=31536000, immutable" },
-  });
-}
+const save = saveObject;
 
 async function tenantFor(req: TenantRequest, res: Response) {
   const tenant = await db.query.tenants.findFirst({ where: eq(tenants.id, req.tenantId!) });
@@ -75,7 +47,8 @@ router.get("/admin/tenant/preview", requireStaff("manager"), async (req: TenantR
   });
 });
 
-router.patch("/admin/tenant/preview", requireStaff("owner"), async (req: TenantRequest, res): Promise<void> => {
+// App design (brand, artwork, app icon) is set by Tenvo. Owners and managers can still read the preview.
+router.patch("/admin/tenant/preview", requireStaff("platform_admin"), async (req: TenantRequest, res): Promise<void> => {
   const tenant = await tenantFor(req, res);
   if (!tenant) return;
   const draft = normalizeBrandTokens(req.body as BrandTokens, presetOf(tenant.features));
@@ -84,7 +57,7 @@ router.patch("/admin/tenant/preview", requireStaff("owner"), async (req: TenantR
   res.json({ draft: normalizeBrandTokens(updated!.draftTokens, presetOf(updated!.features)), contrastFailures: contrastFailures(draft) });
 });
 
-router.post("/admin/tenant/discard", requireStaff("owner"), async (req: TenantRequest, res): Promise<void> => {
+router.post("/admin/tenant/discard", requireStaff("platform_admin"), async (req: TenantRequest, res): Promise<void> => {
   const tenant = await tenantFor(req, res);
   if (!tenant) return;
   const [updated] = await db.update(tenants).set({ draftTokens: tenant.brandTokens, updatedAt: new Date() })
@@ -92,7 +65,7 @@ router.post("/admin/tenant/discard", requireStaff("owner"), async (req: TenantRe
   res.json({ draft: normalizeBrandTokens(updated!.draftTokens, presetOf(tenant.features)), configVersion: updated!.configVersion });
 });
 
-router.post("/admin/tenant/publish", requireStaff("owner"), async (req: TenantRequest, res): Promise<void> => {
+router.post("/admin/tenant/publish", requireStaff("platform_admin"), async (req: TenantRequest, res): Promise<void> => {
   const tenant = await tenantFor(req, res);
   if (!tenant) return;
   const draft = normalizeBrandTokens(tenant.draftTokens, presetOf(tenant.features));
@@ -131,7 +104,7 @@ router.post("/admin/tenant/publish", requireStaff("owner"), async (req: TenantRe
 });
 
 const assetUpload = upload.fields(ASSET_KINDS.map((name) => ({ name, maxCount: 1 })));
-router.post("/admin/assets", requireStaff(), assetUpload, async (req: TenantRequest, res): Promise<void> => {
+router.post("/admin/assets", requireStaff("platform_admin"), assetUpload, async (req: TenantRequest, res): Promise<void> => {
   try {
     const files = req.files as Record<string, Express.Multer.File[]> | undefined;
     const entries = ASSET_KINDS.flatMap((kind) => files?.[kind]?.map((file) => [kind, file] as const) ?? []);
@@ -170,26 +143,10 @@ router.get("/assets/*path", async (req, res): Promise<void> => {
     res.status(404).end();
     return;
   }
-  const file = bucket().file(pathValue);
-  const [exists] = await file.exists();
-  if (!exists) {
-    res.status(404).end();
-    return;
-  }
-  const [metadata] = await file.getMetadata();
-  res.set({
-    "Content-Type": metadata.contentType ?? "application/octet-stream",
-    "Cache-Control": "public, max-age=31536000, immutable",
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
-    "X-Content-Type-Options": "nosniff",
-  });
-  file.createReadStream().on("error", (error) => {
-    req.log.error({ err: error, path: pathValue }, "Stored asset stream failed");
-    if (!res.headersSent) res.status(500).end();
-  }).pipe(res);
+  if (!(await sendObject(req, res, pathValue))) res.status(404).end();
 });
 
-router.post("/admin/assets/app-icon", requireStaff("owner"), upload.single("appIcon"), async (req: TenantRequest, res): Promise<void> => {
+router.post("/admin/assets/app-icon", requireStaff("platform_admin"), upload.single("appIcon"), async (req: TenantRequest, res): Promise<void> => {
   try {
     if (!req.file) throw new Error("A PNG file is required in the appIcon field.");
     const image = await sniffAndCleanImage(req.file.buffer);

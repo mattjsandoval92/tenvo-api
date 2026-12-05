@@ -35,6 +35,18 @@ async function saveEvent(req:TenantRequest,res:any,next:any){const client=await 
  await client.query('INSERT INTO event_details(event_id,tenant_id,timezone,status,rsvp_capacity) VALUES($1,$2,$3,$4,$5) ON CONFLICT(event_id) DO UPDATE SET timezone=EXCLUDED.timezone,status=EXCLUDED.status,rsvp_capacity=EXCLUDED.rsvp_capacity',[row.id,req.tenantId,timezone,status,capacity]);
  const event=(await client.query(eventSelect+' WHERE e.id=$1 AND e.tenant_id=$2',[row.id,req.tenantId])).rows[0];await client.query('COMMIT');res.status(edit?200:201).json({event});
  }catch(e){await client.query('ROLLBACK');if(e instanceof Error&&!('code' in e))res.status(400).json({error:'INVALID_EVENT',message:e.message});else next(e);}finally{client.release();}}
+// Who is coming: every member with an RSVP for this event. A row exists only while they are attending.
+launchFeaturesRouter.get('/admin/events/:id/rsvps',requireStaff('manager'),async(req:TenantRequest,res,next)=>{
+ if(!uuid(req.params.id)){res.status(404).json({message:'Event not found.'});return;}
+ try{
+  const event=(await pool.query(eventSelect+' WHERE e.id=$1 AND e.tenant_id=$2',[req.params.id,req.tenantId])).rows[0];
+  if(!event){res.status(404).json({message:'Event not found.'});return;}
+  const rows=(await pool.query(`SELECT r.member_id AS "memberId", m.name, COALESCE(m.email, m.contact_email) AS email, m.phone, 'going' AS status, r.created_at AS "createdAt"
+   FROM event_rsvps r JOIN members m ON m.id=r.member_id AND m.tenant_id=r.tenant_id
+   WHERE r.event_id=$1 AND r.tenant_id=$2 ORDER BY r.created_at`,[req.params.id,req.tenantId])).rows;
+  res.json({rsvps:rows,counts:{going:rows.length,capacity:event.rsvpCapacity??null}});
+ }catch(e){next(e)}
+});
 launchFeaturesRouter.post('/admin/events',requireStaff('manager'),saveEvent);
 launchFeaturesRouter.patch('/admin/events/:id',requireStaff('manager'),saveEvent);
 // Availability is calculated from the server clock: no cron or device clock can grant extra uses.

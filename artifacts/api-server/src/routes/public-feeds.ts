@@ -63,8 +63,10 @@ router.get("/:slug/bars", resolvePublicTenantBySlug, async (req: TenantRequest, 
     const rows = (await pool.query(
       `SELECT b.id, b.name, b.city, b.address, b.lat, b.lng, b.verification,
         r.temperature, r.unit, r.measured_at AS "measuredAt",
-        EXISTS(SELECT 1 FROM cbt_partners p WHERE p.tenant_id=b.tenant_id AND p.bar_id=b.id AND p.enrolled) AS partner
+        EXISTS(SELECT 1 FROM cbt_partners p WHERE p.tenant_id=b.tenant_id AND p.bar_id=b.id AND p.enrolled) AS partner,
+        v.url AS "videoUrl", v.poster_url AS "videoPosterUrl"
        FROM cbt_bars b
+       LEFT JOIN cbt_bar_videos v ON v.tenant_id=b.tenant_id AND v.bar_id=b.id
        LEFT JOIN LATERAL (
          SELECT temperature, unit, measured_at FROM cbt_readings
          WHERE tenant_id=b.tenant_id AND bar_id=b.id ORDER BY measured_at DESC NULLS LAST, id DESC LIMIT 1
@@ -77,6 +79,7 @@ router.get("/:slug/bars", resolvePublicTenantBySlug, async (req: TenantRequest, 
         id: b.id, name: b.name, city: b.city, address: b.address,
         lat: b.lat, lng: b.lng, verified: b.verification === "verified", partner: b.partner,
         reading: b.temperature === null ? null : { temperature: Number(b.temperature), unit: b.unit, measuredAt: b.measuredAt },
+        video: b.videoUrl ? { url: b.videoUrl, posterUrl: b.videoPosterUrl ?? null } : null,
       })),
     });
   } catch (error) { failed(req, res, error, "bars"); }

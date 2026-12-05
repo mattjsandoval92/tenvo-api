@@ -152,3 +152,15 @@ export const cbtCarts=pgTable("cbt_carts",{
   generation:integer("generation").notNull(),providerId:text("provider_id").notNull(),
   checkoutUrl:text("checkout_url").notNull(),lines:jsonb("lines").notNull(),
 },t=>[primaryKey({columns:[t.tenantId,t.id]})]);
+// One video per bar (uploading a new one replaces it). url/posterUrl are media URLs issued by /admin/media.
+// Mirrored by migrations/20261206_cbt_bar_videos.sql.
+export const cbtBarVideos=pgTable("cbt_bar_videos",{
+  tenantId:uuid("tenant_id").notNull(),barId:uuid("bar_id").notNull(),
+  url:text("url").notNull(),posterUrl:text("poster_url"),durationSeconds:doublePrecision("duration_seconds"),
+  updatedAt:timestamp("updated_at",{withTimezone:true}).notNull().defaultNow(),
+  updatedBy:uuid("updated_by").references(()=>staffUsers.id,{onDelete:"set null"}),
+},t=>[
+  primaryKey({columns:[t.tenantId,t.barId]}),
+  foreignKey({name:"cbt_bar_videos_tenant_id_bar_id_fkey",columns:[t.tenantId,t.barId],foreignColumns:[cbtBars.tenantId,cbtBars.id]}).onDelete("cascade"),
+  check("cbt_bar_videos_duration_check",sql`${t.durationSeconds} IS NULL OR ${t.durationSeconds} > 0`),
+]);
