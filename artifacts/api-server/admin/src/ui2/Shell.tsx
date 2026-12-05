@@ -98,6 +98,7 @@ export function Shell(p: ShellProps) {
       {tabs.map((pl) => { const Icon = pl.icon; return <button key={pl.key} type="button" className="tv-tabitem" aria-current={!p.allClients?.active && current?.key === pl.key ? "page" : undefined} onClick={() => openPlace(pl)}><Icon size={22} aria-hidden /><span>{pl.label}</span></button>; })}
       {destinations > 5 && <button type="button" className="tv-tabitem" aria-haspopup="menu" aria-expanded={more} aria-current={(overflow.some((pl) => pl.key === current?.key) || p.allClients?.active) ? "page" : undefined} onClick={() => setMore((m) => !m)}><MoreHorizontal size={22} aria-hidden /><span>More</span></button>}
     </nav>
+    {more && <div className="tv-sheet-backdrop" aria-hidden onClick={() => setMore(false)} />}
     {more && <div className="tv-sheet" role="menu" aria-label="More places">
       {p.allClients && <button type="button" role="menuitem" onClick={() => { setMore(false); p.allClients!.onOpen(); }}><ShieldCheck size={20} />All clients</button>}
       {overflow.map((pl) => { const Icon = pl.icon; return <button key={pl.key} type="button" role="menuitem" onClick={() => openPlace(pl)}><Icon size={20} />{pl.label}</button>; })}
