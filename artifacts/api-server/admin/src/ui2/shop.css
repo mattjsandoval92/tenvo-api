@@ -1,0 +1,20 @@
+/* v2 Shop page. Every rule is scoped to tv- classes so old global element rules can't leak in. */
+.tv-shop { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--tv-space-4); }
+.tv-shop__connect { display: grid; gap: var(--tv-space-4); padding: var(--tv-space-4); max-width: 560px; }
+.tv-shop__connect .tv-body { margin: 0; }
+.tv-shop__form { display: grid; gap: var(--tv-space-3); justify-items: start; }
+.tv-shop__form > :first-child { width: 100%; }
+.tv-shop__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--tv-space-3); }
+.tv-shop__store { display: grid; gap: 2px; min-width: 0; }
+.tv-shop__store > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-shop__actions { display: flex; align-items: center; gap: var(--tv-space-2); flex-wrap: wrap; }
+.tv-shop__chart { position: relative; display: flex; align-items: flex-end; gap: 2px; height: 160px; padding: var(--tv-space-4) var(--tv-space-4) 28px; }
+.tv-shop__bar { flex: 1; min-width: 0; height: 100%; display: flex; align-items: flex-end; }
+.tv-shop__bar > span { display: block; width: 100%; border-radius: 3px 3px 0 0; background: var(--tv-primary); opacity: .85; }
+.tv-shop__bar:hover > span { opacity: 1; }
+.tv-shop__axis { position: absolute; left: var(--tv-space-4); right: var(--tv-space-4); bottom: 6px; display: flex; justify-content: space-between; }
+.tv-shop__order-end { display: flex; align-items: center; gap: var(--tv-space-3); flex-shrink: 0; }
+.tv-shop__footer { display: flex; justify-content: flex-end; }
+@media (max-width: 767px) { .tv-shop__chart { height: 120px; gap: 1px; } .tv-shop__order-end .tv-badge { display: none; } }
+.tv-shop .tv-seg__opt { white-space: nowrap; }
+@media (max-width: 767px) { .tv-shop .tv-stat .tv-money-l { font-size: 22px; letter-spacing: -0.02em; } }

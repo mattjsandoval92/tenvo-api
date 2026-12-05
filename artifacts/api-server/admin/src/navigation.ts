@@ -3,13 +3,13 @@
    checks a business name. Page keys are stable: they are used in ?panel= links and data-testids. */
 import {
   BarChart3, Beer, Camera, CalendarDays, CreditCard, FlaskConical, LayoutDashboard, Link2, MapPin, Megaphone,
-  PackageOpen, Palette, Receipt, ScanLine, Settings, ShieldCheck, Star, Terminal, Users,
+  PackageOpen, Palette, ShoppingBag, Receipt, ScanLine, Settings, ShieldCheck, Star, Terminal, Users,
 } from "lucide-react";
 import type { Session } from "./api";
 
 export type NavKey =
   | "overview" | "members" | "reports"
-  | "push" | "events" | "brand" | "socials"
+  | "push" | "events" | "brand" | "socials" | "shop"
   | "checkin" | "clubtiers" | "attendance"
   | "redeem" | "plans" | "payments" | "points" | "coldbeer"
   | "locations" | "staff" | "square" | "integrations" | "catalog" | "settings"
@@ -55,6 +55,8 @@ const ITEMS: Item[] = [
   { key: "overview", label: "Overview", icon: LayoutDashboard, group: "core" },
   { key: "members", label: "Members", icon: Users, group: "core" },
   { key: "reports", label: "Reports", icon: BarChart3, group: "core" },
+  // Shopify store numbers. Offered to Cold Beer businesses and any business with the shopify module.
+  { key: "shop", label: "Shop", icon: ShoppingBag, group: "core", minRole: "owner", available: (c) => c.coldBeer || has("shopify")(c) },
 
   { key: "coldbeer", label: "Cold Beer Tracker", icon: Beer, group: "coldbeer", available: (c) => c.coldBeer },
 
@@ -143,7 +145,7 @@ export type PlaceKey = "today" | "module" | "members" | "content" | "settings" |
 export type Place = { key: PlaceKey; label: string; icon: any; pages: Item[] };
 
 const PAGE_PLACE: Partial<Record<NavKey, PlaceKey>> = {
-  overview: "today", reports: "today",
+  overview: "today", reports: "today", shop: "today",
   members: "members",
   push: "content", events: "content", brand: "content", socials: "content",
   locations: "settings", staff: "settings", square: "settings", integrations: "settings", catalog: "settings", settings: "settings",
@@ -151,7 +153,7 @@ const PAGE_PLACE: Partial<Record<NavKey, PlaceKey>> = {
 };
 /** Short tab labels inside a place. */
 export const TAB_LABEL: Partial<Record<NavKey, string>> = {
-  push: "Updates", overview: "Summary", reports: "Reports", coldbeer: "Bars", brand: "App content", settings: "Business",
+  push: "Updates", overview: "Summary", shop: "Shop", reports: "Reports", coldbeer: "Bars", brand: "App content", settings: "Business",
   square: "Square", integrations: "POS", "rewards-test": "Rewards test", design: "Design system", "pos-test": "POS test",
 };
 
