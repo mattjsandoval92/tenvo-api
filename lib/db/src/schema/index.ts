@@ -12,3 +12,4 @@ export * from "./member-lifecycle";
 export * from "./square";
 export * from "./cold-beer";
 export * from "./posts";
+export * from "./shopify";

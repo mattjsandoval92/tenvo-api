@@ -17,6 +17,8 @@ const MINIMUM_REQUEST_DURATION_MS = 400;
 
 export type StaffPasswordResetMailer = {
   sendReset(email: string, resetUrl: string): Promise<unknown>;
+  /** Invitations reuse the reset link with invite copy. Test mailers may leave it out. */
+  sendInvite?(email: string, inviteUrl: string, details: { businessName: string; inviterName: string; name: string }): Promise<unknown>;
 };
 
 let testMailer: StaffPasswordResetMailer | undefined;
@@ -94,6 +96,30 @@ function resendMailer(): StaffPasswordResetMailer {
           }`,
         );
       }
+      return { id: result.id };
+    },
+    async sendInvite(email, inviteUrl, { businessName, inviterName, name }) {
+      const response = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          from,
+          to: [email],
+          subject: `You're invited to manage ${businessName} on Tenvo`,
+          text: [
+            `Hi ${name.split(/\s+/)[0] || "there"},`,
+            "",
+            `${inviterName} invited you to manage ${businessName} on Tenvo. It's where you update your app: bars and readings, events, updates, socials and members.`,
+            "",
+            `Set your password: ${inviteUrl}`,
+            "",
+            `Then sign in at ${absoluteUrl("admin", "/admin/")} with ${email}.`,
+            "This link expires in 7 days and can be used once.",
+          ].join("\n"),
+        }),
+      });
+      const result = (await response.json().catch(() => ({}))) as { id?: string; message?: string; name?: string };
+      if (!response.ok || !result.id) throw new Error(`Resend rejected the invite email (${response.status}): ${result.message ?? result.name ?? "unknown error"}`);
       return { id: result.id };
     },
   };
@@ -285,4 +311,62 @@ export async function confirmStaffPasswordReset(
 
     return { outcome: "ok" };
   });
+}
+const INVITE_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
+export type StaffInviteResult =
+  | { outcome: "sent"; staffId: string; created: boolean }
+  | { outcome: "email_in_use" }
+  | { outcome: "inactive" }
+  | { outcome: "delivery_unavailable" }
+  | { outcome: "delivery_failed" };
+
+/**
+ * Invite someone to run a business on Tenvo. Creates the owner account with an unusable random
+ * password (nobody ever knows it), then emails a one-time, 7-day link to choose their own password.
+ * Inviting the same person again sends a fresh link and voids the old one. An email that already
+ * belongs to another business is refused: staff emails are unique across Tenvo.
+ */
+export async function inviteStaffOwner(
+  input: { tenantId: string; businessName: string; inviterName: string; name: string; email: string },
+): Promise<StaffInviteResult> {
+  if (!isStaffPasswordResetDeliveryConfigured()) return { outcome: "delivery_unavailable" };
+  const existing = await db.query.staffUsers.findFirst({ where: eq(staffUsers.email, input.email) });
+  if (existing && existing.tenantId !== input.tenantId) return { outcome: "email_in_use" };
+  if (existing && !existing.active) return { outcome: "inactive" };
+
+  let staffId = existing?.id;
+  if (!staffId) {
+    const [created] = await db.insert(staffUsers).values({
+      tenantId: input.tenantId,
+      email: input.email,
+      name: input.name,
+      role: "owner",
+      permissions: {},
+      passwordHash: await bcrypt.hash(randomBytes(32).toString("base64url"), 12),
+    }).returning({ id: staffUsers.id });
+    staffId = created!.id;
+  }
+
+  const token = randomBytes(32).toString("base64url");
+  const [row] = await db.insert(staffPasswordResetTokens).values({
+    staffUserId: staffId,
+    tokenHash: staffPasswordResetTokenHash(token),
+    expiresAt: new Date(Date.now() + INVITE_LIFETIME_MS),
+  }).returning({ id: staffPasswordResetTokens.id, createdAt: staffPasswordResetTokens.createdAt });
+  const inviteUrl = absoluteUrl("admin", `/admin/#/reset-password?token=${encodeURIComponent(token)}&invite=1`);
+  try {
+    const m = mailer();
+    if (m.sendInvite) await m.sendInvite(input.email, inviteUrl, input);
+    else await m.sendReset(input.email, inviteUrl);
+  } catch {
+    await db.delete(staffPasswordResetTokens).where(eq(staffPasswordResetTokens.id, row!.id)).catch(() => undefined);
+    return { outcome: "delivery_failed" };
+  }
+  // Only the newest link works.
+  await db.update(staffPasswordResetTokens).set({ consumedAt: new Date() }).where(and(
+    eq(staffPasswordResetTokens.staffUserId, staffId),
+    ne(staffPasswordResetTokens.id, row!.id),
+    isNull(staffPasswordResetTokens.consumedAt),
+  ));
+  return { outcome: "sent", staffId, created: !existing };
 }

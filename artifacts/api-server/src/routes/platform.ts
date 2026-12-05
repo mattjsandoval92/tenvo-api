@@ -7,6 +7,7 @@ import { requireStaff } from "../middlewares/auth";
 import type { TenantRequest } from "../server/request-context";
 import { LIVE_CAPABILITIES } from "../cbt/core";
 import { CLUB_PRESETS, enabledModules, parseModules } from "../server/tenant-module-config";
+import { inviteStaffOwner } from "../server/staff-password-reset";
 
 const router: IRouter = Router();
 router.get("/platform/tenants", requireStaff("platform_admin"), async (_req, res) => {
@@ -43,6 +44,30 @@ const coldBeerInput = z.object({
   // Optional allow-list of owner dashboard sections for this business. Omit to leave the menu unchanged.
   adminSections: z.array(z.string().regex(/^[a-z][a-z0-9-]{1,30}$/)).max(40).nullable().optional(),
 }).strict();
+// Invite the business owner by email. They choose their own password from a one-time 7-day link.
+const inviteInput = z.object({ name: z.string().trim().min(1).max(160), email: z.string().trim().toLowerCase().email().max(254) });
+const INVITE_ERRORS: Record<string, [number, string]> = {
+  email_in_use: [409, "That email already has a Tenvo account for another business. Use a different email."],
+  inactive: [409, "That person's account is turned off. Turn it back on under Staff, then invite again."],
+  delivery_unavailable: [503, "Email isn't set up on Tenvo, so the invite can't be sent."],
+  delivery_failed: [502, "The invite email couldn't be sent. Try again in a minute."],
+};
+router.post("/platform/tenants/:id/invite-owner", requireStaff("platform_admin"), async (req: TenantRequest, res) => {
+  const id = z.string().uuid().safeParse(req.params.id);
+  const parsed = inviteInput.safeParse(req.body);
+  if (!id.success || !parsed.success) { res.status(400).json({ message: "Enter the owner's name and a valid email." }); return; }
+  const tenant = (await pool.query("SELECT id, name FROM tenants WHERE id=$1", [id.data])).rows[0];
+  if (!tenant) { res.status(404).json({ message: "Client not found." }); return; }
+  const inviter = (await pool.query("SELECT name FROM staff_users WHERE id=$1", [req.session.staffUserId])).rows[0];
+  const result = await inviteStaffOwner({ tenantId: id.data, businessName: tenant.name, inviterName: inviter?.name || "Tenvo", ...parsed.data });
+  if (result.outcome !== "sent") { const [code, message] = INVITE_ERRORS[result.outcome]!; res.status(code).json({ error: result.outcome, message }); return; }
+  await pool.query(
+    "INSERT INTO admin_audit_logs(tenant_id,staff_user_id,action,entity_type,entity_id,details) VALUES($1,$2,'staff.owner_invited','staff_user',$3,$4)",
+    [id.data, req.session.staffUserId!, result.staffId, JSON.stringify({ created: result.created })],
+  );
+  res.status(201).json({ staffId: result.staffId, created: result.created, email: parsed.data.email });
+});
+
 router.put("/platform/tenants/:id/cold-beer", requireStaff("platform_admin"), async (req: TenantRequest, res) => {
   const id = z.string().uuid().safeParse(req.params.id);
   const parsed = coldBeerInput.safeParse(req.body);

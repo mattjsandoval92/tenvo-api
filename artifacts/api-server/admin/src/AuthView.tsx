@@ -150,7 +150,7 @@ function ForgotPasswordForm({ onBack, onSuccess }: { onBack: () => void; onSucce
   );
 }
 
-function ResetPasswordForm({ token, onBack, onSuccess, onError }: { token: string; onBack: () => void; onSuccess: () => void; onError: (msg: string, reason: "expired"|"used"|"invalid"|"error") => void }) {
+function ResetPasswordForm({ token, invite, onBack, onSuccess, onError }: { token: string; invite?: boolean; onBack: () => void; onSuccess: () => void; onError: (msg: string, reason: "expired"|"used"|"invalid"|"error") => void }) {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
@@ -198,8 +198,8 @@ function ResetPasswordForm({ token, onBack, onSuccess, onError }: { token: strin
         <button type="button" className="back-button" onClick={onBack} aria-label="Cancel reset" data-testid="button-cancel-reset">
           <ArrowLeft size={20} />
         </button>
-        <h1 className="mt-2">Create new password</h1>
-        <p className="muted">Please enter your new password below.</p>
+        <h1 className="mt-2">{invite ? "Welcome to Tenvo" : "Create new password"}</h1>
+        <p className="muted">{invite ? "Choose a password for your account. You'll use it with your email to sign in." : "Please enter your new password below."}</p>
         <form onSubmit={submit} data-testid="form-reset-password">
           <PasswordInput
             label="New password"
@@ -219,7 +219,7 @@ function ResetPasswordForm({ token, onBack, onSuccess, onError }: { token: strin
           />
           {error && <p className="error" role="alert" aria-live="polite" data-testid="status-error">{error}</p>}
           <button className="primary mt-2" disabled={busy} data-testid="button-reset-submit">
-            {busy ? "Resetting password…" : "Reset password"}
+            {busy ? (invite ? "Setting password…" : "Resetting password…") : (invite ? "Set password" : "Reset password")}
           </button>
         </form>
       </section>
@@ -231,8 +231,8 @@ type AuthState =
   | { type: "login" }
   | { type: "forgot_password" }
   | { type: "forgot_password_success" }
-  | { type: "reset_password"; token: string }
-  | { type: "reset_password_success" }
+  | { type: "reset_password"; token: string; invite?: boolean }
+  | { type: "reset_password_success"; invite?: boolean }
   | { type: "reset_error"; message: string; reason: "expired" | "used" | "invalid" | "error" };
 
 function initialAuthState(): AuthState {
@@ -242,7 +242,7 @@ function initialAuthState(): AuthState {
       const params = new URLSearchParams(query || "");
       const token = params.get("token");
       if (token) {
-        return { type: "reset_password", token };
+        return { type: "reset_password", token, invite: params.get("invite") === "1" };
       }
       return {
         type: "reset_error",
@@ -298,15 +298,15 @@ export function AuthView({ onLogin }: { onLogin: (session: Session) => void }) {
     );
   }
   if (state.type === "reset_password") {
-    return <ResetPasswordForm token={state.token} onBack={() => setState({ type: "login" })} onSuccess={() => setState({ type: "reset_password_success" })} onError={(message, reason) => setState({ type: "reset_error", message, reason })} />;
+    return <ResetPasswordForm token={state.token} invite={state.invite} onBack={() => setState({ type: "login" })} onSuccess={() => setState({ type: "reset_password_success", invite: state.invite })} onError={(message, reason) => setState({ type: "reset_error", message, reason })} />;
   }
   if (state.type === "reset_password_success") {
     return (
       <main className="login-shell">
         <section className="login-card status-view">
           <CheckCircle2 size={48} className="success-icon" />
-          <h1>Password reset</h1>
-          <p className="muted">Your password has been successfully reset. You can now sign in with your new password.</p>
+          <h1>{state.invite ? "You're all set" : "Password reset"}</h1>
+          <p className="muted">{state.invite ? "Your password is set. Sign in with your email and new password." : "Your password has been successfully reset. You can now sign in with your new password."}</p>
           <button className="primary full-width mt-4" onClick={() => setState({ type: "login" })} data-testid="button-go-to-login">
             Sign in
           </button>
