@@ -21,6 +21,7 @@
     "@types/react-dom": "^19.2.7",
     "@vitejs/plugin-react": "^6.1.1",
     "file-type": "^22.0.2",
+    "framer-motion": "catalog:",
     "jszip": "^3.10.1",
     "lucide-react": "^1.42.0",
     "multer": "^2.3.0",

@@ -1,7 +1,10 @@
-import { useLayoutEffect, useState, type FormEvent } from "react";
+import { useLayoutEffect, useState, type FormEvent, type ReactNode } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Eye, EyeOff, ArrowLeft, CheckCircle2, AlertCircle } from "lucide-react";
 import { api, type Session } from "./api";
 import { PolicyLinks } from "./PolicyLinks";
+import { AuthBackdrop } from "./ui2/AuthBackdrop";
+import "./ui2/auth.css";
 
 function PasswordInput({
   value,
@@ -78,7 +81,6 @@ function LoginForm({ onLogin, onForgot }: { onLogin: (s: Session) => void; onFor
         <p className="eyebrow">YOUR TENVO WORKSPACE</p>
         <h1>Welcome back</h1>
         <p className="muted">Owners, staff, and platform admins sign in here.</p>
-        <PolicyLinks />
         <form onSubmit={submit} data-testid="form-login">
           <label>Email
             <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required disabled={busy} data-testid="input-login-email" />
@@ -101,6 +103,7 @@ function LoginForm({ onLogin, onForgot }: { onLogin: (s: Session) => void; onFor
             Forgot your password?
           </button>
         </div>
+        <div className="tv-auth__policy"><PolicyLinks /></div>
       </section>
     </main>
   );
@@ -277,14 +280,15 @@ export function AuthView({ onLogin }: { onLogin: (session: Session) => void }) {
     };
   }, []);
 
+  let content: ReactNode = null;
   if (state.type === "login") {
-    return <LoginForm onLogin={onLogin} onForgot={() => setState({ type: "forgot_password" })} />;
+    content = <LoginForm onLogin={onLogin} onForgot={() => setState({ type: "forgot_password" })} />;
   }
-  if (state.type === "forgot_password") {
-    return <ForgotPasswordForm onBack={() => setState({ type: "login" })} onSuccess={() => setState({ type: "forgot_password_success" })} />;
+  else if (state.type === "forgot_password") {
+    content = <ForgotPasswordForm onBack={() => setState({ type: "login" })} onSuccess={() => setState({ type: "forgot_password_success" })} />;
   }
-  if (state.type === "forgot_password_success") {
-    return (
+  else if (state.type === "forgot_password_success") {
+    content = (
       <main className="login-shell">
         <section className="login-card status-view">
           <CheckCircle2 size={48} className="success-icon" />
@@ -297,11 +301,11 @@ export function AuthView({ onLogin }: { onLogin: (session: Session) => void }) {
       </main>
     );
   }
-  if (state.type === "reset_password") {
-    return <ResetPasswordForm token={state.token} invite={state.invite} onBack={() => setState({ type: "login" })} onSuccess={() => setState({ type: "reset_password_success", invite: state.invite })} onError={(message, reason) => setState({ type: "reset_error", message, reason })} />;
+  else if (state.type === "reset_password") {
+    content = <ResetPasswordForm token={state.token} invite={state.invite} onBack={() => setState({ type: "login" })} onSuccess={() => setState({ type: "reset_password_success", invite: state.invite })} onError={(message, reason) => setState({ type: "reset_error", message, reason })} />;
   }
-  if (state.type === "reset_password_success") {
-    return (
+  else if (state.type === "reset_password_success") {
+    content = (
       <main className="login-shell">
         <section className="login-card status-view">
           <CheckCircle2 size={48} className="success-icon" />
@@ -314,8 +318,8 @@ export function AuthView({ onLogin }: { onLogin: (session: Session) => void }) {
       </main>
     );
   }
-  if (state.type === "reset_error") {
-    return (
+  else if (state.type === "reset_error") {
+    content = (
       <main className="login-shell">
         <section className="login-card status-view">
           <AlertCircle size={48} className="error-icon" />
@@ -332,5 +336,22 @@ export function AuthView({ onLogin }: { onLogin: (session: Session) => void }) {
     );
   }
 
-  return null;
+  return <AuthFrame step={state.type}>{content}</AuthFrame>;
+}
+
+/* Shared frame for every sign-in step: Motion backdrop plus a soft hand-off between steps. */
+function AuthFrame({ step, children }: { step: string; children: ReactNode }) {
+  const still = useReducedMotion();
+  return <div className="tv-auth">
+    <AuthBackdrop />
+    <AnimatePresence mode="wait" initial={!still}>
+      <motion.div
+        key={step}
+        initial={still ? false : { opacity: 0, y: 18, scale: 0.98, filter: "blur(6px)" }}
+        animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
+        exit={still ? undefined : { opacity: 0, y: -10, scale: 0.99, filter: "blur(4px)" }}
+        transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+      >{children}</motion.div>
+    </AnimatePresence>
+  </div>;
 }
