@@ -90,6 +90,19 @@ describe.runIf(process.env.CBT_TEST_DATABASE==="true")("Public app feeds and own
     await owner.delete(`/api/admin/posts/${mine.id}`).expect(404);
   });
 
+  it("serves the owner's chosen social posts and links, and nothing when Socials is off",async()=>{
+    const settings={showOnHome:true,showFollowButton:true,profiles:[{platform:"instagram",url:"https://www.instagram.com/synthetic"}],
+      posts:[{id:"p1",imageUrl:"https://example.test/a.jpg",postUrl:"https://www.instagram.com/p/a/",caption:"Cold one",altText:"A pint",visible:true},
+        {id:"p2",imageUrl:"https://example.test/b.jpg",postUrl:"https://www.instagram.com/p/b/",caption:"Hidden",altText:"A glass",visible:false}],instagramFeedMode:"selected"};
+    await owner.put("/api/admin/socials").set("Origin",origin).send(settings).expect(200);
+    const feed=(await request(app).get(`/api/public/${slug}/socials`).expect(200)).body;
+    expect(feed).toEqual({show:true,showFollowButton:true,profiles:[{platform:"instagram",url:"https://www.instagram.com/synthetic"}],
+      posts:[{id:"p1",imageUrl:"https://example.test/a.jpg",postUrl:"https://www.instagram.com/p/a/",caption:"Cold one",altText:"A pint"}]});
+    expect((await request(app).get(`/api/public/${otherSlug}/socials`).expect(200)).body.posts).toEqual([]);
+    await owner.put("/api/admin/socials").set("Origin",origin).send({...settings,showOnHome:false}).expect(200);
+    expect((await request(app).get(`/api/public/${slug}/socials`).expect(200)).body).toMatchObject({show:false,posts:[]});
+    await request(app).post(`/api/public/${slug}/socials`).expect(405);
+  });
   it("lists only published events",async()=>{
     const ids=(await pool.query(`INSERT INTO events(tenant_id,title,description,start_at,end_at) VALUES
       ($1,'SYNTHETIC published','Open to all','2030-01-01T02:00:00Z','2030-01-01T05:00:00Z'),
