@@ -49,6 +49,7 @@ function memberView(member: AuthenticatedMemberRequest["member"]) {
     phoneVerified: Boolean(member.phoneVerifiedAt),
     status: member.status,
     profileComplete: name.length >= 2 && name.length <= 80 && Boolean(normalizeMemberPhone(phone)),
+    createdAt: member.createdAt instanceof Date ? member.createdAt.toISOString() : null,
   };
 }
 
