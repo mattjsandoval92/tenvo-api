@@ -33,6 +33,9 @@ export const BALANCE_MIN_REFRESH_MS = 2_000;
 const LOCK_WAIT_MS = 6_000;
 const LOCK_POLL_MS = 200;
 const INLINE_RETRY_MAX_SECONDS = 3;
+/** How long a "no Square account for this phone" answer is reused, like a found balance. */
+export const NOT_FOUND_HOLD_MS = BALANCE_FRESH_MS;
+const NOT_FOUND_MAX_ENTRIES = 5_000;
 
 export type BalanceFreshness = "live" | "cached" | "stale";
 export type ConfirmedAccount = {
@@ -60,6 +63,27 @@ type StoredRow = {
   cursor: bigint;
   confirmedAt: Date;
 };
+
+// Process-local: each instance asks Square at most once per hold for a phone
+// with no loyalty account, instead of once per app refresh.
+const notFoundUntil = new Map<string, number>();
+const notFoundKey = (environment: string, tenantId: string, merchantId: string, generation: number, digest: string) =>
+  `${environment}|${tenantId}|${merchantId}|${generation}|${digest}`;
+function rememberNotFound(key: string) {
+  notFoundUntil.delete(key);
+  notFoundUntil.set(key, Date.now() + NOT_FOUND_HOLD_MS);
+  while (notFoundUntil.size > NOT_FOUND_MAX_ENTRIES) notFoundUntil.delete(notFoundUntil.keys().next().value!);
+}
+function heldNotFound(key: string) {
+  const until = notFoundUntil.get(key);
+  if (until === undefined) return false;
+  if (Date.now() < until) return true;
+  notFoundUntil.delete(key);
+  return false;
+}
+function forgetNotFound(match: (key: string) => boolean) {
+  for (const key of [...notFoundUntil.keys()]) if (match(key)) notFoundUntil.delete(key);
+}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const missingTable = (error: unknown) => (error as { code?: string })?.code === "42P01";
@@ -153,16 +177,19 @@ async function deleteRows(where: string, params: unknown[]) {
 
 /** Drops every stored balance for one restaurant and environment (disconnect, reconnect, revoked access). */
 export async function forgetBalanceSnapshots(environment: SquareEnvironment, tenantId: string) {
+  forgetNotFound((key) => key.startsWith(`${environment}|${tenantId}|`));
   await deleteRows("tenant_id=$1 AND environment=$2", [tenantId, environment]);
 }
 
 /** Drops stored balances for one phone at a restaurant (e.g. after an in-app enrollment). */
 export async function forgetPhoneBalanceSnapshots(environment: SquareEnvironment, tenantId: string, phone: string) {
   const digest = snapshotPhoneDigest(configured(environment), environment, tenantId, phone);
+  forgetNotFound((key) => key.startsWith(`${environment}|${tenantId}|`) && key.endsWith(`|${digest}`));
   await deleteRows("tenant_id=$1 AND environment=$2 AND phone_digest=$3", [tenantId, environment, digest]);
 }
 
 export async function clearBalanceSnapshotsForTests() {
+  notFoundUntil.clear();
   await deleteRows("true", []);
 }
 
@@ -240,6 +267,8 @@ export async function readConfirmedBalance(
     digest: snapshotPhoneDigest(connection.config, environment, tenantId, phone),
   };
   const lockName = `square-balance:${environment}:${tenantId}:${key.merchantId}:${key.generation}:${key.digest}`;
+  const missKey = notFoundKey(environment, tenantId, key.merchantId, key.generation, key.digest);
+  if (heldNotFound(missKey)) throw new SquareError("not_found");
   const result = (row: StoredRow, freshness: BalanceFreshness, retryAfterSeconds: number | null = null): ConfirmedBalance => ({
     account: row.account,
     seller: { merchantId: key.merchantId, generation: key.generation, programId: row.programId },
@@ -301,7 +330,8 @@ export async function readConfirmedBalance(
           reason === "rate_limited" ? (error as SquareError).retryAfterSeconds ?? 30 : 30);
       if (reason === "authorization" || reason === "permissions")
         await forgetBalanceSnapshots(environment, tenantId).catch(() => undefined);
-      else if ((reason === "not_found" || reason === "ambiguous_customer") && state.row)
+      if (reason === "not_found") rememberNotFound(missKey);
+      if ((reason === "not_found" || reason === "ambiguous_customer") && state.row)
         await deleteRows(
           "environment=$1 AND tenant_id=$2 AND merchant_id=$3 AND generation=$4 AND phone_digest=$5",
           [environment, tenantId, key.merchantId, key.generation, key.digest],

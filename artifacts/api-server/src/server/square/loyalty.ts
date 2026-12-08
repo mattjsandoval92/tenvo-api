@@ -4,6 +4,7 @@ import { configured, decrypt, squareJson, verifiedSeller, SquareError, SQUARE_DE
 import { readConfirmedBalance, type ConfirmedBalance } from "./balance-store";
 import { VersionedCache } from "./read-cache";
 import { programWebhookCursor } from "./webhooks";
+import { squareActivityPoints } from "./activity-points";
 
 type ProviderRow = Record<string, any>;
 
@@ -15,18 +16,6 @@ function money(value: any) {
   return Number.isSafeInteger(amount)
     ? { amount: amount, currency: safeText(value?.currency, 3) ?? "USD" }
     : null;
-}
-
-function pointsFor(event: ProviderRow): number | null {
-  const values = [
-    event.accumulate_points?.points,
-    event.accumulate_promotion_points?.points,
-    event.redeem_reward?.points,
-    event.adjust_points?.points,
-    event.expire_points?.points,
-  ];
-  const value = values.find((candidate) => Number.isSafeInteger(candidate));
-  return value === undefined ? null : Number(value);
 }
 
 function orderIdFor(event: ProviderRow): string | null {
@@ -298,7 +287,7 @@ function activityDto(event: ProviderRow) {
     id: safeText(event.id, 192) ?? "",
     type: safeText(event.type, 60) ?? "LOYALTY_EVENT",
     createdAt: safeText(event.created_at, 40),
-    points: pointsFor(event),
+    points: squareActivityPoints(event),
     locationId: safeText(event.location_id, 192),
     orderId,
   };

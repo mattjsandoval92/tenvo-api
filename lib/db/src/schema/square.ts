@@ -44,6 +44,8 @@ export const squareWebhookEvents=pgTable("square_webhook_events",{
   uniqueIndex("square_webhook_events_environment_event_id").on(t.environment,t.eventId),
   index("square_webhook_events_tenant_cursor").on(t.tenantId,t.environment,t.id),
   index("square_webhook_events_account_cursor").on(t.tenantId,t.environment,t.loyaltyAccountId,t.id),
+  index("square_webhook_events_merchant_cursor").on(t.tenantId,t.environment,t.merchantId,t.id),
+  index("square_webhook_events_program_cursor").on(t.tenantId,t.environment,t.merchantId,t.id).where(sql`${t.scope} IN ('program','tenant')`),
 ]);
 // Live Square Loyalty pilot: off by default; only listed members of the tenant may read their Square account.
 export const squareLoyaltyPilots=pgTable("square_loyalty_pilots",{

@@ -104,7 +104,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
       data={events:accountFilter==="account-one"?[
         {id:"event-earn",type:"ACCUMULATE_POINTS",loyalty_account_id:"account-one",location_id:"active-a",created_at:"2026-11-18T12:00:00Z",accumulate_points:{points:25,order_id:"order-one"}},
         {id:"event-earn",type:"ACCUMULATE_POINTS",loyalty_account_id:"account-one",location_id:"active-a",created_at:"2026-11-18T12:00:00Z",accumulate_points:{points:25,order_id:"order-one"}},
-        {id:"event-other-location",type:"REDEEM_REWARD",loyalty_account_id:"account-one",location_id:"active-b",created_at:"2026-11-18T11:00:00Z",redeem_reward:{points:100}},
+        {id:"event-other-location",type:"REDEEM_REWARD",loyalty_account_id:"account-one",location_id:"active-b",created_at:"2026-11-18T11:00:00Z",redeem_reward:{reward_id:"reward-one"}},
         {id:"event-other-account",type:"ACCUMULATE_POINTS",loyalty_account_id:"account-two",location_id:"active-a",created_at:"2026-11-18T10:00:00Z",accumulate_points:{points:500}},
       ]:[]};
     }
@@ -153,7 +153,7 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
   }
   function loyaltyEvent(eventId:string,createdAt:string,kind:"ACCUMULATE_POINTS"|"REDEEM_REWARD"|"ADJUST_POINTS"="ACCUMULATE_POINTS",accountId="account-one"){
     const payload=kind==="ACCUMULATE_POINTS"?{accumulate_points:{points:25,order_id:"synthetic-order"}}
-      :kind==="REDEEM_REWARD"?{redeem_reward:{points:100,order_id:"synthetic-order"}}
+      :kind==="REDEEM_REWARD"?{redeem_reward:{reward_id:"synthetic-reward",order_id:"synthetic-order"}}
         :{adjust_points:{points:-25}};
     return {merchant_id:merchant,event_id:eventId,type:"loyalty.event.created",created_at:createdAt,
       data:{object:{loyalty_event:{id:`loyalty-${eventId}`,loyalty_account_id:accountId,type:kind,...payload}}}};
@@ -749,6 +749,11 @@ describe.runIf(process.env.SQUARE_TEST_DATABASE==="true")("Square isolated selle
       const missing=await me(await memberToken(memberId)).expect(404);
       expect(missing.body).toMatchObject({error:"SQUARE_ACCOUNT_NOT_FOUND",accountMatch:"not_found",message:expect.stringContaining("0199")});
       expect(missing.body).not.toHaveProperty("account");
+      // A repeat read (the app refreshing) reuses the answer instead of searching Square again.
+      const searches=()=>mockFetch.mock.calls.filter(([input]:any[])=>new URL(String(input)).pathname==="/v2/loyalty/accounts/search").length;
+      const searchedBefore=searches();
+      await me(await memberToken(memberId)).expect(404);
+      expect(searches()).toBe(searchedBefore);
       mockFetch.mockImplementation(original);
       ambiguousPhone=true;
       const ambiguous=await me(await memberToken(f.members[0].id)).expect(409);

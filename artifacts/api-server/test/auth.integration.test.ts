@@ -148,6 +148,7 @@ describe("member authentication tenant isolation", () => {
       .set("X-Tenant-Id", tenantTwo.slug);
     expect(response.status).toBe(200);
     expect(response.body.member.email).toBe(email("one-a"));
+    expect(Number.isFinite(Date.parse(response.body.member.createdAt))).toBe(true);
   });
 
   it("makes a code unusable after six incorrect attempts", async () => {

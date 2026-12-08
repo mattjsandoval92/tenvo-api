@@ -253,11 +253,17 @@ export function accountWebhookCursor(
   loyaltyAccountId: string,
   upTo?: bigint,
 ) {
+  // Two index lookups (the account's own rows, then program/restaurant rows)
+  // instead of one OR filter that walks every other member's notifications.
   return cursorQuery(
-    `SELECT COALESCE(max(id),0)::text AS cursor FROM square_webhook_events
-      WHERE tenant_id=$1 AND environment=$2 AND merchant_id=$3
-        AND (loyalty_account_id=$4 OR scope IN ('program','tenant'))
-        AND ($5::bigint IS NULL OR id<=$5::bigint)`,
+    `SELECT COALESCE(GREATEST(
+        (SELECT max(id) FROM square_webhook_events
+          WHERE tenant_id=$1 AND environment=$2 AND loyalty_account_id=$4 AND merchant_id=$3
+            AND ($5::bigint IS NULL OR id<=$5::bigint)),
+        (SELECT max(id) FROM square_webhook_events
+          WHERE tenant_id=$1 AND environment=$2 AND merchant_id=$3 AND scope IN ('program','tenant')
+            AND ($5::bigint IS NULL OR id<=$5::bigint))
+      ),0)::text AS cursor`,
     [tenantId, environment, merchantId, loyaltyAccountId, upTo === undefined ? null : upTo.toString()],
   );
 }

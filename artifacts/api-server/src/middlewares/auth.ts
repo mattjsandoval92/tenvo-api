@@ -10,6 +10,8 @@ import {
 } from "../server/member-browser-session";
 import type { TenantRequest } from "../server/request-context";
 
+export const SESSION_TOUCH_INTERVAL_MS = 5 * 60 * 1000;
+
 declare module "express-session" {
   interface SessionData {
     staffUserId?: string;
@@ -68,7 +70,12 @@ export async function requireMember(
       res.status(401).json({ error: "MEMBER_SESSION_INVALID", message: "The member session is invalid or expired." });
       return;
     }
-    await db.update(memberSessions).set({ lastUsedAt: new Date() }).where(eq(memberSessions.id, session.id));
+    // Record activity at most every few minutes: the app polls, and a write on
+    // every authenticated read adds load without telling us anything new.
+    const now = new Date();
+    if (!(session.lastUsedAt instanceof Date) || now.getTime() - session.lastUsedAt.getTime() >= SESSION_TOUCH_INTERVAL_MS) {
+      await db.update(memberSessions).set({ lastUsedAt: now }).where(eq(memberSessions.id, session.id));
+    }
     req.memberId = member.id;
     req.member = member;
     req.memberSession = session;
