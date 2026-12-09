@@ -13,6 +13,7 @@ import router from "./routes";
 import shift4Router from "./routes/shift4";
 import instagramPrivacyRouter from "./routes/instagram-privacy";
 import publicPrivacyRouter from "./routes/public-privacy";
+import coldBeerLegalRouter from "./routes/cold-beer-legal";
 import publicFeedsRouter from "./routes/public-feeds";
 import { cbtWebhooks } from "./cbt/router";
 import { logger } from "./lib/logger";
@@ -65,6 +66,7 @@ app.use("/api/integrations/instagram", instagramPrivacyRouter);
 app.use("/api/cbt/shopify-webhooks",cbtWebhooks);
 // Public notices do not require a staff/member session or tenant selection.
 app.use(publicPrivacyRouter);
+app.use(coldBeerLegalRouter);
 // Signed-out app feeds are readable from any origin; see routes/public-feeds.ts.
 app.use("/api/public", publicFeedsRouter);
 
