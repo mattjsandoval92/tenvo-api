@@ -130,7 +130,7 @@ memberPreferencesRouter.get('/admin/marketing/members.csv', requireStaff('manage
       `SELECT m.name, COALESCE(m.contact_email, m.email) AS email, m.phone, p.zip, COALESCE(p.email_opt_in,false) AS email_opt_in, p.email_opt_in_at,
               COALESCE(p.sms_opt_in,false) AS sms_opt_in, p.sms_opt_in_at, m.created_at
          FROM members m LEFT JOIN member_marketing_preferences p ON p.member_id=m.id AND p.tenant_id=m.tenant_id
-        WHERE m.tenant_id=$1 ORDER BY m.created_at DESC`, [req.tenantId])).rows;
+        WHERE m.tenant_id=$1 AND NOT EXISTS (SELECT 1 FROM member_review_logins r WHERE r.member_id=m.id) ORDER BY m.created_at DESC`, [req.tenantId])).rows;
     const head = ['Name', 'Email', 'Phone', 'ZIP', 'Email offers', 'Email opt-in date', 'Text offers', 'Text opt-in date', 'Joined'];
     const body = rows.map((r) => [r.name, r.email, r.phone, r.zip, r.email_opt_in ? 'Yes' : 'No', r.email_opt_in_at?.toISOString?.() ?? '', r.sms_opt_in ? 'Yes' : 'No', r.sms_opt_in_at?.toISOString?.() ?? '', r.created_at?.toISOString?.() ?? ''].map(csvCell).join(','));
     res.set('Content-Type', 'text/csv; charset=utf-8');

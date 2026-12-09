@@ -68,7 +68,42 @@ export function MembersPage({ role, club, benefits, marketing = false }: { role:
             </button></li>)}</ul>
           : <DataTable columns={columns} rows={sorted} rowKey={(m) => m.id} onRowClick={(m) => setOpen(m.id)} />}
     </Card>
+    {(role === "manager" || role === "owner" || role === "platform_admin") && <AppReviewCard />}
   </div>;
+}
+
+/* App Store and Google Play reviewers can't receive a sign-in text, so they get their own login. The
+   password is shown once, right after it's made; making a new one replaces the old one. */
+type ReviewLogin = { username: string; expiresAt: string; active?: boolean; password?: string };
+function AppReviewCard() {
+  const [login, setLogin] = useState<ReviewLogin | null | undefined>(undefined);
+  const [fresh, setFresh] = useState<ReviewLogin | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => { api<{ login: ReviewLogin | null }>("/api/admin/app-review-login").then((r) => setLogin(r.login)).catch((e) => setError(errorText(e))); }, []);
+  async function issue() {
+    if (login && !window.confirm("Make a new password? The old one stops working right away.")) return;
+    setBusy(true); setError("");
+    try { const r = await api<{ login: ReviewLogin }>("/api/admin/app-review-login", { method: "POST" }); setFresh(r.login); setLogin(r.login); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+  return <Card>
+    <div style={{ display: "grid", gap: 12, padding: 20 }}>
+      <div style={{ display: "grid", gap: 4 }}>
+        <span className="tv-label">App Store review login</span>
+        <span className="tv-meta tv-faint">Apple and Google reviewers can't get a sign-in text. Give them this login in the review notes. In the app they tap “App Store review sign-in” under the sign-in button. It isn't counted in your marketing list.</span>
+      </div>
+      {error && <Message>{error}</Message>}
+      {login === undefined && !error ? <span className="tv-meta tv-faint">Loading…</span>
+        : fresh ? <div style={{ display: "grid", gap: 6 }}>
+            <span className="tv-meta">Username: <code>{fresh.username}</code></span>
+            <span className="tv-meta">Password: <code>{fresh.password}</code></span>
+            <span className="tv-meta tv-faint">Copy these now. The password won't be shown again. Works until {day(fresh.expiresAt)}.</span>
+          </div>
+        : login ? <span className="tv-meta">Username <code>{login.username}</code> · {login.active ? `works until ${day(login.expiresAt)}` : "expired"}</span>
+        : <span className="tv-meta tv-faint">No review login yet.</span>}
+      <div><Button size="sm" variant="secondary" disabled={busy || login === undefined} onClick={issue}>{busy ? "Making…" : login ? "Make a new password" : "Make review login"}</Button></div>
+    </div>
+  </Card>;
 }
 
 function MemberDetail({ id, role, benefits, onBack }: { id: string; role: string; benefits: boolean; onBack: (notice?: string) => void }) {

@@ -100,3 +100,45 @@ export async function signInReviewMember(tenantId:string,username:unknown,passwo
   return{ok:true as const,token,member};
  });
 }
+
+// One reviewer login per business, made from the dashboard so App Store / Play reviewers can get past
+// SMS sign-in. The password is generated here and shown once; only its hash is stored.
+const REVIEW_NAME='App Store Review';
+const reviewUsername=(slug:string)=>normalizeReviewUsername(`review@${slug.replace(/[^a-z0-9-]/gi,'').toLowerCase()||'app'}`)!;
+function newReviewPassword():string{
+ const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+ const bytes=randomBytes(20);let out='';
+ for(const b of bytes)out+=alphabet[b%alphabet.length];
+ return `${out.slice(0,5)}-${out.slice(5,10)}-${out.slice(10,15)}-${out.slice(15,20)}`;
+}
+export type ReviewLoginInfo={username:string;expiresAt:string;active:boolean}|null;
+export async function getReviewLoginInfo(tenantId:string):Promise<ReviewLoginInfo>{
+ await ensureMemberReviewLogins();
+ const row=(await pool.query(`SELECT username,expires_at,active FROM member_review_logins WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 1`,[tenantId])).rows[0];
+ return row?{username:row.username,expiresAt:new Date(row.expires_at).toISOString(),active:Boolean(row.active)&&new Date(row.expires_at).getTime()>Date.now()}:null;
+}
+// Creates the reviewer member and login, or gives the existing one a new password and 90 more days.
+export async function issueReviewLogin(tenantId:string,slug:string):Promise<{username:string;password:string;expiresAt:string}>{
+ await ensureMemberReviewLogins();
+ const password=newReviewPassword(),hash=await hashReviewPassword(password),expiresAt=new Date(Date.now()+90*24*60*60*1000);
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const existing=(await client.query(`SELECT r.id,r.member_id,r.username FROM member_review_logins r JOIN members m ON m.id=r.member_id WHERE r.tenant_id=$1 AND m.status='active' ORDER BY r.created_at DESC LIMIT 1 FOR UPDATE OF r`,[tenantId])).rows[0];
+  let username:string;
+  if(existing){
+   username=existing.username;
+   await client.query(`UPDATE member_review_logins SET password_hash=$1,expires_at=$2,active=true WHERE id=$3`,[hash,expiresAt,existing.id]);
+   // A new password signs out sessions made with the old one.
+   await client.query(`DELETE FROM member_sessions WHERE tenant_id=$1 AND member_id=$2`,[tenantId,existing.member_id]);
+  }else{
+   username=reviewUsername(slug);
+   await client.query(`DELETE FROM member_review_logins WHERE tenant_id=$1`,[tenantId]);
+   const member=(await client.query(`INSERT INTO members(tenant_id,name,member_since,status) VALUES($1,$2,now(),'active') RETURNING id`,[tenantId,REVIEW_NAME])).rows[0];
+   await client.query(`INSERT INTO member_review_logins(tenant_id,member_id,username,password_hash,active,expires_at) VALUES($1,$2,$3,$4,true,$5)`,[tenantId,member.id,username,hash,expiresAt]);
+  }
+  await client.query('COMMIT');
+  return {username,password,expiresAt:expiresAt.toISOString()};
+ }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}
+ finally{client.release();}
+}
