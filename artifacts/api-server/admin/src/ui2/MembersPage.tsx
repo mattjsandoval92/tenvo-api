@@ -7,7 +7,7 @@ import { BackLink, Badge, Button, Card, DataTable, EmptyState, Field, LoadingRow
 import { usePhone } from "./coldbeer-data";
 import "./content.css";
 
-type Member = { id: string; name: string; email: string | null; phone: string | null; phoneVerifiedAt?: string | null; status: string; memberSince: string | null; createdAt: string; marketing?: { zip: string | null; emailOptIn: boolean; smsOptIn: boolean } };
+type Member = { id: string; name: string; email: string | null; phone: string | null; phoneVerifiedAt?: string | null; status: string; memberSince: string | null; createdAt: string; marketing?: { zip: string | null; emailOptIn: boolean; smsOptIn: boolean; clubEarlyAccess?: boolean } };
 type Profile = {
   member: { id: string; name: string; email: string | null; phone: string | null; status: string; member_since: string | null; created_at: string; lifetime_value_cents: number; visit_count: number; last_seen: string | null; average_days_between_visits: number | null; preferred_location: string | null };
   redemptions: Array<{ id: string; redeemed_at: string; benefit_key: string; quantity: number; source: string | null; note: string | null; location_name: string }>;
@@ -43,6 +43,7 @@ export function MembersPage({ role, club, benefits, marketing = false }: { role:
     { key: "email", label: "Email", width: "28%", render: (m) => m.email || <span className="tv-faint">—</span> },
     ...(marketing ? [
       { key: "zip", label: "ZIP", width: 80, render: (m: Member) => m.marketing?.zip || <span className="tv-faint">—</span> },
+      { key: "club", label: "Club list", width: 110, render: (m: Member) => m.marketing?.clubEarlyAccess ? <Badge tone="success">Early access</Badge> : <span className="tv-faint">—</span> },
       { key: "offers", label: "Offers", width: 150, render: (m: Member) => m.marketing?.emailOptIn || m.marketing?.smsOptIn
         ? <span style={{ display: "inline-flex", gap: 6 }}>{m.marketing.emailOptIn && <Badge tone="success">Email</Badge>}{m.marketing.smsOptIn && <Badge tone="success">Text</Badge>}</span>
         : <span className="tv-faint">None</span> },
