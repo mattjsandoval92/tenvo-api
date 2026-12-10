@@ -134,13 +134,13 @@ export async function completeShopifyAuthorization(tenantId: string, ownerId: st
   // Shopify tells us when the app is removed, so the connection never shows as live when it isn't.
   await graphql(shop, token.access_token, c, `mutation($uri: URL!) { webhookSubscriptionCreate(topic: APP_UNINSTALLED, webhookSubscription: { uri: $uri, format: JSON }) { userErrors { message } } }`,
     { uri: absoluteUrl("api", "/api/shopify/webhooks") }).catch(() => undefined);
-  kpiCache.delete(tenantId);
+  kpiCache.delete(tenantId); catalogCache.delete(tenantId);
   return shop;
 }
 
 export async function disconnectShopify(tenantId: string, reason: "disconnected" | "revoked" = "disconnected") {
   await pool.query(`UPDATE tenant_shopify_connections SET status=$2, token_ciphertext=NULL, disconnected_at=now(), generation=generation+1, updated_at=now() WHERE tenant_id=$1`, [tenantId, reason]);
-  kpiCache.delete(tenantId);
+  kpiCache.delete(tenantId); catalogCache.delete(tenantId);
 }
 
 /** app/uninstalled and the mandatory privacy webhooks. Tenvo keeps no Shopify customer data. */
@@ -232,4 +232,63 @@ export async function shopifyKpis(tenantId: string, days: number, force = false)
   };
   kpiCache.set(tenantId, { at: Date.now(), days, data });
   return data;
+}
+
+// Public catalog for the business's app shop: active products that are on the Online Store, with
+// variants and a cart link. Checkout stays on Shopify: the app sends buyers to {storeUrl}/cart/{variant}:{qty},...
+// Cached per business so app traffic doesn't reach Shopify on every open.
+export type ShopifyCatalog = {
+  shop: { name: string; currency: string; storeUrl: string; cartUrl: string };
+  products: Array<{
+    id: string; handle: string; title: string; type: string; url: string; price: number; compareAtPrice: number | null; available: boolean;
+    image: string | null; images: string[]; options: Array<{ name: string; values: string[] }>;
+    variants: Array<{ id: string; title: string; price: number; compareAtPrice: number | null; available: boolean; options: Record<string, string>; image: string | null }>;
+  }>;
+  fetchedAt: string;
+};
+const catalogCache = new Map<string, { at: number; data: ShopifyCatalog }>();
+const CATALOG_MS = 5 * 60 * 1000;
+const numericId = (gid: string) => gid.split("/").pop() ?? gid;
+const money = (v: unknown) => (v == null || v === "" ? null : Math.round(Number(v) * 100) / 100);
+
+export async function shopifyCatalog(tenantId: string): Promise<ShopifyCatalog> {
+  const c = shopifyConfig(); if (!c) throw new ShopifyError("configuration");
+  const cached = catalogCache.get(tenantId);
+  if (cached && Date.now() - cached.at < CATALOG_MS) return cached.data;
+  const row = (await pool.query("SELECT shop,token_ciphertext,status,shop_name,currency FROM tenant_shopify_connections WHERE tenant_id=$1", [tenantId])).rows[0];
+  if (!row || row.status !== "connected" || !row.token_ciphertext) throw new ShopifyError("not_connected");
+  const token = decrypt(row.token_ciphertext, tenantId, row.shop, c);
+  const data = await graphql(row.shop, token, c, `{
+    shop { name currencyCode primaryDomain { url } }
+    products(first: 100, query: "status:active", sortKey: PUBLISHED_AT, reverse: true) { nodes {
+      id handle title productType onlineStoreUrl
+      featuredImage { url } images(first: 8) { nodes { url } }
+      options { name values }
+      variants(first: 100) { nodes { id title price compareAtPrice availableForSale selectedOptions { name value } image { url } } } } } }`);
+  const storeUrl = String(data.shop?.primaryDomain?.url ?? `https://${row.shop}`).replace(/\/$/, "");
+  const products = (data.products?.nodes ?? [])
+    .filter((p: any) => p.onlineStoreUrl) // Only what the store itself sells online.
+    .map((p: any) => {
+      const variants = (p.variants?.nodes ?? []).map((v: any) => ({
+        id: numericId(v.id), title: v.title, price: money(v.price) ?? 0, compareAtPrice: money(v.compareAtPrice), available: !!v.availableForSale,
+        options: Object.fromEntries((v.selectedOptions ?? []).map((o: any) => [o.name, o.value])), image: v.image?.url ?? null,
+      }));
+      const prices = variants.map((v: any) => v.price);
+      const cheapest = variants.reduce((a: any, v: any) => (!a || v.price < a.price ? v : a), null);
+      return {
+        id: numericId(p.id), handle: p.handle, title: p.title, type: p.productType ?? "", url: p.onlineStoreUrl,
+        price: prices.length ? Math.min(...prices) : 0, compareAtPrice: cheapest?.compareAtPrice ?? null,
+        available: variants.some((v: any) => v.available),
+        image: p.featuredImage?.url ?? p.images?.nodes?.[0]?.url ?? null, images: (p.images?.nodes ?? []).map((i: any) => i.url),
+        // Shopify gives single-variant products a "Title" option with "Default Title"; the app has nothing to pick there.
+        options: (p.options ?? []).filter((o: any) => !(o.name === "Title" && o.values?.length === 1 && o.values[0] === "Default Title")),
+        variants,
+      };
+    });
+  const catalog: ShopifyCatalog = {
+    shop: { name: data.shop?.name ?? row.shop_name ?? row.shop, currency: data.shop?.currencyCode ?? row.currency ?? "USD", storeUrl, cartUrl: `${storeUrl}/cart/` },
+    products, fetchedAt: new Date().toISOString(),
+  };
+  catalogCache.set(tenantId, { at: Date.now(), data: catalog });
+  return catalog;
 }

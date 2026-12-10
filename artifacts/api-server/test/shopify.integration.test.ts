@@ -18,6 +18,19 @@ describe.runIf(process.env.CBT_TEST_DATABASE === "true")("Shopify store connecti
     { name: "#1002", createdAt: new Date(now - 2 * 864e5).toISOString(), cancelledAt: null, displayFinancialStatus: "PAID", currentTotalPriceSet: { shopMoney: { amount: "25.50", currencyCode: "USD" } }, lineItems: { nodes: [{ title: "Koozie", currentQuantity: 3, originalTotalSet: { shopMoney: { amount: "25.50" } } }] } },
     { name: "#1001", createdAt: new Date(now - 3 * 864e5).toISOString(), cancelledAt: new Date().toISOString(), displayFinancialStatus: "VOIDED", currentTotalPriceSet: { shopMoney: { amount: "99.00", currencyCode: "USD" } }, lineItems: { nodes: [] } },
   ];
+  const catalog = [
+    { id: "gid://shopify/Product/11", handle: "cold-beer-hat", title: "Cold Beer Hat", productType: "Hats", onlineStoreUrl: "https://shop.example.test/products/cold-beer-hat",
+      featuredImage: { url: "https://cdn.example.test/hat.jpg" }, images: { nodes: [{ url: "https://cdn.example.test/hat.jpg" }] }, options: [{ name: "Color", values: ["Navy", "Sand"] }],
+      variants: { nodes: [
+        { id: "gid://shopify/ProductVariant/101", title: "Navy", price: "30.00", compareAtPrice: "35.00", availableForSale: true, selectedOptions: [{ name: "Color", value: "Navy" }], image: null },
+        { id: "gid://shopify/ProductVariant/102", title: "Sand", price: "28.00", compareAtPrice: null, availableForSale: false, selectedOptions: [{ name: "Color", value: "Sand" }], image: null },
+      ] } },
+    { id: "gid://shopify/Product/12", handle: "koozie", title: "Koozie", productType: "", onlineStoreUrl: "https://shop.example.test/products/koozie",
+      featuredImage: null, images: { nodes: [] }, options: [{ name: "Title", values: ["Default Title"] }],
+      variants: { nodes: [{ id: "gid://shopify/ProductVariant/201", title: "Default Title", price: "8.50", compareAtPrice: null, availableForSale: false, selectedOptions: [{ name: "Title", value: "Default Title" }], image: null }] } },
+    // Not on the Online Store: never listed in the app.
+    { id: "gid://shopify/Product/13", handle: "wholesale", title: "Wholesale case", productType: "", onlineStoreUrl: null, featuredImage: null, images: { nodes: [] }, options: [], variants: { nodes: [] } },
+  ];
   let tokenRequests = 0;
   beforeAll(async () => {
     Object.assign(process.env, { SHOPIFY_CLIENT_ID: "test-client", SHOPIFY_CLIENT_SECRET: secret, SHOPIFY_TOKEN_KEY: "a".repeat(64) });
@@ -27,6 +40,7 @@ describe.runIf(process.env.CBT_TEST_DATABASE === "true")("Shopify store connecti
       if (url.endsWith("/admin/oauth/access_token")) { tokenRequests++; return json({ access_token: "shpat_synthetic_token", scope: "read_orders,read_products" }); }
       const body = JSON.parse(String(init?.body ?? "{}"));
       if ((init?.headers as Record<string, string>)?.["X-Shopify-Access-Token"] !== "shpat_synthetic_token") return json({}, 401);
+      if (body.query.includes("products(")) return json({ data: { shop: { name: "Synthetic Store", currencyCode: "USD", primaryDomain: { url: "https://shop.example.test" } }, products: { nodes: catalog } } });
       if (body.query.includes("shop {")) return json({ data: { shop: { name: "Synthetic Store", currencyCode: "USD" } } });
       if (body.query.includes("webhookSubscriptionCreate")) return json({ data: { webhookSubscriptionCreate: { userErrors: [] } } });
       if (body.query.includes("productsCount")) return json({ data: { productsCount: { count: 12 } } });
@@ -73,6 +87,22 @@ describe.runIf(process.env.CBT_TEST_DATABASE === "true")("Shopify store connecti
     await other.get("/api/admin/shopify/kpis").expect(409);
   });
 
+  it("lists the store's online products for the app, publicly and without the token", async () => {
+    const res = await request(app).get(`/api/public/shop-${suffix}/shop`).expect(200);
+    expect(res.headers["access-control-allow-origin"]).toBe("*");
+    expect(JSON.stringify(res.body)).not.toContain("shpat_");
+    expect(res.body.shop).toEqual({ name: "Synthetic Store", currency: "USD", storeUrl: "https://shop.example.test", cartUrl: "https://shop.example.test/cart/" });
+    expect(res.body.products.map((p: any) => p.title)).toEqual(["Cold Beer Hat", "Koozie"]);
+    const [hat, koozie] = res.body.products;
+    expect(hat).toMatchObject({ id: "11", price: 28, available: true, options: [{ name: "Color", values: ["Navy", "Sand"] }] });
+    expect(hat.variants).toEqual([
+      expect.objectContaining({ id: "101", price: 30, compareAtPrice: 35, available: true, options: { Color: "Navy" } }),
+      expect.objectContaining({ id: "102", price: 28, available: false }),
+    ]);
+    expect(koozie).toMatchObject({ available: false, options: [], image: null });
+    await request(app).get(`/api/public/shop-other-${suffix}/shop`).expect(404);
+  });
+
   it("disconnects when Shopify reports the app was uninstalled, and only with a valid signature", async () => {
     const raw = JSON.stringify({ id: 1 }), body = Buffer.from(raw);
     await request(app).post("/api/shopify/webhooks").set("Content-Type", "application/json").set("X-Shopify-Topic", "app/uninstalled").set("X-Shopify-Shop-Domain", shop).set("X-Shopify-Hmac-Sha256", "bad").send(raw).expect(401);
@@ -81,5 +111,8 @@ describe.runIf(process.env.CBT_TEST_DATABASE === "true")("Shopify store connecti
     await request(app).post("/api/shopify/webhooks").set("Content-Type", "application/json").set("X-Shopify-Topic", "app/uninstalled").set("X-Shopify-Shop-Domain", shop).set("X-Shopify-Hmac-Sha256", sig).send(raw).expect(200);
     expect((await owner.get("/api/admin/shopify").expect(200)).body).toMatchObject({ status: "revoked", shop: null });
     await owner.get("/api/admin/shopify/kpis").expect(409);
+  });
+  it("stops listing the shop once the store is disconnected", async () => {
+    await request(app).get(`/api/public/shop-${suffix}/shop`).expect(404);
   });
 });
