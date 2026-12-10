@@ -3,6 +3,7 @@
 //   GET /api/public/:slug/events  published events
 //   GET /api/public/:slug/posts   published owner updates
 //   GET /api/public/:slug/socials what the owner chose to show from Instagram, plus profile links
+//   GET /api/public/:slug/shop    the connected Shopify store's products, variants and cart link
 // Mounted before the credentialed CORS policy: these carry no cookies and no personal data, so any
 // origin may read them. Responses are cacheable and answer If-None-Match with 304.
 import { createHash } from "node:crypto";
@@ -13,6 +14,7 @@ import type { TenantRequest } from "../server/request-context";
 import { capabilities } from "../cbt/core";
 import { getTenantSocialSettings } from "../server/social-settings";
 import { publicSocialPosts } from "../server/instagram-connection";
+import { shopifyCatalog, ShopifyError } from "../server/shopify-connection";
 
 const router: IRouter = Router();
 const MAX_ROWS = 2000;
@@ -129,6 +131,20 @@ router.get("/:slug/socials", resolvePublicTenantBySlug, async (req: TenantReques
       posts: posts.map(({ id, imageUrl, postUrl, caption, altText }) => ({ id, imageUrl, postUrl, caption, altText })),
     });
   } catch (error) { failed(req, res, error, "socials"); }
+});
+
+// Checkout never happens here: the app builds a Shopify cart link from the variant ids and the store's cartUrl.
+router.get("/:slug/shop", resolvePublicTenantBySlug, async (req: TenantRequest, res) => {
+  try {
+    send(req, res, await shopifyCatalog(req.tenant!.id));
+  } catch (error) {
+    // Same answer whether Shopify isn't set up, the store isn't connected or the access was revoked: no shop to show.
+    if (error instanceof ShopifyError && ["configuration", "not_connected"].includes(error.reason)) {
+      res.status(404).json({ message: "This business has no connected shop." });
+      return;
+    }
+    failed(req, res, error, "shop");
+  }
 });
 
 export default router;
