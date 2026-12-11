@@ -35,7 +35,7 @@ export function BarsPage({ onAdvanced }: { onAdvanced: () => void }) {
   if (error && !bars) return <Message>{error} <Button size="sm" onClick={reload}>Try again</Button></Message>;
   if (!bars) return <LoadingRows label="Loading bars" />;
   const bar = open ? bars.find((b) => b.id === open) : undefined;
-  if (open && bar) return <BarDetail bar={bar} onBack={() => go(null)} onChanged={reload} />;
+  if (open && bar) return <BarDetail bar={bar} onBack={() => go(null)} onChanged={reload} onDeleted={async () => { await reload(); go(null); }} />;
   return <BarsList bars={bars} onOpen={go} onAdded={async (id) => { await reload(); go(id); }} onAdvanced={onAdvanced} />;
 }
 
@@ -101,6 +101,8 @@ function BarsList({ bars, onOpen, onAdded, onAdvanced }: { bars: Bar[]; onOpen: 
 
 function AddBar({ onCancel, onAdded }: { onCancel: () => void; onAdded: (id: string) => void }) {
   const [v, setV] = useState({ name: "", city: "", address: "" });
+  const [temp, setTemp] = useState(34);
+  const [withReading, setWithReading] = useState(true);
   const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setError("");
@@ -109,6 +111,11 @@ function AddBar({ onCancel, onAdded }: { onCancel: () => void; onAdded: (id: str
     try {
       const slug = v.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
       const bar = await api<{ id: string }>("/api/cbt/admin/bars", { method: "POST", body: JSON.stringify({ name: v.name.trim(), city: v.city.trim(), address: v.address.trim(), lat: null, lng: null, verification: "unverified", sourceKey: `dashboard:${slug}-${crypto.randomUUID().slice(0, 8)}` }) });
+      // The first reading is saved right after the bar, so it shows on the map with a temperature.
+      if (withReading) {
+        try { await api("/api/cbt/admin/readings", { method: "POST", body: JSON.stringify(newReading(bar.id, temp, new Date())) }); }
+        catch (err) { setError(`Bar added, but the temperature didn't save: ${errorText(err)} Open the bar to log it.`); onAdded(bar.id); return; }
+      }
       onAdded(bar.id);
     } catch (err) { setError(errorText(err)); } finally { setBusy(false); }
   };
@@ -117,13 +124,20 @@ function AddBar({ onCancel, onAdded }: { onCancel: () => void; onAdded: (id: str
       <Field label="Bar name" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} help="As customers know it." autoFocus maxLength={200} />
       <Field label="City" value={v.city} onChange={(e) => setV({ ...v, city: e.target.value })} maxLength={120} />
       <Field label="Street address" value={v.address} onChange={(e) => setV({ ...v, address: e.target.value })} help="Optional. Helps customers find it." maxLength={500} />
+      <div className="tv-field tv-addbar__temp">
+        <span className="tv-field__label">Temperature</span>
+        {withReading
+          ? <div className="tv-addbar__reading"><Stepper value={temp} onChange={setTemp} /><Badge tone={temp <= 35 ? "info" : "warning"}>{tempWord(temp)}</Badge></div>
+          : <p className="tv-body-sm tv-muted">No reading yet. The bar shows on the map once you log one.</p>}
+        <label className="tv-addbar__skip"><input type="checkbox" checked={!withReading} onChange={(e) => setWithReading(!e.target.checked)} /> Haven't measured it yet</label>
+      </div>
       {error && <Message>{error}</Message>}
-      <div className="tv-form__actions"><Button variant="ghost" size="sm" onClick={onCancel}>Cancel</Button><Button variant="primary" size="sm" type="submit" disabled={busy}>{busy ? "Adding…" : "Add bar"}</Button></div>
+      <div className="tv-form__actions"><Button variant="ghost" size="sm" onClick={onCancel}>Cancel</Button><Button variant="primary" size="sm" type="submit" disabled={busy}>{busy ? "Adding…" : withReading ? `Add bar at ${temp}°` : "Add bar"}</Button></div>
     </form>
   </Card>;
 }
 
-function BarDetail({ bar, onBack, onChanged }: { bar: Bar; onBack: () => void; onChanged: () => Promise<unknown> }) {
+function BarDetail({ bar, onBack, onChanged, onDeleted }: { bar: Bar; onBack: () => void; onChanged: () => Promise<unknown>; onDeleted: () => Promise<unknown> }) {
   const last = barF(bar);
   const [temp, setTemp] = useState(last ?? 34);
   const [history, setHistory] = useState<Reading[] | null>(null);
@@ -167,7 +181,25 @@ function BarDetail({ bar, onBack, onChanged }: { bar: Bar; onBack: () => void; o
     </div>
     <BarVideo barId={bar.id} />
     <BarDetails bar={bar} onSaved={onChanged} />
+    <DeleteBar bar={bar} onDeleted={onDeleted} />
   </div>;
+}
+
+function DeleteBar({ bar, onDeleted }: { bar: Bar; onDeleted: () => Promise<unknown> }) {
+  const [busy, setBusy] = useState(false); const [error, setError] = useState("");
+  const remove = async () => {
+    if (!window.confirm(`Delete ${bar.name}? Its readings and video are deleted too, and it disappears from the app. This can't be undone.`)) return;
+    setBusy(true); setError("");
+    try { await api(`/api/cbt/admin/bars/${bar.id}`, { method: "DELETE" }); await onDeleted(); }
+    catch (e) { setError(errorText(e)); setBusy(false); }
+  };
+  return <Card title="Delete bar">
+    <div className="tv-form">
+      <p className="tv-body-sm tv-muted">Removes the bar, its reading history and its video from Tenvo and the app.</p>
+      {error && <Message>{error}</Message>}
+      <div className="tv-form__actions"><Button variant="danger" size="sm" onClick={remove} disabled={busy}>{busy ? "Deleting…" : "Delete bar"}</Button></div>
+    </div>
+  </Card>;
 }
 
 function BarDetails({ bar, onSaved }: { bar: Bar; onSaved: () => Promise<unknown> }) {

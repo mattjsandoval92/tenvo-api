@@ -18,6 +18,19 @@ export async function saveBar(a:Actor,input:unknown){
     await audit(c,a,"bar.saved",r.rows[0].id);return r.rows[0];
   });
 }
+/** Remove a bar with its readings and video. Partner bars with staff locations are kept: unassign them first. */
+export async function deleteBar(a:Actor,barId:string){
+  await authorize(a.tenantId,"directory");owner(a);
+  return transaction(async c=>{
+    const bar=(await c.query("SELECT id,name FROM cbt_bars WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[a.tenantId,barId])).rows[0];
+    if(!bar)fail(404,"Bar not found");
+    if((await c.query("SELECT 1 FROM cbt_locations WHERE tenant_id=$1 AND bar_id=$2 LIMIT 1",[a.tenantId,barId])).rowCount)
+      fail(409,"This bar has staff locations. Remove them under Import and advanced tools first.");
+    await c.query("DELETE FROM cbt_partners WHERE tenant_id=$1 AND bar_id=$2",[a.tenantId,barId]);
+    await c.query("DELETE FROM cbt_bars WHERE tenant_id=$1 AND id=$2",[a.tenantId,barId]);
+    await audit(c,a,"bar.deleted",barId,{name:bar.name});return {deleted:true,id:barId};
+  });
+}
 export async function saveReading(a:Actor,input:unknown){
   await authorize(a.tenantId,"directory");owner(a);const v=readingInput.parse(input);
   return transaction(async c=>{

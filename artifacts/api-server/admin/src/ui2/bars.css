@@ -56,3 +56,8 @@
 .tv-shell .tv-barrow { border: 0; border-radius: 0; box-shadow: none; margin: 0; width: 100%; }
 .tv-barvideo { width: 100%; max-width: 320px; aspect-ratio: 9 / 16; max-height: 520px; border-radius: var(--tv-radius-lg); background: #000; object-fit: contain; }
 .tv-flush { margin: 0; }
+/* Add bar: first reading */
+.tv-addbar__temp { grid-column: 1 / -1; display: grid; gap: var(--tv-space-3); }
+.tv-addbar__reading { display: flex; align-items: center; gap: var(--tv-space-4); flex-wrap: wrap; }
+.tv-addbar__reading .tv-stepper { max-width: 320px; flex: 1 1 260px; }
+.tv-addbar__skip { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--tv-text-muted, inherit); cursor: pointer; width: fit-content; }
