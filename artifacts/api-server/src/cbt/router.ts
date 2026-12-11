@@ -4,7 +4,7 @@ import {pool} from "@workspace/db";
 import {z} from "zod";
 import {requireMember,requireStaff} from "../middlewares/auth";
 import {actor,authorize,capabilities,endpoint,isSynthetic,owner,pagination,uuid} from "./core";
-import {directory,saveBar,saveReading} from "./directory";
+import {deleteBar,directory,saveBar,saveReading} from "./directory";
 import {assignStaff,enrollPartner,redeemOffer,saveLocation,saveOffer} from "./offers";
 import * as community from "./community";
 import * as shop from "./shopify";
@@ -65,6 +65,7 @@ router.get("/admin/bars/:barId/readings",endpoint(async(req,res)=>{
 }));
 router.get("/admin/directory",endpoint(async(req,res)=>res.json(await directory(actor(req),req.query))));
 router.post("/admin/bars",endpoint(async(req,res)=>res.status(201).json(await saveBar(actor(req),req.body))));
+router.delete("/admin/bars/:id",endpoint(async(req,res)=>res.json(await deleteBar(actor(req),uuid.parse(req.params.id)))));
 router.post("/admin/readings",endpoint(async(req,res)=>res.status(201).json(await saveReading(actor(req),req.body))));
 router.post("/admin/import",endpoint(async(req,res)=>{
   owner(actor(req));const rows=z.array(z.object({bar:z.unknown(),reading:z.record(z.string(),z.unknown()).optional()}).strict()).min(1).max(200).parse(req.body);
