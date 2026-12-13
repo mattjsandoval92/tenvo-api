@@ -2,163 +2,289 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Tenvo | Membership and Loyalty Operations</title>
-  <meta name="description" content="Tenvo helps hospitality and membership businesses offer a branded member experience without losing operational clarity.">
-  
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Tenvo | The platform behind branded member apps</title>
+  <meta name="description" content="Tenvo is one API and one dashboard for members, loyalty, content and commerce. Your customers use your app. Your team runs it from Tenvo.">
+  <meta name="theme-color" content="#06070d">
   <link rel="canonical" href="https://tenvo.app/">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Instrument+Sans:wght@800&display=swap">
   <link rel="stylesheet" href="/styles.css">
-  
-  <!-- Fallback for smooth JS animations: add class before CSS loads to hide elements initially -->
-  <script>document.documentElement.classList.add('js-enabled');</script>
 
-  <!-- Open Graph / Social -->
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://tenvo.app/">
-  <meta property="og:title" content="Tenvo | Membership and Loyalty Operations">
-  <meta property="og:description" content="Tenvo helps hospitality and membership businesses offer a branded member experience without losing operational clarity.">
-  
+  <meta property="og:title" content="Tenvo | The platform behind branded member apps">
+  <meta property="og:description" content="One API and one dashboard for members, loyalty, content and commerce.">
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="Tenvo">
-  <meta name="twitter:description" content="Tenvo helps hospitality and membership businesses offer a branded member experience without losing operational clarity.">
-  
-  <!-- Structured Data -->
+  <meta name="twitter:description" content="One API and one dashboard for members, loyalty, content and commerce.">
+
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@graph": [
-      {
-        "@type": "WebSite",
-        "@id": "https://tenvo.app/#website",
-        "url": "https://tenvo.app/",
-        "name": "Tenvo",
-        "description": "Membership and loyalty software for hospitality businesses."
-      },
-      {
-        "@type": "Organization",
-        "@id": "https://tenvo.app/#organization",
-        "name": "Resident LLC",
-        "url": "https://tenvo.app/"
-      }
+      { "@type": "WebSite", "@id": "https://tenvo.app/#website", "url": "https://tenvo.app/", "name": "Tenvo",
+        "description": "The platform behind branded member apps: members, loyalty, content and commerce in one API and dashboard." },
+      { "@type": "SoftwareApplication", "name": "Tenvo", "applicationCategory": "BusinessApplication", "operatingSystem": "Web, iOS, Android",
+        "url": "https://tenvo.app/", "publisher": { "@id": "https://tenvo.app/#organization" } },
+      { "@type": "Organization", "@id": "https://tenvo.app/#organization", "name": "Resident LLC", "url": "https://tenvo.app/" }
     ]
   }
   </script>
 </head>
 <body>
+  <div class="bg" aria-hidden="true"><canvas id="sphere"></canvas></div>
 
-  <header class="site-header">
-    <div class="container">
-      <div class="logo">Tenvo</div>
-      <nav>
-        <a href="/admin/" class="btn-login" data-testid="link-business-signin">Business sign in</a>
+  <header class="nav">
+    <div class="wrap nav__row">
+      <a href="/" class="mark" aria-label="Tenvo home">tenvo<sup>®</sup></a>
+      <nav class="nav__links" aria-label="Main">
+        <a href="#platform">Platform</a>
+        <a href="#modules">Modules</a>
+        <a href="#developers">Developers</a>
+        <a href="#customers">Customers</a>
       </nav>
+      <div class="nav__cta">
+        <a href="/admin/" class="btn btn--ghost" data-testid="link-business-signin">Sign in</a>
+        <a href="mailto:matt@resident.design?subject=Tenvo" class="btn btn--primary nav__talk">Talk to us</a>
+      </div>
     </div>
   </header>
 
   <main>
+    <!-- Hero: copy over the same particle sphere as the sign-in page -->
     <section class="hero">
-      <div class="container hero-layout">
-        <div class="hero-content fade-up">
-          <span class="section-label">Software by Resident LLC</span>
-          <h1>Membership experiences,<br class="desktop-only"> operational clarity.</h1>
-          <p class="hero-subtitle">Tenvo provides hospitality and membership businesses with the technical foundation to offer branded member apps while maintaining precise, organized business dashboards.</p>
+      <div class="wrap hero__grid">
+        <div class="hero__copy">
+          <span class="eyebrow">Headless member platform</span>
+          <h1>Your brand's app.<br>Tenvo runs the&nbsp;rest.</h1>
+          <p class="lede">One API and one dashboard for members, loyalty, content and commerce. Your customers only ever see your brand.</p>
+          <div class="hero__ctas">
+            <a href="mailto:matt@resident.design?subject=Tenvo" class="btn btn--primary btn--lg">Talk to us</a>
+            <a href="#developers" class="btn btn--ghost btn--lg">See the API</a>
+          </div>
         </div>
-        
-        <div class="hero-visual fade-up" aria-hidden="true" data-testid="hero-abstract-art">
-          <div class="abstract-composition">
-            <div class="abs-dot"></div>
-            <div class="abs-card abs-dash">
-              <div class="abs-dash-header"></div>
-              <div class="abs-dash-graph"></div>
-              <div class="abs-dash-row"></div>
+
+        <div class="hero__stage" aria-hidden="true">
+          <figure class="phone phone--hero">
+            <img src="/img/coldbeer-01-map.jpg" alt="" width="600" height="1304">
+          </figure>
+          <div class="float float--feed">
+            <span class="float__dot"></span>
+            <div>
+              <div class="float__k">GET /public/cold-beer/bars</div>
+              <div class="float__v">134 bars · 200 OK</div>
             </div>
-            <div class="abs-card abs-pass">
-              <div class="abs-pass-avatar"></div>
-              <div class="abs-pass-line"></div>
-              <div class="abs-pass-line short"></div>
-              <div class="abs-pass-footer"></div>
+          </div>
+          <div class="float float--member">
+            <div class="float__avatar">JM</div>
+            <div>
+              <div class="float__k">New member</div>
+              <div class="float__v">Joined with a text code</div>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <section class="section">
-      <div class="container">
-        <div class="section-header fade-up">
-          <span class="section-label">Core Capabilities</span>
-          <h2>Platform Overview</h2>
+    <!-- How it fits together -->
+    <section class="section" id="platform">
+      <div class="wrap">
+        <div class="head">
+          <span class="eyebrow">How it works</span>
+          <h2>Bring the front end. Tenvo is the rest.</h2>
         </div>
-        
-        <div class="features-grid">
-          <article class="feature-item fade-up" data-testid="feature-member-apps">
-            <h3 class="feature-title">Branded Member Apps</h3>
-            <p class="feature-desc">Provide your audience with a dedicated, focused application. Present a cohesive identity that feels native to your business rather than a generic third-party interface.</p>
+        <ol class="flow">
+          <li class="flow__step">
+            <span class="flow__n">1</span>
+            <h3>Your app</h3>
+            <p>Native iOS, Android or web. Your name, your design, your App Store listing.</p>
+          </li>
+          <li class="flow__step flow__step--core">
+            <span class="flow__n">2</span>
+            <h3>Tenvo API</h3>
+            <p>Members, sign-in, points, memberships, content and store data. One workspace per business.</p>
+          </li>
+          <li class="flow__step">
+            <span class="flow__n">3</span>
+            <h3>Owner dashboard</h3>
+            <p>The business posts updates, runs events and sees sales without calling a developer.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- Dashboard: the real admin's light product UI -->
+    <section class="section section--tight">
+      <div class="wrap">
+        <div class="dash" aria-label="Example of the Tenvo owner dashboard">
+          <aside class="dash__side" aria-hidden="true">
+            <div class="dash__ws"><span class="dash__logo">CB</span><span>Cold Beer</span></div>
+            <ul>
+              <li class="on">Today</li><li>Members</li><li>Bars</li><li>Updates</li><li>Events</li><li>Shop</li>
+            </ul>
+            <div class="dash__group">Settings</div>
+            <ul><li>Business</li><li>Staff</li></ul>
+          </aside>
+          <div class="dash__main">
+            <div class="dash__top">
+              <div>
+                <div class="dash__title">Today</div>
+                <div class="dash__sub">Friday, December 12</div>
+              </div>
+              <span class="dash__btn">Post an update</span>
+            </div>
+            <div class="dash__stats">
+              <div class="stat"><div class="stat__k">Members</div><div class="stat__v">2,418</div><div class="stat__d up">+64 this week</div></div>
+              <div class="stat"><div class="stat__k">Event RSVPs</div><div class="stat__v">312</div><div class="stat__d">Next: Sat 7 PM</div></div>
+              <div class="stat"><div class="stat__k">Store sales · 30 days</div><div class="stat__v money">$4,182.50</div><div class="stat__d up">via Shopify</div></div>
+            </div>
+            <div class="dash__table">
+              <div class="row row--head"><span>Latest readings</span><span>Temp</span><span>Status</span></div>
+              <div class="row"><span>Geezer's · Santa Fe Springs</span><span>28°</span><span class="pill pill--ice">Ice cold</span></div>
+              <div class="row"><span>The Swig · Fullerton</span><span>28°</span><span class="pill pill--ice">Ice cold</span></div>
+              <div class="row"><span>Balboa Saloon · Newport Beach</span><span>30°</span><span class="pill pill--ice">Ice cold</span></div>
+              <div class="row"><span>3rd Base · Upland</span><span>41°</span><span class="pill pill--warm">Warm</span></div>
+            </div>
+          </div>
+        </div>
+        <p class="caption">The owner dashboard, shown with sample numbers.</p>
+      </div>
+    </section>
+
+    <!-- Modules -->
+    <section class="section" id="modules">
+      <div class="wrap">
+        <div class="head">
+          <span class="eyebrow">Modules</span>
+          <h2>Turn on what the business needs.</h2>
+          <p class="sub">Every workspace starts with members and content. Add the rest per business.</p>
+        </div>
+        <div class="grid">
+          <article class="card">
+            <svg class="card__i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="7" r="3.2"/><path d="M3.5 17c.8-3.2 3.4-5 6.5-5s5.7 1.8 6.5 5"/></svg>
+            <h3>Members</h3>
+            <p>Sign-up and sign-in with a one-time text code. No passwords to forget.</p>
           </article>
-          
-          <article class="feature-item fade-up" data-testid="feature-dashboards">
-            <h3 class="feature-title">Business Dashboards</h3>
-            <p class="feature-desc">Maintain complete administrative control. Clear, actionable dashboards give your team instant visibility into member activity, account status, and platform usage.</p>
+          <article class="card">
+            <svg class="card__i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3.5" width="14" height="13" rx="2"/><path d="M3 13l4-3.5 3 2.5 3-2 4 3"/><circle cx="13" cy="7.5" r="1.3"/></svg>
+            <h3>Content</h3>
+            <p>Updates, events, RSVPs, photos and video, published straight to the app.</p>
           </article>
-          
-          <article class="feature-item fade-up" data-testid="feature-points">
-            <h3 class="feature-title">Points & Loyalty</h3>
-            <p class="feature-desc">Implement structured reward systems. Manage point balances and redemption rules efficiently to encourage ongoing engagement without operational friction.</p>
+          <article class="card">
+            <svg class="card__i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="15" height="10.5" rx="2"/><path d="M2.5 8.5h15M6 12.5h3"/></svg>
+            <h3>Paid memberships</h3>
+            <p>Club tiers billed through Stripe, with benefits and check-in.</p>
           </article>
-          
-          <article class="feature-item fade-up" data-testid="feature-memberships">
-            <h3 class="feature-title">Paid Memberships</h3>
-            <p class="feature-desc">Administer recurring memberships reliably. Oversee active subscriptions, track historical data, and ensure access is correctly provisioned for your paid tiers.</p>
+          <article class="card">
+            <svg class="card__i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.8l2.1 4.4 4.8.6-3.5 3.3.9 4.8L10 13.6l-4.3 2.3.9-4.8-3.5-3.3 4.8-.6z"/></svg>
+            <h3>Points &amp; loyalty</h3>
+            <p>Earn and redeem rules, with Square loyalty in pilot.</p>
+          </article>
+          <article class="card">
+            <svg class="card__i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5h12l-1 10H5z"/><path d="M7.5 6.5V5a2.5 2.5 0 015 0v1.5"/></svg>
+            <h3>Shop</h3>
+            <p>Connect a Shopify store. Products in the app, sales in the dashboard.</p>
+          </article>
+          <article class="card">
+            <svg class="card__i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 17.5s5.5-4.8 5.5-9a5.5 5.5 0 00-11 0c0 4.2 5.5 9 5.5 9z"/><circle cx="10" cy="8.5" r="2"/></svg>
+            <h3>Directories</h3>
+            <p>Custom listings like places, menus or locations, served as a public feed.</p>
+          </article>
+          <article class="card">
+            <svg class="card__i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="2.5" width="9" height="15" rx="2"/><path d="M8.5 14.5h3"/></svg>
+            <h3>Staff app</h3>
+            <p>Check members in and look up accounts from a phone at the door.</p>
+          </article>
+          <article class="card">
+            <svg class="card__i" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13.5V9a5 5 0 0110 0v4.5l1.5 1.5h-13z"/><path d="M8.5 17a1.5 1.5 0 003 0"/></svg>
+            <h3>Push</h3>
+            <p>Reach members on their phones when something is worth knowing.</p>
           </article>
         </div>
       </div>
     </section>
 
-    <section class="section">
-      <div class="container">
-        <div class="section-header fade-up">
-          <span class="section-label">Roadmap</span>
-          <h2>In Development</h2>
+    <!-- Developers -->
+    <section class="section" id="developers">
+      <div class="wrap dev">
+        <div class="dev__copy">
+          <span class="eyebrow">Developers</span>
+          <h2>Plain JSON over HTTPS.</h2>
+          <p class="sub">Public feeds for the app's content, authenticated routes for members. Build with whatever you already use.</p>
+          <ul class="ticks">
+            <li>Public feeds: bars, events, posts, socials, shop</li>
+            <li>Member sign-in by text code</li>
+            <li>One workspace per business, fully separated</li>
+          </ul>
         </div>
-        
-        <div class="status-grid">
-          <article class="status-card fade-up" data-testid="dev-pos-integration">
-            <span class="status-badge">In Development</span>
-            <h3>Point of Sale Integrations</h3>
-            <p>Direct technical integrations with leading point-of-sale systems are currently under active development. These connections will unify in-person transaction data with digital member profiles. Not currently live or endorsed by providers.</p>
-          </article>
+        <div class="code" role="figure" aria-label="Example API request and response">
+          <div class="code__bar"><span></span><span></span><span></span><em>Terminal</em></div>
+<pre><code><span class="c-p">$</span> curl https://tenvo.app/api/public/cold-beer/bars
 
-          <article class="status-card fade-up" data-testid="dev-sms-login">
-            <span class="status-badge">In Development</span>
-            <h3>SMS Authentication</h3>
-            <p>Secure, passwordless authentication via SMS is in development. This infrastructure aims to streamline member access while maintaining strict security standards. Not currently live.</p>
-          </article>
+<span class="c-d">{</span>
+  <span class="c-k">"bars"</span>: [
+    <span class="c-d">{</span>
+      <span class="c-k">"name"</span>: <span class="c-s">"Geezer's"</span>,
+      <span class="c-k">"city"</span>: <span class="c-s">"Santa Fe Springs"</span>,
+      <span class="c-k">"reading"</span>: <span class="c-d">{</span>
+        <span class="c-k">"temperature"</span>: <span class="c-n">28</span>,
+        <span class="c-k">"unit"</span>: <span class="c-s">"F"</span>
+      <span class="c-d">}</span>
+    <span class="c-d">}</span>,
+    <span class="c-c">… 133 more</span>
+  ]
+<span class="c-d">}</span></code></pre>
         </div>
       </div>
     </section>
 
-    <section class="section">
-      <div class="container about-layout">
-        <div class="about-block fade-up" data-testid="section-about">
-          <span class="section-label">Organization</span>
-          <h3>Tenvo is a product of Resident LLC.</h3>
-          <p>Resident LLC builds Tenvo and other digital products. We are a software studio focused on creating reliable, thoughtfully architected tools that respect both the businesses operating them and the individuals using them.</p>
+    <!-- Customers -->
+    <section class="section" id="customers">
+      <div class="wrap case">
+        <div class="case__copy">
+          <span class="eyebrow">Live on the App Store</span>
+          <h2>Cold Beer Finder</h2>
+          <p class="sub">The official app of @professionalbeerinspector. A map of real thermometer readings, events and a members club, all served by Tenvo.</p>
+          <dl class="facts">
+            <div><dt>134</dt><dd>bars inspected</dd></div>
+            <div><dt>5</dt><dd>app tabs from one API</dd></div>
+          </dl>
         </div>
-        
-        <div class="contact-block fade-up" data-testid="section-contact">
-          <span class="section-label">Inquiries</span>
-          <h3>Contact</h3>
-          <p><a href="mailto:matt@resident.design" data-testid="link-business-email">matt@resident.design</a></p>
+        <div class="case__phones" aria-hidden="true">
+          <figure class="phone"><img src="/img/coldbeer-02-reading.jpg" alt="" width="600" height="1304" loading="lazy"></figure>
+          <figure class="phone phone--up"><img src="/img/coldbeer-01-map.jpg" alt="" width="600" height="1304" loading="lazy"></figure>
+          <figure class="phone"><img src="/img/coldbeer-03-events.jpg" alt="" width="600" height="1304" loading="lazy"></figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- Closing call to action -->
+    <section class="section">
+      <div class="wrap">
+        <div class="cta">
+          <h2>Launching a member app?</h2>
+          <p>Tell us about the business. We'll show you what Tenvo would run.</p>
+          <div class="hero__ctas">
+            <a href="mailto:matt@resident.design?subject=Tenvo" class="btn btn--primary btn--lg" data-testid="link-business-email">Talk to us</a>
+            <a href="/admin/" class="btn btn--ghost btn--lg">Business sign in</a>
+          </div>
         </div>
       </div>
     </section>
   </main>
 
-  <footer class="site-footer">
-    <div class="container">
-      <span>&copy; Resident LLC. All rights reserved.</span>
-      <span>Tenvo is a product of Resident LLC.</span>
+  <footer class="foot">
+    <div class="wrap foot__row">
+      <span class="mark mark--sm">tenvo<sup>®</sup></span>
+      <nav aria-label="Legal">
+        <a href="/privacy-policy">Privacy policy</a>
+        <a href="/deletion-instructions">Data deletion</a>
+        <a href="mailto:matt@resident.design">matt@resident.design</a>
+      </nav>
+      <span class="foot__legal">&copy; Resident LLC</span>
     </div>
   </footer>
 
