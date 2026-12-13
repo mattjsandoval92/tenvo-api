@@ -2,6 +2,8 @@
 // Tenvo keeps an encrypted offline token, and reads orders and products to show store KPIs.
 // Nothing is written to the store. Scopes: read_orders (last 60 days), read_products.
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { pool } from "@workspace/db";
 import { absoluteUrl } from "../config/base-urls";
 
@@ -9,7 +11,7 @@ export const SHOPIFY_SCOPES = "read_orders,read_products";
 const SHOP_RE = /^[a-z0-9][a-z0-9-]{0,60}\.myshopify\.com$/;
 
 export class ShopifyError extends Error {
-  constructor(public reason: "configuration" | "invalid_shop" | "invalid_state" | "expired_state" | "invalid_hmac" | "provider" | "not_connected" | "scope") { super(reason); }
+  constructor(public reason: "configuration" | "invalid_shop" | "invalid_state" | "expired_state" | "invalid_hmac" | "provider" | "not_connected" | "scope" | "shop_not_found") { super(reason); }
 }
 
 export type ShopifyConfig = { clientId: string; clientSecret: string; key: Buffer; apiVersion: string; redirectUri: string };
@@ -49,6 +51,45 @@ function decrypt(value: string, tenantId: string, shop: string, c: ShopifyConfig
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 let fetcher: Fetch = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(15000) });
 export function setShopifyFetchForTests(f?: Fetch) { fetcher = f ?? ((url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(15000) })); }
+type Lookup = (host: string) => Promise<string[]>;
+const realLookup: Lookup = async (host) => (await lookup(host, { all: true })).map((a) => a.address);
+let resolver: Lookup = realLookup;
+export function setShopifyLookupForTests(f?: Lookup) { resolver = f ?? realLookup; }
+
+const HOST_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+const isPrivate = (ip: string) => isIP(ip) === 4
+  ? /^(0|10|127)\.|^169\.254\.|^172\.(1[6-9]|2\d|3[01])\.|^192\.168\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip)
+  : /^(::1?$|f[cd]|fe[89ab]|::ffff:)/i.test(ip);
+const probe = (url: string) => fetcher(url, { method: "GET", redirect: "manual", headers: { "user-agent": "Tenvo store connection" } });
+
+/**
+ * Turns whatever the owner typed into the store's permanent myshopify domain and checks the store exists.
+ * Owners usually know their own web address (wewantcoldbeer.com), not the myshopify handle Shopify gave
+ * them (v2cup1-nn.myshopify.com), so a custom domain is followed through its /admin redirect.
+ */
+export async function resolveShop(input: unknown): Promise<string> {
+  if (typeof input !== "string") throw new ShopifyError("invalid_shop");
+  const host = input.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/[/?#].*$/, "").replace(/:\d+$/, "").replace(/\.$/, "");
+  let shop: string;
+  if (!host.includes(".") || host.endsWith(".myshopify.com") || host === "admin.shopify.com") shop = normalizeShop(input);
+  else {
+    if (!HOST_RE.test(host)) throw new ShopifyError("invalid_shop");
+    // Only follow public web addresses: never let this request reach a private network.
+    const addresses = await resolver(host).catch(() => [] as string[]);
+    if (!addresses.length) throw new ShopifyError("shop_not_found");
+    if (addresses.some(isPrivate)) throw new ShopifyError("invalid_shop");
+    const res = await probe(`https://${host}/admin`).catch(() => undefined);
+    const location = res?.headers.get("location") ?? "";
+    const handle = location.match(/^https:\/\/([a-z0-9][a-z0-9-]{0,60})\.myshopify\.com(?:\/|$)/i)?.[1]
+      ?? location.match(/^https:\/\/admin\.shopify\.com\/store\/([a-z0-9-]+)/i)?.[1];
+    if (!handle) throw new ShopifyError("shop_not_found");
+    shop = normalizeShop(handle);
+  }
+  // A handle that isn't a store gets Shopify's "store unavailable" page (404). Catch it here instead.
+  const res = await probe(`https://${shop}/`).catch(() => undefined);
+  if (res?.status === 404) throw new ShopifyError("shop_not_found");
+  return shop;
+}
 
 export async function ensureShopify() {
   await pool.query(`CREATE TABLE IF NOT EXISTS tenant_shopify_connections(
@@ -78,7 +119,7 @@ export async function shopifyStatus(tenantId: string) {
 
 export async function beginShopifyAuthorization(tenantId: string, ownerId: string, sessionId: string, shopInput: unknown) {
   const c = shopifyConfig(); if (!c) throw new ShopifyError("configuration");
-  const shop = normalizeShop(shopInput);
+  const shop = await resolveShop(shopInput);
   const state = randomBytes(32).toString("base64url");
   const client = await pool.connect();
   try {
