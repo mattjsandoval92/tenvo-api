@@ -150,12 +150,12 @@ const PAGE_PLACE: Partial<Record<NavKey, PlaceKey>> = {
   members: "members",
   push: "content", events: "content", brand: "content", socials: "content",
   locations: "settings", staff: "settings", square: "settings", integrations: "settings", catalog: "settings", settings: "settings",
-  "rewards-test": "tenvo", design: "tenvo", "pos-test": "tenvo",
+  insights: "tenvo", "rewards-test": "tenvo", design: "tenvo", "pos-test": "tenvo",
 };
 /** Short tab labels inside a place. */
 export const TAB_LABEL: Partial<Record<NavKey, string>> = {
   push: "Updates", overview: "Summary", shop: "Shop", reports: "Reports", coldbeer: "Bars", brand: "App content", settings: "Business",
-  square: "Square", integrations: "POS", "rewards-test": "Rewards test", design: "Design system", "pos-test": "POS test",
+  square: "Square", integrations: "POS", insights: "Insights", "rewards-test": "Rewards test", design: "Design system", "pos-test": "POS test",
 };
 
 /** The module place takes its name from what the business runs. */

@@ -32,7 +32,7 @@ import { api, type Session } from "./api";
 import { DesignPreview } from "./ui2/DesignPreview";
 
 // Panels addressable by ?panel= with real history entries.
-const DEEP_PANELS: NavKey[] = ["square", "payments", "rewards-test", "design", "shop"];
+const DEEP_PANELS: NavKey[] = ["square", "payments", "rewards-test", "design", "insights", "shop"];
 const deepPanel = () => { const p = new URLSearchParams(window.location.search).get("panel") as NavKey | null; return p && DEEP_PANELS.includes(p) ? p : null; };
 
 function DataPanel({ endpoint, noun }: { endpoint: string; noun: string }) {
@@ -69,8 +69,8 @@ function StaffApp() {
   useEffect(() => { document.documentElement.classList.toggle("dark", dark); localStorage.setItem("tenvo-admin-appearance", dark ? "dark" : "light"); if (!staffMode) document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#0e1120" : "#ffffff"); }, [dark, staffMode]);
   const [session, setSession] = useState<Session | null>();
   const [platformClient, setPlatformClient] = useState<string | null>(null);
-  const [platform, setPlatform] = useState(() => { const p = new URLSearchParams(window.location.search).get("panel"); return p !== "socials" && p !== "shop" && p !== "square" && p !== "payments" && p !== "rewards-test" && p !== "design"; });
-  const [active, setActive] = useState<NavKey>(() => { const p = new URLSearchParams(window.location.search).get("panel"); return p === "clubtiers" ? "clubtiers" : p === "socials" ? "socials" : p === "shop" ? "shop" : p === "square" ? "square" : p === "payments" ? "payments" : p === "rewards-test" ? "rewards-test" : p === "design" ? "design" : "overview"; });
+  const [platform, setPlatform] = useState(() => { const p = new URLSearchParams(window.location.search).get("panel"); return p !== "socials" && p !== "shop" && p !== "square" && p !== "payments" && p !== "rewards-test" && p !== "design" && p !== "insights"; });
+  const [active, setActive] = useState<NavKey>(() => { const p = new URLSearchParams(window.location.search).get("panel"); return p === "clubtiers" ? "clubtiers" : p === "socials" ? "socials" : p === "shop" ? "shop" : p === "square" ? "square" : p === "payments" ? "payments" : p === "rewards-test" ? "rewards-test" : p === "design" ? "design" : p === "insights" ? "insights" : "overview"; });
   useEffect(() => {
     const onPop = () => {
       const saved = window.history.state?.tenvoPanel;
@@ -124,7 +124,9 @@ function StaffApp() {
   const rewardsTestActive = active === "rewards-test" && !platform;
   // The design preview also works without a selected client workspace.
   const designActive = active === "design" && !platform;
-  const showPlatform = isPlatformAdmin && !rewardsTestActive && !designActive && ((platform && !staffMode) || !session.tenantId);
+  // Insights covers every business when no client workspace is selected.
+  const insightsActive = active === "insights" && !platform;
+  const showPlatform = isPlatformAdmin && !rewardsTestActive && !designActive && !insightsActive && ((platform && !staffMode) || !session.tenantId);
   const club = session.operatingMode === "club";
   const isStaff = session.staff.role === "staff";
   const clubHidden = ["integrations","redeem","points","pos-test","plans"];
@@ -191,7 +193,7 @@ function StaffApp() {
 
   return (
     <Shell
-      places={showPlatform ? (session.tenantId ? places : []) : places}
+      places={places}
       active={showPlatform ? null : active}
       onGo={(key) => { go(key); setPlatform(false); }}
       businessName={session.tenantName ?? tenantName}
