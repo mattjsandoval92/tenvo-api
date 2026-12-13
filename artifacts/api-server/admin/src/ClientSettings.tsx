@@ -1,8 +1,9 @@
-/* Program settings Tenvo sets for one client: operating mode, member-app words, tabs, ordering mode and
+/* Program settings Tenvo sets for one client: operating mode, member-app words, tabs, point of sale and
    plain feature flags. Owners only see the result on their Business settings page. */
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "./api";
 import { Button, Field, Message, Select, errorText } from "./ui2";
+import { POS_NAMES } from "./ui2/PointOfSalePage";
 
 type Flat = Record<string, string | number | boolean | null>;
 type ClientSettingsValue = { operatingMode: "loyalty" | "club"; vocabulary: Flat; flags: Flat; tabs: string[]; orderingMode: string };
@@ -40,7 +41,10 @@ export function ClientSettings({ clientId, clientName, onSaved }: { clientId: st
     {!value ? (!error && <p className="tv-pg-note">Loading…</p>) : <>
       <div className="tv-pg-grid2">
         <Select label="Program" value={value.operatingMode} onChange={(e) => setValue({ ...value, operatingMode: e.target.value as ClientSettingsValue["operatingMode"] })} data-testid="client-settings-mode"><option value="club">Club memberships</option><option value="loyalty">Memberships and rewards</option></Select>
-        <Field label="Ordering mode" value={value.orderingMode} onChange={(e) => setValue({ ...value, orderingMode: e.target.value })} maxLength={80} />
+        <Select label="Point of sale" value={value.orderingMode} onChange={(e) => setValue({ ...value, orderingMode: e.target.value })} data-testid="client-settings-pos" help="Which POS they use. Clover connects from their Point of sale page; Square and Shift4 from their own pages.">
+          {!(value.orderingMode in POS_NAMES) && <option value={value.orderingMode}>{value.orderingMode}</option>}
+          {Object.entries(POS_NAMES).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+        </Select>
       </div>
       <Field label="Member app tabs" value={tabsText} onChange={(e) => setTabsText(e.target.value)} data-testid="client-settings-tabs" help="Comma separated, up to 12." />
       <KeyValueEditor title="Member app words" value={value.vocabulary} onChange={(v) => setValue({ ...value, vocabulary: v })} />

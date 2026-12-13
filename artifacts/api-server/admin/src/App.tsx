@@ -7,6 +7,7 @@ import { PackageOpen } from "lucide-react";
 import { buildNav, buildPlaces, isNavKey, navContext, navItem, placeOfPage, staffPage, type NavKey } from "./navigation";
 import { Shell } from "./ui2/Shell";
 import { ColdBeerToday } from "./ui2/ColdBeerToday";
+import { PointOfSalePage } from "./ui2/PointOfSalePage";
 import { EventsPage, UpdatesPage } from "./ui2/ContentPages";
 import { MembersPage } from "./ui2/MembersPage";
 import { AppContentPage } from "./ui2/AppContentPage";
@@ -170,6 +171,7 @@ function StaffApp() {
     active === "points" && hasPoints ? <PointsPage session={session} /> :
     (active === "redeem" || (session.staff.role === "staff" && !hasPoints)) ? <RedeemPage /> :
     active === "integrations" ? <PosPage /> :
+    active === "pos" && hasPoints ? <PointOfSalePage /> :
     active === "catalog" ? <CatalogPage /> :
     active === "push" ? <UpdatesPage role={session.staff.role} /> : active === "events" ? <EventsPage /> :
     active === "reports" ? <ReportsPage /> :

@@ -49,8 +49,8 @@ router.get("/admin/points/lookup", requireStaff("staff"), async (req: TenantRequ
   member.points_balance = balance;
   member.spendableBalance = balance;
   const earned = await pool.query(
-    `SELECT COALESCE(sum(COALESCE(earned_units::bigint,0)),0)::bigint AS earned
-       FROM shift4_events WHERE tenant_id=$1 AND member_id=$2 AND outcome='applied'`,
+    `SELECT (SELECT COALESCE(sum(COALESCE(earned_units::bigint,0)),0) FROM shift4_events WHERE tenant_id=$1 AND member_id=$2 AND outcome='applied')
+          + (SELECT COALESCE(sum(points_units-reversed_units),0) FROM pos_purchases WHERE tenant_id=$1 AND member_id=$2)::bigint AS earned`,
     [req.tenantId, member.id],
   );
   member.lifetimeEarned = Number(earned.rows[0]?.earned ?? 0) / 100;
@@ -74,6 +74,10 @@ router.get("/admin/points/members/:memberId", requireStaff("staff"), async (req:
        FROM shift4_events
        WHERE tenant_id=$1 AND member_id=$2 AND outcome='applied'
       UNION ALL
+      SELECT id::text,(points_units-reversed_units)/100,provider||' purchase',occurred_at,NULL::text,NULL::text,NULL::int,NULL::uuid,NULL::uuid
+        FROM pos_purchases
+       WHERE tenant_id=$1 AND member_id=$2 AND points_units>0
+      UNION ALL
       SELECT r.id::text,-r.points,r.reward_id,
              r.created_at,r.reward_id,
              CASE r.reward_id WHEN 'fries' THEN 'Fries' WHEN 'classic-burger' THEN 'Classic Burger' ELSE r.reward_id END,
@@ -86,8 +90,8 @@ router.get("/admin/points/members/:memberId", requireStaff("staff"), async (req:
   const key = JSON.stringify([req.tenantId, req.params.memberId]);
   const units = (state.balances ?? []).find((item: any[]) => item[0] === key)?.[1] ?? 0;
   const earned = await pool.query(
-    `SELECT COALESCE(sum(COALESCE(earned_units::bigint,0)),0)::bigint AS earned
-       FROM shift4_events WHERE tenant_id=$1 AND member_id=$2 AND outcome='applied'`,
+    `SELECT (SELECT COALESCE(sum(COALESCE(earned_units::bigint,0)),0) FROM shift4_events WHERE tenant_id=$1 AND member_id=$2 AND outcome='applied')
+          + (SELECT COALESCE(sum(points_units-reversed_units),0) FROM pos_purchases WHERE tenant_id=$1 AND member_id=$2)::bigint AS earned`,
     [req.tenantId, req.params.memberId],
   );
   const spendableBalance = Number(units) / 100;

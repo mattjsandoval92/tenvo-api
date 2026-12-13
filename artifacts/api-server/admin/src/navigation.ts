@@ -12,7 +12,7 @@ export type NavKey =
   | "push" | "events" | "brand" | "socials" | "shop"
   | "checkin" | "clubtiers" | "attendance"
   | "redeem" | "plans" | "payments" | "points" | "coldbeer"
-  | "locations" | "staff" | "square" | "integrations" | "catalog" | "settings"
+  | "locations" | "staff" | "square" | "integrations" | "pos" | "catalog" | "settings"
   | "rewards-test" | "design" | "pos-test" | "insights";
 
 export type NavGroupKey = "core" | "content" | "club" | "memberships" | "points" | "coldbeer" | "setup" | "platform";
@@ -81,6 +81,8 @@ const ITEMS: Item[] = [
   { key: "staff", label: "Staff", icon: ShieldCheck, group: "setup" },
   { key: "square", label: "Square connection", icon: Link2, group: "setup", available: has("square"), minRole: "owner" },
   { key: "integrations", label: "POS connection", icon: Settings, group: "setup", available: (c) => has("shift4")(c) && !c.club },
+  // Which point of sale the business uses and how its purchases reach points (Clover connects here).
+  { key: "pos", label: "Point of sale", icon: Receipt, group: "setup", minRole: "owner", available: (c) => has("points")(c) && !c.club },
   { key: "catalog", label: "Catalog", icon: PackageOpen, group: "setup", available: has("square") },
   { key: "settings", label: "Business settings", icon: Settings, group: "setup" },
 
@@ -149,13 +151,13 @@ const PAGE_PLACE: Partial<Record<NavKey, PlaceKey>> = {
   overview: "today", reports: "today", shop: "today",
   members: "members",
   push: "content", events: "content", brand: "content", socials: "content",
-  locations: "settings", staff: "settings", square: "settings", integrations: "settings", catalog: "settings", settings: "settings",
+  locations: "settings", staff: "settings", square: "settings", integrations: "settings", pos: "settings", catalog: "settings", settings: "settings",
   insights: "tenvo", "rewards-test": "tenvo", design: "tenvo", "pos-test": "tenvo",
 };
 /** Short tab labels inside a place. */
 export const TAB_LABEL: Partial<Record<NavKey, string>> = {
   push: "Updates", overview: "Summary", shop: "Shop", reports: "Reports", coldbeer: "Bars", brand: "App content", settings: "Business",
-  square: "Square", integrations: "POS", insights: "Insights", "rewards-test": "Rewards test", design: "Design system", "pos-test": "POS test",
+  square: "Square", integrations: "POS", pos: "Point of sale", insights: "Insights", "rewards-test": "Rewards test", design: "Design system", "pos-test": "POS test",
 };
 
 /** The module place takes its name from what the business runs. */
