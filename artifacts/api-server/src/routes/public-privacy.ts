@@ -1,5 +1,6 @@
 import { memberDeletionPage } from "../server/member-deletion-page";
 import { Router } from "express";
+import { pool } from "@workspace/db";
 import { privacySections, deletionSections, type PrivacySection } from "../server/public-privacy-content";
 
 const router = Router();
@@ -22,5 +23,16 @@ router.get(["/privacy", "/privacy-policy"], (_req, res) => {
 router.get(["/deletion-instructions", "/data-deletion"], (_req, res) => {
   res.set({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }).type("html").send(privacyPage("Data deletion instructions", deletionSections));
 });
-router.get('/delete-account',(_req,res)=>{const page=memberDeletionPage();res.set({'Cache-Control':'no-store','Content-Security-Policy':page.csp,'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'}).type('html').send(page.html);});
+// /delete-account/<slug> (or ?tenant=<slug>) for any business. With no business named it stays Hammer Burger,
+// so the link already published in Hammer Burger's app keeps working.
+router.get(['/delete-account','/delete-account/:slug'],async(req,res,next)=>{
+ try{
+  const raw=typeof req.params.slug==='string'?req.params.slug:typeof req.query.tenant==='string'?req.query.tenant:'hammer-burger';
+  const slug=/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(raw)&&raw.length<=60?raw:'';
+  const tenant=slug?(await pool.query("SELECT slug,name FROM tenants WHERE slug=$1 AND status='active'",[slug])).rows[0]:undefined;
+  if(!tenant){res.status(404).set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}).type('html').send(privacyPage('Business not found',[{title:'Check the link',paragraphs:['We couldn’t find that business. Open the account deletion link from your app or its privacy policy, or email matt@getslate.us for help.']}]));return;}
+  const page=memberDeletionPage({slug:tenant.slug,name:tenant.name});
+  res.set({'Cache-Control':'no-store','Content-Security-Policy':page.csp,'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'}).type('html').send(page.html);
+ }catch(e){next(e)}
+});
 export default router;

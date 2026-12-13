@@ -10,6 +10,8 @@ import "./member-page.css";
 
 type SignIn = "join" | "phone" | "email";
 const CONSENT_VERSION = "signup-2026-10-06-v1";
+// Businesses with their own privacy policy. Others show none rather than another business's.
+const PRIVACY: Record<string, string> = { "hammer-burger": "/privacy-policy", "cold-beer": "/cold-beer/privacy" };
 
 type MemberPlan = {
   id: string;
@@ -246,7 +248,7 @@ export function MemberPage() {
     <div className="mp-app" style={brandStyle(brand ?? undefined)}>
       <header className="mp-band">{businessName && <p className="mp-eyebrow">{businessName}</p>}<h1>{title}</h1></header>
       <main className="mp-main">{body}</main>
-      <footer className="mp-foot"><a href="/privacy-policy">Privacy policy</a><a href="/deletion-instructions">Delete my data</a></footer>
+      <footer className="mp-foot">{PRIVACY[slug] && <a href={PRIVACY[slug]}>Privacy policy</a>}<a href={`/delete-account/${encodeURIComponent(slug)}`}>Delete my account</a></footer>
     </div>
   </TvRoot>;
 
