@@ -1,18 +1,26 @@
 import { randomBytes } from 'node:crypto';
-export function memberDeletionPage(){
+const esc=(t:string)=>t.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]!);
+/** Business-specific links on the page. A business without its own privacy policy shows none rather than another's. */
+const LINKS:Record<string,{privacy?:string;support:string}>={
+ 'hammer-burger':{privacy:'/privacy-policy',support:'matt@getslate.us'},
+ 'cold-beer':{privacy:'/cold-beer/privacy',support:'customerservice@wewantcoldbeer.com'},
+};
+/** The web account-deletion page for one business (its members sign in with that business's account). */
+export function memberDeletionPage(business:{slug:string;name:string}={slug:'hammer-burger',name:'Hammer Burger'}){
  const nonce=randomBytes(18).toString('base64');
- const html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Delete your member account · Hammer Burger</title>
+ const name=esc(business.name), links=LINKS[business.slug]??{support:'matt@getslate.us'};
+ const html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Delete your member account · ${name}</title>
  <style>body{margin:0;background:#f8f6ee;color:#17262d;font:17px/1.55 system-ui,sans-serif}main{max-width:560px;padding:36px 20px 70px;margin:auto}h1{font-size:34px;line-height:1.1}h2{font-size:22px}label{display:block;margin:16px 0 6px}input,select,button{font:inherit;box-sizing:border-box;width:100%;padding:14px;border:1px solid #747c7b;border-radius:8px;background:white;color:inherit}button{margin-top:18px;background:#17262d;color:white;cursor:pointer;min-height:50px}button:disabled{opacity:.55;cursor:wait}input[type=radio]{width:22px;height:22px;margin-right:8px;vertical-align:middle}fieldset{border:1px solid #bbc1bd;border-radius:10px;margin:22px 0;padding:16px}a{color:#96472d}small{display:block;margin-top:12px}#status{white-space:pre-line;padding:16px 0;font-weight:600}.warning{border-left:4px solid #b94f37;padding-left:14px}*:focus-visible{outline:3px solid #b94f37;outline-offset:3px}</style></head><body><main>
- <p>HAMMER BURGER · TAPPASS / TENVO</p><h1>Delete your member account</h1>
+ <p>${name.toUpperCase()} · TAPPASS / TENVO</p><h1>Delete your member account</h1>
  <p>You can do this here even if you have uninstalled the app. Verify the phone or email you used for your membership.</p>
  <form id="login"><label for="channel">Sign-in method</label><select id="channel"><option value="phone">Phone number</option><option value="email">Email</option></select><label for="identity">Phone number or email</label><input id="identity" autocomplete="username" required><button id="sendLogin" type="button">Send sign-in code</button><div id="loginCodeBox" hidden><label for="loginCode">Sign-in code</label><input id="loginCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4,10}"><button type="submit">Verify &amp; continue</button></div></form>
  <section id="deletion" hidden><h2>Choose when to leave</h2><p id="existing"></p><fieldset><legend>Deletion timing</legend><label><input type="radio" name="mode" value="period_end" checked>Keep paid access until the period ends, then delete</label><p>Renewal stops. Free accounts are deleted immediately.</p><label><input type="radio" name="mode" value="immediate">Delete now and end access immediately</label></fieldset>
  <p class="warning">Deletion removes your profile, contact details, preferences, card access, visits, RSVPs and rewards from this service. It cannot be undone. No refund is issued automatically. Payment providers retain their transaction records; minimal unlinked security and deletion receipts, and backups pending rotation, may remain.</p>
  <button id="sendDeletion" type="button">Send deletion confirmation code</button><div id="confirmBox" hidden><label for="confirmCode">Deletion confirmation code</label><input id="confirmCode" inputmode="numeric" autocomplete="one-time-code"><button id="confirm" type="button">Confirm account deletion</button></div></section>
- <p id="status" role="status" aria-live="polite"></p><small><a href="/privacy-policy">Privacy policy</a> · <a href="/deletion-instructions">Deletion details</a> · <a href="mailto:matt@getslate.us">Support</a></small></main>
+ <p id="status" role="status" aria-live="polite"></p><small>${links.privacy?`<a href="${links.privacy}">Privacy policy</a> · `:''}<a href="/deletion-instructions">Deletion details</a> · <a href="mailto:${links.support}">Support</a></small></main>
  <script nonce="${nonce}">
- (()=>{let token='',busy=false;const $=id=>document.getElementById(id),message=t=>$('status').textContent=t;
- const api=async(path,body)=>{const r=await fetch('/api'+path,{method:body?'POST':'GET',credentials:'omit',headers:{'Content-Type':'application/json','X-Tenant-Id':'hammer-burger',...(token?{Authorization:'Bearer '+token}:{})},...(body?{body:JSON.stringify(body)}:{})});const d=await r.json();if(!r.ok)throw Error(d.message||'Unable to complete your request.');return d;};
+ (()=>{const BUSINESS=${JSON.stringify(business.slug).replace(/</g,'\\u003c')};let token='',busy=false;const $=id=>document.getElementById(id),message=t=>$('status').textContent=t;
+ const api=async(path,body)=>{const r=await fetch('/api'+path,{method:body?'POST':'GET',credentials:'omit',headers:{'Content-Type':'application/json','X-Tenant-Id':BUSINESS,...(token?{Authorization:'Bearer '+token}:{})},...(body?{body:JSON.stringify(body)}:{})});const d=await r.json();if(!r.ok)throw Error(d.message||'Unable to complete your request.');return d;};
  const run=async fn=>{if(busy)return;busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);message('Please wait…');try{await fn();}catch(e){message(e.message);}finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);}};
  const identity=()=>{const kind=$('channel').value,value=$('identity').value.trim();if(!value)throw Error('Enter your account phone number or email.');return {kind,value};};
  $('sendLogin').onclick=()=>run(async()=>{const {kind,value}=identity();await api(kind==='phone'?'/auth/phone/request-code':'/auth/request-code',{[kind]:value});$('loginCodeBox').hidden=false;message('Enter the sign-in code sent to your account.');$('loginCode').focus();});

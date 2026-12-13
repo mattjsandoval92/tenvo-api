@@ -144,7 +144,7 @@ describe.skipIf(!enabled)('member account deletion',()=>{
   expect((await pool.query('SELECT id FROM shift4_receipts WHERE tenant_id=$1 AND strpos(response::text,$2)>0',[tenant,id])).rowCount).toBe(0);
  });
  it('serves a public web path without third-party scripts or storing auth in the URL',async()=>{
-  const r=await request(app).get('/delete-account').expect(200);
+  const r=await request(app).get('/delete-account/delete-'+suffix).expect(200);
   expect(r.headers['cache-control']).toBe('no-store');expect(r.headers['content-security-policy']).toContain("connect-src 'self'");expect(r.text).toContain('Delete your member account');expect(r.text).not.toContain('localStorage');
  });
 });
