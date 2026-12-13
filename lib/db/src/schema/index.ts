@@ -13,3 +13,4 @@ export * from "./square";
 export * from "./cold-beer";
 export * from "./posts";
 export * from "./shopify";
+export * from "./pos";
