@@ -12,6 +12,7 @@ import { MembersPage } from "./ui2/MembersPage";
 import { AppContentPage } from "./ui2/AppContentPage";
 import { SocialsPage } from "./ui2/SocialsPage";
 import { ShopPage } from "./ui2/ShopPage";
+import { InsightsPage } from "./ui2/InsightsPage";
 import { PaymentsPage } from "./ui2/PaymentsPage";
 import { PosTestConsole } from "./PosTestConsole";
 import { MembershipsPage, MembersWithPoints, PointsPage, PosPage, RedeemPage } from "./ui2/LoyaltyPages";
@@ -150,6 +151,7 @@ function StaffApp() {
   const places = buildPlaces(visibleNav, navCtx).filter((pl) => session.tenantId || pl.key === "tenvo");
   const content =
     showPlatform ? <PlatformPanel openClientId={platformClient} onOpenClient={setPlatformClient} onSelect={async(page)=>{setSession(await api<Session>("/api/staff/me"));setPlatform(false);setActive(page??"overview")}}/> :
+    active === "insights" ? (isPlatformAdmin ? <InsightsPage key={session.tenantId ?? "all"} tenantId={session.tenantId} /> : <section className="card" role="alert"><h2>Platform administrator access required</h2></section>) :
     active === "design" ? (isPlatformAdmin ? <DesignPreview /> : <section className="card" role="alert"><h2>Platform administrator access required</h2></section>) :
     active === "rewards-test" ? (isPlatformAdmin ? <RewardsTestPanel key={`${session.staff.id}-rewards-test`} /> : <section className="card" role="alert" data-testid="rewards-test-restricted"><p className="eyebrow">SYNTHETIC / SQUARE SANDBOX</p><h2>Platform administrator access required</h2><p>The synthetic rewards tester is limited to Tenvo platform administrators. Your account has no access to this beta test workspace, and live rewards are not affected.</p></section>) :
     active === "payments" && !canPayments ? <section className="card" role="alert"><h2>Owner access required</h2><p>Membership payments are available only to the workspace owner or a platform administrator with a selected workspace. Your account cannot view this payment history.</p></section> :

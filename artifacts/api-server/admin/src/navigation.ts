@@ -2,7 +2,7 @@
    A business's modules come from the platform admin (session.modules, session.coldBeer). Nothing here
    checks a business name. Page keys are stable: they are used in ?panel= links and data-testids. */
 import {
-  BarChart3, Beer, Camera, CalendarDays, CreditCard, FlaskConical, LayoutDashboard, Link2, MapPin, Megaphone,
+  Activity, BarChart3, Beer, Camera, CalendarDays, CreditCard, FlaskConical, LayoutDashboard, Link2, MapPin, Megaphone,
   PackageOpen, Palette, ShoppingBag, Receipt, ScanLine, Settings, ShieldCheck, Star, Terminal, Users,
 } from "lucide-react";
 import type { Session } from "./api";
@@ -13,7 +13,7 @@ export type NavKey =
   | "checkin" | "clubtiers" | "attendance"
   | "redeem" | "plans" | "payments" | "points" | "coldbeer"
   | "locations" | "staff" | "square" | "integrations" | "catalog" | "settings"
-  | "rewards-test" | "design" | "pos-test";
+  | "rewards-test" | "design" | "pos-test" | "insights";
 
 export type NavGroupKey = "core" | "content" | "club" | "memberships" | "points" | "coldbeer" | "setup" | "platform";
 export const NAV_GROUPS: Array<{ key: NavGroupKey; label: string }> = [
@@ -84,6 +84,7 @@ const ITEMS: Item[] = [
   { key: "catalog", label: "Catalog", icon: PackageOpen, group: "setup", available: has("square") },
   { key: "settings", label: "Business settings", icon: Settings, group: "setup" },
 
+  { key: "insights", label: "Insights", icon: Activity, group: "platform", minRole: "platform_admin" },
   { key: "rewards-test", label: "Rewards test (Sandbox)", icon: FlaskConical, group: "platform", minRole: "platform_admin" },
   { key: "design", label: "Design system v2", icon: Palette, group: "platform", minRole: "platform_admin" },
   { key: "pos-test", label: "POS test console", icon: Terminal, group: "platform", minRole: "platform_admin", available: (c) => !!c.dev },

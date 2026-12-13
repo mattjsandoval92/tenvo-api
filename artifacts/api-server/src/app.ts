@@ -5,6 +5,8 @@ import express, {
   type Response,
 } from "express";
 import cors from "cors";
+import { requestTiming } from "./server/insights";
+import { captureException } from "./server/sentry";
 import cookieParser from "cookie-parser";
 import pinoHttp from "pino-http";
 import session from "express-session";
@@ -30,6 +32,8 @@ const adminDist = path.join(path.dirname(fileURLToPath(import.meta.url)), "admin
 const siteDist = path.join(path.dirname(fileURLToPath(import.meta.url)), "site");
 
 app.set("trust proxy", 1);
+// Per-minute API counts for the Insights page. Paths and timings only.
+app.use(requestTiming);
 
 app.use(
   pinoHttp({
@@ -265,6 +269,7 @@ app.use(
   ): void => {
     const errorType = error instanceof Error ? error.name : typeof error;
     req.log.error({ errorType }, "Unhandled request error");
+    captureException(error, req);
     res.status(500).json({
       error: "INTERNAL_SERVER_ERROR",
       message: "The request could not be completed.",
