@@ -77,7 +77,7 @@ function Connect({ status }: { status: Status }) {
       <p className="tv-body tv-faint">See sales, orders and best sellers from your store next to everything else in Tenvo. You'll approve the connection on Shopify. Tenvo can read orders and products only. It can't change your store.</p>
       {!status.available && <Message>Shopify connections aren't switched on for Tenvo yet. You can enter your store now and connect once they are.</Message>}
       <form className="tv-shop__form" onSubmit={(e) => { e.preventDefault(); void connect(); }}>
-        <Field label="Store address" placeholder="your-store.myshopify.com" value={shop} onChange={(e) => setShop(e.target.value)} autoCapitalize="none" autoCorrect="off" spellCheck={false} error={error || undefined} help={error ? undefined : "Find it in Shopify under Settings, then Domains."} />
+        <Field label="Store address" placeholder="yourstore.com" value={shop} onChange={(e) => setShop(e.target.value)} autoCapitalize="none" autoCorrect="off" spellCheck={false} error={error || undefined} help={error ? undefined : "The address you visit your store at. Your myshopify.com address works too."} />
         <Button type="submit" variant="primary" disabled={busy || !status.available} icon={<ShoppingBag size={16} aria-hidden />}>{busy ? "Opening Shopify…" : "Connect with Shopify"}</Button>
       </form>
     </div>

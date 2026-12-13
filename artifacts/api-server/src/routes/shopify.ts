@@ -11,7 +11,8 @@ router.use("/admin/shopify", (_req, res, next) => { res.setHeader("Cache-Control
 
 const MESSAGES: Record<ShopifyError["reason"], [number, string]> = {
   configuration: [503, "Shopify isn't set up on Tenvo yet."],
-  invalid_shop: [400, "Enter your store's Shopify address, like your-store.myshopify.com."],
+  invalid_shop: [400, "Enter your store's web address, like yourstore.com or your-store.myshopify.com."],
+  shop_not_found: [400, "We couldn't find a Shopify store at that address. Try the address you type to visit your store, like yourstore.com."],
   invalid_state: [400, "That connection attempt couldn't be verified. Start again from Tenvo."],
   expired_state: [400, "That connection attempt expired. Start again from Tenvo."],
   invalid_hmac: [401, "Shopify's signature didn't match. Start again from Tenvo."],
