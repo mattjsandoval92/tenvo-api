@@ -27,6 +27,7 @@ import adminSocialsRouter from "./admin-socials";
 import cbtRouter from "../cbt/router";
 import adminPostsRouter from "./admin-posts";
 import shopifyRouter from "./shopify";
+import insightsRouter from "./insights";
 import squareRouter from "./square";
 import squareMemberLoyaltyRouter from "./square-member-loyalty";
 import { rewardsTestAdminRouter, rewardsTestDeviceRouter } from "./rewards-test";
@@ -40,6 +41,7 @@ router.use(rewardsTestDeviceRouter);
 router.use("/cbt",cbtRouter);
 router.use(adminPostsRouter);
 router.use(shopifyRouter);
+router.use(insightsRouter);
 
 router.use(launchFeaturesRouter);
 router.use(pushRouter);

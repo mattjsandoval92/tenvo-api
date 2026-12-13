@@ -5,6 +5,8 @@ import { startAccountDeletionWorker } from "./server/member-deletion";
 import {ensurePush,checkPushReceipts} from "./routes/push";
 import {ensureMemberPreferences} from "./routes/member-preferences";
 import { ensureShopify } from "./server/shopify-connection";
+import { ensureInsights, flushTiming, pruneInsights } from "./server/insights";
+import { captureException } from "./server/sentry";
 import {ensureLaunchFeatures} from "./routes/launch-features";
 import {ensureStaffVisits} from "./routes/staff-activity";
 import { ensureSignupPreferences } from "./routes/signup";
@@ -44,6 +46,12 @@ async function start(): Promise<void> {
  await ensurePush();
  await ensureMemberPreferences();
  await ensureShopify();
+ await ensureInsights();
+ // Reports crashes to Sentry (when SENTRY_DSN is set) without changing how the process exits.
+ process.on("uncaughtExceptionMonitor", (error, origin) => captureException(error, undefined, { origin }));
+ setInterval(() => void flushTiming(), 60_000).unref();
+ void pruneInsights();
+ setInterval(() => void pruneInsights(), 24 * 60 * 60 * 1000).unref();
  void checkPushReceipts();
  setInterval(checkPushReceipts,60000).unref();
  await ensureLaunchFeatures();
