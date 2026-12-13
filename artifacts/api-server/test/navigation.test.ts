@@ -100,4 +100,11 @@ describe("app design", () => {
     expect(keys(hammer)).not.toContain("brand");
     expect(keys({ ...hammer, role: "platform_admin" })).toContain("brand");
   });
+  it("puts Insights in the Tenvo place for platform admins, never in a business's own place", () => {
+    const admin: NavContext = { ...coldBeer, role: "platform_admin" };
+    const places = buildPlaces(buildNav(admin), admin);
+    expect(places.find((p) => p.key === "tenvo")?.pages.map((i) => i.key)).toContain("insights");
+    expect(places.find((p) => p.key === "module")?.pages.map((i) => i.key)).not.toContain("insights");
+    expect(keys(coldBeer)).not.toContain("insights");
+  });
 });
