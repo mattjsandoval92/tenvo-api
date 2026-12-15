@@ -252,6 +252,14 @@ async function storeAccess(tenantId: string, c: ShopifyConfig): Promise<{ row: C
   } finally { client.release(); }
 }
 /** Shopify answered with this token again, so a connection marked 'error' is working. */
+/** Keep the saved store name and currency in step with Shopify (the name shows in the owner's dashboard). */
+async function rememberShopInfo(tenantId: string, row: ConnectionRow, shop?: { name?: string; currencyCode?: string } | null) {
+  const name = shop?.name?.trim(), currency = shop?.currencyCode ?? null;
+  if (!name || (name === row.shop_name && (!currency || currency === row.currency))) return;
+  await pool.query("UPDATE tenant_shopify_connections SET shop_name=$2, currency=COALESCE($3, currency), updated_at=now() WHERE tenant_id=$1 AND shop=$4",
+    [tenantId, name, currency, row.shop]).catch(() => undefined);
+  row.shop_name = name; if (currency) row.currency = currency;
+}
 async function markWorking(tenantId: string, row: ConnectionRow) {
   if (row.status === "error") await pool.query("UPDATE tenant_shopify_connections SET status='connected', last_error=NULL, updated_at=now() WHERE tenant_id=$1 AND status='error'", [tenantId]).catch(() => undefined);
 }
@@ -304,7 +312,8 @@ export async function shopifyKpis(tenantId: string, days: number, force = false)
     throw e;
   }
   await markWorking(tenantId, row);
-  const counts = await graphql(row.shop, token, c, `{ productsCount { count } }`).catch(() => null);
+  const counts = await graphql(row.shop, token, c, `{ productsCount { count } shop { name currencyCode } }`).catch(() => null);
+  await rememberShopInfo(tenantId, row, counts?.shop);
   const live = orders.filter((o) => !o.cancelledAt);
   const money = (o: any) => Number(o.currentTotalPriceSet?.shopMoney?.amount ?? 0);
   const sales = live.reduce((s, o) => s + money(o), 0);
@@ -364,6 +373,7 @@ export async function shopifyCatalog(tenantId: string): Promise<ShopifyCatalog> 
       options { name values }
       variants(first: 100) { nodes { id title price compareAtPrice availableForSale selectedOptions { name value } image { url } } } } } }`);
   await markWorking(tenantId, row);
+  await rememberShopInfo(tenantId, row, data.shop);
   const storeUrl = String(data.shop?.primaryDomain?.url ?? `https://${row.shop}`).replace(/\/$/, "");
   const products = (data.products?.nodes ?? [])
     .filter((p: any) => p.onlineStoreUrl) // Only what the store itself sells online.

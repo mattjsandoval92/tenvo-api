@@ -48,9 +48,9 @@ describe.runIf(process.env.CBT_TEST_DATABASE === "true")("Shopify store connecti
       const body = JSON.parse(String(init?.body ?? "{}"));
       if ((init?.headers as Record<string, string>)?.["X-Shopify-Access-Token"] !== live) return json({}, 403);
       if (body.query.includes("products(")) return json({ data: { shop: { name: "Synthetic Store", currencyCode: "USD", primaryDomain: { url: "https://shop.example.test" } }, products: { nodes: catalog } } });
+      if (body.query.includes("productsCount")) return json({ data: { productsCount: { count: 12 }, shop: { name: "Synthetic Store", currencyCode: "USD" } } });
       if (body.query.includes("shop {")) return json({ data: { shop: { name: "Synthetic Store", currencyCode: "USD" } } });
       if (body.query.includes("webhookSubscriptionCreate")) return json({ data: { webhookSubscriptionCreate: { userErrors: [] } } });
-      if (body.query.includes("productsCount")) return json({ data: { productsCount: { count: 12 } } });
       if (body.query.includes("orders(")) return json({ data: { orders: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: orders } } });
       return json({ errors: ["unexpected"] });
     });
@@ -122,6 +122,13 @@ describe.runIf(process.env.CBT_TEST_DATABASE === "true")("Shopify store connecti
     expect((await owner.get("/api/admin/shopify").expect(200)).body.status).toBe("connected");
     const row = (await pool.query("SELECT refresh_ciphertext,token_expires_at FROM tenant_shopify_connections WHERE tenant_id=$1", [tenant])).rows[0];
     expect(row.refresh_ciphertext).toMatch(/^v1\./); expect(row.token_expires_at).not.toBeNull();
+  });
+
+  it("saves the store's real name once Shopify answers, if connect couldn't read it", async () => {
+    await pool.query("UPDATE tenant_shopify_connections SET shop_name=shop WHERE tenant_id=$1", [tenant]);
+    expect((await owner.get("/api/admin/shopify").expect(200)).body.shopName).toBe(shop);
+    await owner.get("/api/admin/shopify/kpis?days=7&refresh=1").expect(200);
+    expect((await owner.get("/api/admin/shopify").expect(200)).body.shopName).toBe("Synthetic Store");
   });
 
   it("lists the store's online products for the app, publicly and without the token", async () => {
