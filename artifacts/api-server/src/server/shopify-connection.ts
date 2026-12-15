@@ -1,5 +1,6 @@
 // Shopify store connection for any business: the owner connects their store with Shopify OAuth,
-// Tenvo keeps an encrypted offline token, and reads orders and products to show store KPIs.
+// Tenvo keeps an encrypted expiring offline token (plus its refresh token), and reads orders and
+// products to show store KPIs. Shopify no longer accepts non-expiring tokens for the Admin API.
 // Nothing is written to the store. Scopes: read_orders (last 60 days), read_products.
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { lookup } from "node:dns/promises";
@@ -97,6 +98,8 @@ export async function ensureShopify() {
     shop text, token_ciphertext text, scopes text, status text NOT NULL DEFAULT 'disconnected',
     generation integer NOT NULL DEFAULT 0, shop_name text, currency text,
     connected_at timestamptz, disconnected_at timestamptz, last_error text, updated_at timestamptz NOT NULL DEFAULT now());
+  ALTER TABLE tenant_shopify_connections ADD COLUMN IF NOT EXISTS refresh_ciphertext text,
+    ADD COLUMN IF NOT EXISTS token_expires_at timestamptz, ADD COLUMN IF NOT EXISTS refresh_expires_at timestamptz;
   CREATE TABLE IF NOT EXISTS shopify_oauth_states(
     state_hash text PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
     owner_id uuid NOT NULL, session_hash text NOT NULL, shop text NOT NULL, generation integer NOT NULL,
@@ -162,16 +165,15 @@ export async function completeShopifyAuthorization(tenantId: string, ownerId: st
     `UPDATE shopify_oauth_states SET consumed_at=now() WHERE state_hash=$1 AND tenant_id=$2 AND owner_id=$3 AND session_hash=$4 AND shop=$5
      AND consumed_at IS NULL AND expires_at > now() RETURNING generation`, [sha(state), tenantId, ownerId, sha(sessionId), shop])).rows[0];
   if (!used) throw new ShopifyError("invalid_state");
-  const tokenRes = await fetcher(`https://${shop}/admin/oauth/access_token`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ client_id: c.clientId, client_secret: c.clientSecret, code }) });
-  if (!tokenRes.ok) throw new ShopifyError("provider");
-  const token = await tokenRes.json() as { access_token?: string; scope?: string };
-  if (!token.access_token) throw new ShopifyError("provider");
+  const token = await tokenRequest(shop, { client_id: c.clientId, client_secret: c.clientSecret, code, expiring: "1" })
+    .catch((e) => { throw e instanceof ShopifyError && e.reason === "not_connected" ? new ShopifyError("provider") : e; });
   const granted = new Set((token.scope ?? "").split(",").map((s) => s.trim()));
   if (!SHOPIFY_SCOPES.split(",").every((s) => granted.has(s) || (s.startsWith("read_") && granted.has(s.replace("read_", "write_"))))) throw new ShopifyError("scope");
   const shopInfo = await graphql(shop, token.access_token, c, `{ shop { name currencyCode } }`).catch(() => null);
-  await pool.query(`UPDATE tenant_shopify_connections SET shop=$2, token_ciphertext=$3, scopes=$4, status='connected', shop_name=$5, currency=$6,
-      connected_at=now(), disconnected_at=NULL, last_error=NULL, generation=generation+1, updated_at=now() WHERE tenant_id=$1 AND generation=$7`,
-    [tenantId, shop, encrypt(token.access_token, tenantId, shop, c), token.scope ?? "", shopInfo?.shop?.name ?? shop, shopInfo?.shop?.currencyCode ?? null, used.generation]);
+  await pool.query(`UPDATE tenant_shopify_connections SET shop=$2, token_ciphertext=$3, refresh_ciphertext=$4, token_expires_at=$5, refresh_expires_at=$6,
+      scopes=$7, status='connected', shop_name=$8, currency=$9,
+      connected_at=now(), disconnected_at=NULL, last_error=NULL, generation=generation+1, updated_at=now() WHERE tenant_id=$1 AND generation=$10`,
+    [tenantId, shop, ...grantColumns(token, tenantId, shop, c), token.scope ?? "", shopInfo?.shop?.name ?? shop, shopInfo?.shop?.currencyCode ?? null, used.generation]);
   // Shopify tells us when the app is removed, so the connection never shows as live when it isn't.
   await graphql(shop, token.access_token, c, `mutation($uri: URL!) { webhookSubscriptionCreate(topic: APP_UNINSTALLED, webhookSubscription: { uri: $uri, format: JSON }) { userErrors { message } } }`,
     { uri: absoluteUrl("api", "/api/shopify/webhooks") }).catch(() => undefined);
@@ -180,7 +182,8 @@ export async function completeShopifyAuthorization(tenantId: string, ownerId: st
 }
 
 export async function disconnectShopify(tenantId: string, reason: "disconnected" | "revoked" = "disconnected") {
-  await pool.query(`UPDATE tenant_shopify_connections SET status=$2, token_ciphertext=NULL, disconnected_at=now(), generation=generation+1, updated_at=now() WHERE tenant_id=$1`, [tenantId, reason]);
+  await pool.query(`UPDATE tenant_shopify_connections SET status=$2, token_ciphertext=NULL, refresh_ciphertext=NULL, token_expires_at=NULL, refresh_expires_at=NULL,
+    disconnected_at=now(), generation=generation+1, updated_at=now() WHERE tenant_id=$1`, [tenantId, reason]);
   kpiCache.delete(tenantId); catalogCache.delete(tenantId);
 }
 
@@ -195,6 +198,62 @@ export async function handleShopifyWebhook(topic: string, shopHeader: string, bo
   }
   // customers/data_request and customers/redact: nothing to return or delete, Tenvo stores no Shopify customers.
   return { received: true };
+}
+
+type TokenGrant = { access_token: string; scope?: string; expires_in?: number; refresh_token?: string; refresh_token_expires_in?: number };
+/** POST /admin/oauth/access_token (form-encoded). A refused grant (400/401) means the store must connect again. */
+async function tokenRequest(shop: string, params: Record<string, string>): Promise<TokenGrant> {
+  const res = await fetcher(`https://${shop}/admin/oauth/access_token`, { method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" }, body: new URLSearchParams(params).toString() });
+  if (res.status === 400 || res.status === 401) throw new ShopifyError("not_connected");
+  if (!res.ok) throw new ShopifyError("provider");
+  const t = await res.json().catch(() => ({})) as Partial<TokenGrant>;
+  if (!t.access_token) throw new ShopifyError("provider");
+  return t as TokenGrant;
+}
+const inSeconds = (s?: number) => (typeof s === "number" && s > 0 ? new Date(Date.now() + s * 1000) : null);
+function grantColumns(t: TokenGrant, tenantId: string, shop: string, c: ShopifyConfig) {
+  return [encrypt(t.access_token, tenantId, shop, c), t.refresh_token ? encrypt(t.refresh_token, tenantId, shop, c) : null,
+    inSeconds(t.expires_in), inSeconds(t.refresh_token_expires_in)] as const;
+}
+const OFFLINE = "urn:shopify:params:oauth:token-type:offline-access-token";
+const fresh = (expiresAt: unknown) => expiresAt != null && new Date(expiresAt as string).getTime() - Date.now() > 5 * 60 * 1000;
+
+type ConnectionRow = { shop: string; token_ciphertext: string; status: string; shop_name: string | null; currency: string | null };
+/**
+ * A working Admin API token for the business's store. Access tokens last an hour: near expiry Tenvo
+ * spends the refresh token (which rotates), and a token saved before expiring tokens is swapped once
+ * through token exchange. The row lock keeps two servers from spending the same refresh token.
+ */
+async function storeAccess(tenantId: string, c: ShopifyConfig): Promise<{ row: ConnectionRow; token: string }> {
+  const cols = "shop,token_ciphertext,refresh_ciphertext,token_expires_at,status,shop_name,currency";
+  const row = (await pool.query(`SELECT ${cols} FROM tenant_shopify_connections WHERE tenant_id=$1`, [tenantId])).rows[0];
+  // 'error' still holds a token: a refresh or swap may bring it back.
+  if (!row || !["connected", "error"].includes(row.status) || !row.token_ciphertext) throw new ShopifyError("not_connected");
+  if (fresh(row.token_expires_at)) return { row, token: decrypt(row.token_ciphertext, tenantId, row.shop, c) };
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const r = (await client.query(`SELECT ${cols} FROM tenant_shopify_connections WHERE tenant_id=$1 FOR UPDATE`, [tenantId])).rows[0];
+    if (!r || !["connected", "error"].includes(r.status) || !r.token_ciphertext) throw new ShopifyError("not_connected");
+    if (fresh(r.token_expires_at)) { await client.query("COMMIT"); return { row: r, token: decrypt(r.token_ciphertext, tenantId, r.shop, c) }; }
+    const grant = await tokenRequest(r.shop, r.refresh_ciphertext
+      ? { client_id: c.clientId, client_secret: c.clientSecret, grant_type: "refresh_token", refresh_token: decrypt(r.refresh_ciphertext, tenantId, r.shop, c) }
+      : { client_id: c.clientId, client_secret: c.clientSecret, grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+          subject_token: decrypt(r.token_ciphertext, tenantId, r.shop, c), subject_token_type: OFFLINE, requested_token_type: OFFLINE, expiring: "1" });
+    await client.query(`UPDATE tenant_shopify_connections SET token_ciphertext=$2, refresh_ciphertext=COALESCE($3, refresh_ciphertext),
+        token_expires_at=$4, refresh_expires_at=COALESCE($5, refresh_expires_at), updated_at=now() WHERE tenant_id=$1`,
+      [tenantId, ...grantColumns(grant, tenantId, r.shop, c)]);
+    await client.query("COMMIT");
+    return { row: r, token: grant.access_token };
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw e;
+  } finally { client.release(); }
+}
+/** Shopify answered with this token again, so a connection marked 'error' is working. */
+async function markWorking(tenantId: string, row: ConnectionRow) {
+  if (row.status === "error") await pool.query("UPDATE tenant_shopify_connections SET status='connected', last_error=NULL, updated_at=now() WHERE tenant_id=$1 AND status='error'", [tenantId]).catch(() => undefined);
 }
 
 async function graphql(shop: string, token: string, c: ShopifyConfig, query: string, variables?: object): Promise<any> {
@@ -222,13 +281,12 @@ export async function shopifyKpis(tenantId: string, days: number, force = false)
   const c = shopifyConfig(); if (!c) throw new ShopifyError("configuration");
   const cached = kpiCache.get(tenantId);
   if (!force && cached && cached.days === days && Date.now() - cached.at < CACHE_MS) return cached.data;
-  const row = (await pool.query("SELECT shop,token_ciphertext,status,shop_name,currency FROM tenant_shopify_connections WHERE tenant_id=$1", [tenantId])).rows[0];
-  if (!row || row.status !== "connected" || !row.token_ciphertext) throw new ShopifyError("not_connected");
-  const token = decrypt(row.token_ciphertext, tenantId, row.shop, c);
   const since = new Date(Date.now() - days * 864e5); since.setUTCHours(0, 0, 0, 0);
   const sinceDay = since.toISOString().slice(0, 10);
   const orders: any[] = []; let after: string | null = null, truncated = false;
+  let row!: ConnectionRow, token!: string;
   try {
+    ({ row, token } = await storeAccess(tenantId, c));
     for (let page = 0; page < 10; page++) {
       const data: any = await graphql(row.shop, token, c, `query($q: String!, $after: String) {
         orders(first: 250, after: $after, query: $q, sortKey: CREATED_AT, reverse: true) {
@@ -242,9 +300,10 @@ export async function shopifyKpis(tenantId: string, days: number, force = false)
       after = data.orders.pageInfo.endCursor; if (page === 9) truncated = true;
     }
   } catch (e) {
-    if (e instanceof ShopifyError && e.reason === "not_connected") { await pool.query("UPDATE tenant_shopify_connections SET status='error', last_error='Shopify refused the saved access. Reconnect the store.', updated_at=now() WHERE tenant_id=$1", [tenantId]); }
+    if (e instanceof ShopifyError && e.reason === "not_connected") { await pool.query("UPDATE tenant_shopify_connections SET status='error', last_error='Shopify refused the saved access. Reconnect the store.', updated_at=now() WHERE tenant_id=$1 AND status='connected'", [tenantId]); }
     throw e;
   }
+  await markWorking(tenantId, row);
   const counts = await graphql(row.shop, token, c, `{ productsCount { count } }`).catch(() => null);
   const live = orders.filter((o) => !o.cancelledAt);
   const money = (o: any) => Number(o.currentTotalPriceSet?.shopMoney?.amount ?? 0);
@@ -296,9 +355,7 @@ export async function shopifyCatalog(tenantId: string): Promise<ShopifyCatalog> 
   const c = shopifyConfig(); if (!c) throw new ShopifyError("configuration");
   const cached = catalogCache.get(tenantId);
   if (cached && Date.now() - cached.at < CATALOG_MS) return cached.data;
-  const row = (await pool.query("SELECT shop,token_ciphertext,status,shop_name,currency FROM tenant_shopify_connections WHERE tenant_id=$1", [tenantId])).rows[0];
-  if (!row || row.status !== "connected" || !row.token_ciphertext) throw new ShopifyError("not_connected");
-  const token = decrypt(row.token_ciphertext, tenantId, row.shop, c);
+  const { row, token } = await storeAccess(tenantId, c);
   const data = await graphql(row.shop, token, c, `{
     shop { name currencyCode primaryDomain { url } }
     products(first: 100, query: "status:active", sortKey: PUBLISHED_AT, reverse: true) { nodes {
@@ -306,6 +363,7 @@ export async function shopifyCatalog(tenantId: string): Promise<ShopifyCatalog> 
       featuredImage { url } images(first: 8) { nodes { url } }
       options { name values }
       variants(first: 100) { nodes { id title price compareAtPrice availableForSale selectedOptions { name value } image { url } } } } } }`);
+  await markWorking(tenantId, row);
   const storeUrl = String(data.shop?.primaryDomain?.url ?? `https://${row.shop}`).replace(/\/$/, "");
   const products = (data.products?.nodes ?? [])
     .filter((p: any) => p.onlineStoreUrl) // Only what the store itself sells online.
