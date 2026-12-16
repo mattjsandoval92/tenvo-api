@@ -10,7 +10,7 @@ import "./pages.css";
 
 type Reward = { id?: string; name: string; description: string | null; points: number; active: boolean };
 type Row = { key: string; id?: string; name: string; description: string; points: string; active: boolean };
-type Loaded = { rewards: Reward[]; starter: boolean; joinUrl: string | null; pointsPerDollar: number };
+type Loaded = { rewards: Reward[]; starter: boolean; joinUrl: string | null; pointsPerDollar: number; wallet?: { apple: boolean; google: boolean } };
 
 let seq = 0;
 const toRow = (r: Reward): Row => ({ key: `r${seq++}`, id: r.id, name: r.name, description: r.description ?? "", points: String(r.points), active: r.active });
@@ -99,6 +99,17 @@ export function RewardsSetupPage() {
           </div>
         </div>
         : <p className="tv-pg-note tv-pg-pad">The join link needs the app address set on the server (APP_BASE_URL).</p>}
+    </Card>
+
+    <Card title="Wallet cards">
+      <div className="tv-pg-pad tv-rw-wallet">
+        <p className="tv-pg-note">After joining, guests can add their card to their phone's wallet. The points on it update when they earn or redeem.</p>
+        <ul>
+          <li><span>Apple Wallet</span>{data.wallet?.apple ? <Badge tone="success">On</Badge> : <Badge>Not set up</Badge>}</li>
+          <li><span>Google Wallet</span>{data.wallet?.google ? <Badge tone="success">On</Badge> : <Badge>Not set up</Badge>}</li>
+        </ul>
+        {!(data.wallet?.apple && data.wallet?.google) && <p className="tv-pg-note">Tenvo sets these up once for every business. Until then, guests keep the card on the join page.</p>}
+      </div>
     </Card>
   </div>;
 }

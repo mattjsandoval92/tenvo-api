@@ -47,3 +47,9 @@ button.link { background: none; color: var(--muted); font-size: 14px; font-weigh
 .bar { height: 8px; border-radius: 99px; background: var(--line); overflow: hidden; }
 .bar i { display: block; height: 100%; background: var(--brand); border-radius: 99px; }
 .foot { text-align: center; font-size: 12px; color: var(--muted); margin-top: 24px; }
+.wallet { display: flex; align-items: center; justify-content: center; gap: 10px; background: #000; color: #fff;
+  border-radius: 14px; margin: 0 0 16px; font-size: 16px; }
+.wallet-mark { width: 22px; height: 16px; border-radius: 4px; background:
+  linear-gradient(#000 0 0) 0 0 / 100% 0 no-repeat,
+  linear-gradient(180deg, #3d9ae8 0 25%, #f5b829 25% 50%, #ef4b3f 50% 75%, #5bc35e 75%); }
+.wallet-error { margin: -6px 0 16px; }

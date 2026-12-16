@@ -7,6 +7,7 @@ import type { TenantRequest } from "../server/request-context";
 import { normalizeMemberPhone } from "../server/member-auth";
 import { requireLoyaltyMode } from "../server/services/tenant-mode";
 import { findActiveReward, rewardNames, rewardsForBalance } from "../server/loyalty-rewards";
+import { queueWalletSync } from "../server/wallet/passes";
 
 const router = Router();
 router.use(["/admin/points", "/admin/pos-test"], requireStaff(), requireLoyaltyMode);
@@ -171,6 +172,7 @@ router.post("/admin/points/redeem", requireStaff("staff"), async (req: TenantReq
       [req.tenantId, req.principal?.staffUserId, memberId, reward.name, { rewardId, points: reward.points, locationId }],
     );
     await client.query("COMMIT");
+    queueWalletSync(req.tenantId);
     return res.json({ id: inserted.id, rewardId, reward: reward.name, points: reward.points, spendableBalance: after / 100 });
   } catch {
     await client.query("ROLLBACK");
@@ -218,6 +220,7 @@ router.post("/admin/points/members/:memberId/adjustments", requireStaff("manager
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, [req.tenantId, req.params.memberId, req.principal?.staffUserId, change, normalizedReason, before, after, idempotencyKey, fp])).rows[0];
     await client.query("INSERT INTO admin_audit_logs(tenant_id,staff_user_id,action,entity_type,entity_id,reason,details) VALUES($1,$2,'purchase_points.adjusted','member',$3,$4,$5)", [req.tenantId, req.principal?.staffUserId, req.params.memberId, normalizedReason, { deltaPoints: delta, beforePoints: before / 100, afterPoints: after / 100 }]);
     await client.query("COMMIT");
+    queueWalletSync(req.tenantId);
     res.json({ id: inserted.id, delta, before: before / 100, after: after / 100 });
   } catch { await client.query("ROLLBACK"); bad(res, "ADJUSTMENT_FAILED", "Unable to apply adjustment.", 500); } finally { client.release(); }
 });

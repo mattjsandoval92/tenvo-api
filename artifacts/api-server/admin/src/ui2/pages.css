@@ -118,3 +118,7 @@
   .tv-rw-fields { grid-template-columns: 1fr 1fr; }
   .tv-rw-fields > :first-child, .tv-rw-fields > :last-child { grid-column: 1 / -1; }
 }
+
+.tv-rw-wallet ul { list-style: none; margin: 12px 0; padding: 0; }
+.tv-rw-wallet li { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-top: 1px solid var(--tv-border, rgba(0,0,0,.08)); font-size: 14px; }
+.tv-rw-wallet li:first-child { border-top: 0; }

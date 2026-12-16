@@ -15,11 +15,14 @@ type Program = {
   pointsPerDollar: number;
   rewards: Reward[];
   signIn: { sms: boolean; email: boolean };
+  wallet?: { apple: boolean; google: boolean };
 };
 type Card = { name: string; balance: number; qrPayload: string; lookupCode: string; rewards: Reward[] };
 
 const slug = decodeURIComponent(location.pathname.split("/").filter(Boolean)[1] ?? "");
 const tokenKey = `tenvo:join:${slug}`;
+// Apple devices get the Apple Wallet button; everything else gets Google Wallet.
+const appleDevice = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent);
 
 async function api<T>(path: string, init: RequestInit & { token?: string; tenantId?: string } = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
@@ -82,6 +85,7 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [devCode, setDevCode] = useState("");
+  const [walletBusy, setWalletBusy] = useState(false);
 
   useEffect(() => {
     api<Program>(`/loyalty/${encodeURIComponent(slug)}/join`)
@@ -152,6 +156,17 @@ function App() {
     } catch (e: any) { setError(e.message); } finally { setBusy(false); }
   }
 
+  async function addToWallet(kind: "apple" | "google") {
+    if (!token) return;
+    setWalletBusy(true); setError("");
+    try {
+      const links = await api<{ apple: string | null; google: string | null }>("/me/wallet", { token });
+      const url = links[kind];
+      if (!url) throw new Error("Wallet cards aren't available here yet.");
+      location.href = url;
+    } catch (e: any) { setError(e.message); } finally { setWalletBusy(false); }
+  }
+
   if (fatal) return <><h1>Rewards</h1><p className="lede">{fatal}</p></>;
   if (!program) return <p className="loading">Loading…</p>;
 
@@ -169,6 +184,13 @@ function App() {
             <code>{card.lookupCode}</code>
           </div>
         </section>
+        {program.wallet && (appleDevice ? program.wallet.apple : program.wallet.google) && (
+          <button type="button" className="wallet" disabled={walletBusy} onClick={() => addToWallet(appleDevice ? "apple" : "google")}>
+            <span className="wallet-mark" aria-hidden="true" />
+            {walletBusy ? "Opening…" : appleDevice ? "Add to Apple Wallet" : "Add to Google Wallet"}
+          </button>
+        )}
+        {error && <p className="error wallet-error">{error}</p>}
         <div className="card">
           {ready.length
             ? <p className="next"><strong>Ready now:</strong> {ready.map((r) => r.name).join(", ")}. Ask staff to redeem.</p>
@@ -183,7 +205,7 @@ function App() {
           <p className="label">Rewards</p>
           <RewardList rewards={card.rewards} balance={card.balance} />
         </div>
-        <p className="note">Show this card when you pay to earn {program.pointsPerDollar} point per $1. Save this page to your home screen to keep it handy.</p>
+        <p className="note">Show this card when you pay to earn {program.pointsPerDollar} point per $1. {program.wallet && (appleDevice ? program.wallet.apple : program.wallet.google) ? "Your wallet card updates on its own when your points change." : "Save this page to your home screen to keep it handy."}</p>
         <p className="foot">Powered by Tenvo</p>
       </>
     );

@@ -9,6 +9,8 @@ import { normalizeBrandTokens } from "../server/brand-manager";
 import { isMemberSmsConfigured } from "../server/member-sms-auth";
 import { absoluteUrl, baseUrls } from "../config/base-urls";
 import { cleanRewardList, saveTenantRewards, tenantRewards } from "../server/loyalty-rewards";
+import { walletStatus } from "../server/wallet/config";
+import { refreshTenantWalletPasses } from "../server/wallet/passes";
 
 const router = Router();
 
@@ -25,7 +27,7 @@ router.get("/admin/loyalty/rewards", requireStaff("manager"), async (req: Tenant
   const { rewards, starter } = await tenantRewards(req.tenantId, { includeInactive: true });
   const slug = (await pool.query("SELECT slug FROM tenants WHERE id=$1", [req.tenantId])).rows[0]?.slug as string | undefined;
   res.set("Cache-Control", "no-store");
-  return res.json({ rewards, starter, joinUrl: slug ? joinUrl(slug) : null, pointsPerDollar: 1 });
+  return res.json({ rewards, starter, joinUrl: slug ? joinUrl(slug) : null, pointsPerDollar: 1, wallet: walletStatus() });
 });
 
 router.put("/admin/loyalty/rewards", requireStaff("manager"), async (req: TenantRequest, res) => {
@@ -39,6 +41,10 @@ router.put("/admin/loyalty/rewards", requireStaff("manager"), async (req: Tenant
      VALUES($1,$2,'loyalty.rewards_saved','tenant',$1,$3)`,
     [req.tenantId, req.principal?.staffUserId ?? null, { rewards: cleaned.rewards.map(({ key, points, active }) => ({ key, points, active })) }],
   );
+  const tenantId = req.tenantId;
+  setImmediate(() => {
+    refreshTenantWalletPasses(tenantId).catch((error) => req.log.warn({ err: error }, "Wallet cards were not refreshed"));
+  });
   return res.json({ rewards: saved.rewards, starter: saved.starter });
 });
 
@@ -67,6 +73,7 @@ router.get("/loyalty/:slug/join", resolvePublicTenantBySlug, async (req: TenantR
     pointsPerDollar: 1,
     rewards: rewards.map(({ id, name, description, points }) => ({ id, name, description, points })),
     signIn: { sms: isMemberSmsConfigured(), email: true },
+    wallet: walletStatus(),
   });
 });
 

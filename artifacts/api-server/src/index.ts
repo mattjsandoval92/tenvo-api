@@ -2,6 +2,7 @@ import { backfillLegacyModules } from "./server/tenant-modules";
 import {ensureMemberReviewLogins} from './server/member-review-auth';
 import { ensureMemberDeletion } from "./server/member-lifecycle";
 import { startAccountDeletionWorker } from "./server/member-deletion";
+import { startWalletSyncWorker } from "./server/wallet/passes";
 import {ensurePush,checkPushReceipts} from "./routes/push";
 import {ensureMemberPreferences} from "./routes/member-preferences";
 import { ensureShopify } from "./server/shopify-connection";
@@ -38,6 +39,7 @@ async function start(): Promise<void> {
  await ensureMemberDeletion();
  await ensureMemberReviewLogins();
  startAccountDeletionWorker();
+ startWalletSyncWorker();
  await ensureSignupPreferences();
  await ensureSocialSettings();
   void renewSquareConnections();
