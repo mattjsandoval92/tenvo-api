@@ -8,6 +8,7 @@ import { normalizeMemberPhone } from "../server/member-auth";
 import { requireLoyaltyMode } from "../server/services/tenant-mode";
 import { findActiveReward, rewardNames, rewardsForBalance } from "../server/loyalty-rewards";
 import { queueWalletSync } from "../server/wallet/passes";
+import { consumeLookupAttempt } from "../server/services/lookup-rate-limit";
 
 const router = Router();
 router.use(["/admin/points", "/admin/pos-test"], requireStaff(), requireLoyaltyMode);
@@ -15,6 +16,16 @@ const emptyState = { version: 1, balances: [], offers: [], purchases: [] };
 const fingerprint = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const sandboxAllowed = () =>
   process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test";
+/** The token from a scanned card: `tenvo:member:<token>` or the bare token. */
+export function scannedToken(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  let token = value.trim();
+  if (token.startsWith("tenvo:")) {
+    if (!token.startsWith("tenvo:member:")) return undefined;
+    token = token.slice("tenvo:member:".length);
+  }
+  return token.length >= 32 && token.length <= 128 && /^[A-Za-z0-9_-]+$/.test(token) ? token : undefined;
+}
 function bad(res: any, error: string, message: string, status = 400) { res.status(status).json({ error, message }); }
 /** Points work for any business with the Loyalty points module switched on. */
 async function hammerPilotEnabled(tenantId: string | undefined, query = pool): Promise<boolean> {
@@ -25,7 +36,18 @@ router.get("/admin/points/lookup", requireStaff("staff"), async (req: TenantRequ
   const phone = typeof req.query.phone === "string" ? normalizeMemberPhone(req.query.phone) : "";
   const email = typeof req.query.email === "string" ? req.query.email.trim().toLowerCase() : "";
   const pass = typeof req.query.pass === "string" ? req.query.pass.trim() : "";
-  if (!phone && !email && !pass) return bad(res, "INVALID_LOOKUP", "Phone, email, or pass is required.");
+  // Staff code (4 digits on the card) or a scanned card QR (tenvo:member:<token>).
+  const code = typeof req.query.code === "string" ? req.query.code.trim() : "";
+  const qr = scannedToken(req.query.qr);
+  if (req.query.qr !== undefined && !qr) return bad(res, "INVALID_LOOKUP", "That code isn't a member card.");
+  if (code && !/^\d{4}$/.test(code)) return bad(res, "INVALID_LOOKUP", "Staff codes are 4 digits.");
+  if (!phone && !email && !pass && !code && !qr) return bad(res, "INVALID_LOOKUP", "Phone, email, staff code, or card is required.");
+  if (code || qr) {
+    const staffUserId = req.principal?.staffUserId;
+    if (!staffUserId) return bad(res, "STAFF_AUTH_REQUIRED", "Staff authentication is required.", 403);
+    if (!(await consumeLookupAttempt(req.tenantId!, staffUserId, req.ip || "unknown")))
+      return bad(res, "LOOKUP_RATE_LIMITED", "Too many lookups. Try again in a minute.", 429);
+  }
   const result = await pool.query(
     `SELECT m.id,m.name,m.email,m.phone,m.status,
       COALESCE((SELECT (b->>1)::bigint FROM jsonb_array_elements(l.state->'balances') b
@@ -36,11 +58,13 @@ router.get("/admin/points/lookup", requireStaff("staff"), async (req: TenantRequ
         ($2 <> '' AND m.phone IS NOT NULL AND regexp_replace(m.phone,'[^0-9]','','g')=regexp_replace($2,'[^0-9]','','g'))
         OR ($3 <> '' AND lower(COALESCE(m.email,''))=$3)
         OR ($4 <> '' AND p.public_id=$4)
+        OR ($5 <> '' AND EXISTS (SELECT 1 FROM member_identifiers i WHERE i.tenant_id=m.tenant_id AND i.member_id=m.id AND i.lookup_code=$5))
+        OR ($6 <> '' AND EXISTS (SELECT 1 FROM member_identifiers i WHERE i.tenant_id=m.tenant_id AND i.member_id=m.id AND i.qr_token=$6))
       )
-      `, [req.tenantId, phone, email, pass]);
+      `, [req.tenantId, phone, email, pass, code, qr ?? ""]);
   if (result.rows.length > 1) return bad(res, "AMBIGUOUS_PHONE", "More than one member matches that phone number.", 409);
   const member = result.rows[0];
-  if (!member) return bad(res, "MEMBER_NOT_FOUND", "No member matched that phone number.", 404);
+  if (!member) return bad(res, "MEMBER_NOT_FOUND", code ? "No member has that staff code." : qr ? "That card isn't for a member here." : "No member matched that phone number.", 404);
   const balance = Number(member.points_units) / 100;
   member.points_balance = balance;
   member.spendableBalance = balance;

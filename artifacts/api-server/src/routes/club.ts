@@ -1,6 +1,5 @@
 import { serializeEventStamps } from '../server/event-stamps';
 import { clubPreset } from "../server/tenant-modules";
-import { createHash } from "node:crypto";
 import {
   Router,
   type IRouter,
@@ -9,7 +8,6 @@ import {
 } from "express";
 import { asc, eq, sql } from "drizzle-orm";
 import {
-  clubLookupRateLimits,
   db,
   events,
 } from "@workspace/db";
@@ -25,6 +23,7 @@ import {
   MemberCodeCapacityExhaustedError,
 } from "../server/services/member-identification";
 import { getTenantMode } from "../server/services/tenant-mode";
+import { consumeLookupAttempt } from "../server/services/lookup-rate-limit";
 import {
   ClubTierConflictError,
   ClubTierTenantScopeError,
@@ -39,8 +38,6 @@ router.use(["/me/identification", "/staff/club", "/admin/club", "/club"], (_req,
 const rows = <T>(result: { rows: unknown[] }): T[] => result.rows as T[];
 const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const lookupLimit = 20;
-const lookupWindowMs = 60_000;
 const clubModeDisabledResponse = {
   error: "FEATURE_DISABLED_IN_LOYALTY_MODE",
   message: "This feature is available only in club mode.",
@@ -91,50 +88,6 @@ async function requireClubMode(
   }
 }
 
-function hashKey(value: string): string {
-  return createHash("sha256").update(value).digest("hex");
-}
-
-async function consumeLookupAttempt(
-  tenantId: string,
-  staffUserId: string,
-  ipAddress: string,
-): Promise<boolean> {
-  const windowStartedAt = new Date(
-    Math.floor(Date.now() / lookupWindowMs) * lookupWindowMs,
-  );
-  return db.transaction(async (tx) => {
-    const counts = await tx
-      .insert(clubLookupRateLimits)
-      .values([
-        {
-          tenantId,
-          scope: "staff",
-          keyHash: hashKey(`${tenantId}:staff:${staffUserId}`),
-          windowStartedAt,
-          count: 1,
-        },
-        {
-          tenantId,
-          scope: "ip",
-          keyHash: hashKey(`${tenantId}:ip:${ipAddress}`),
-          windowStartedAt,
-          count: 1,
-        },
-      ])
-      .onConflictDoUpdate({
-        target: [
-          clubLookupRateLimits.tenantId,
-          clubLookupRateLimits.scope,
-          clubLookupRateLimits.keyHash,
-          clubLookupRateLimits.windowStartedAt,
-        ],
-        set: { count: sql`${clubLookupRateLimits.count} + 1` },
-      })
-      .returning({ count: clubLookupRateLimits.count });
-    return counts.length === 2 && counts.every(({ count }) => count <= lookupLimit);
-  });
-}
 
 type MatchedMember = { id: string; name: string; status: string };
 

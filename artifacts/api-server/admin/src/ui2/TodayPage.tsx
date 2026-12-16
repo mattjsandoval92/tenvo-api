@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Check, Users } from "lucide-react";
 import { api } from "../api";
 import { Badge, Button, Card, EmptyState, LoadingRows, Message, StatTile, errorText } from "./index";
+import { LoyaltyWeek } from "./LoyaltyWeek";
 import "./bars.css";
 import "./content.css";
 
@@ -22,7 +23,7 @@ const ago = (iso: string) => {
 };
 const benefit = (key: string) => key.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
 
-export function TodayPage({ onMembers }: { onMembers: () => void }) {
+export function TodayPage({ onMembers, points = false }: { onMembers: () => void; points?: boolean }) {
   const [data, setData] = useState<Overview>();
   const [error, setError] = useState("");
   useEffect(() => {
@@ -43,12 +44,14 @@ export function TodayPage({ onMembers }: { onMembers: () => void }) {
   const m = data.metrics;
   return <div className="tv-today">
     {error && <Message>Couldn’t refresh just now. Showing the last numbers. {error}</Message>}
-    <div className="tv-today__stats">
+    {points && <LoyaltyWeek />}
+    {/* A points business has no memberships or benefits; its numbers are in the weekly view above. */}
+    {!points && <div className="tv-today__stats">
       <StatTile label="Members" value={m.members} note="Everyone who has joined" />
       <StatTile label="Active memberships" value={m.memberships} note="Paying or comped right now" />
       <StatTile label="Benefits redeemed" value={m.redemptions} note="This calendar month" />
       <StatTile label="Active staff" value={m.staff} note="People who can sign in" />
-    </div>
+    </div>}
     <div className="tv-today__grid">
       <Card title="Newest members" action={<Button size="sm" variant="ghost" onClick={onMembers}>See all</Button>}>
         {data.members.length === 0
@@ -59,7 +62,7 @@ export function TodayPage({ onMembers }: { onMembers: () => void }) {
               <span className="tv-rowbtn__end">{p.status === "active" ? <Badge tone="success">Active</Badge> : <Badge>{p.status[0]?.toUpperCase() + p.status.slice(1)}</Badge>}</span>
             </button></li>)}</ul>}
       </Card>
-      <Card title="Recent activity" action={<span className="tv-meta tv-faint">Updates every 10 seconds</span>}>
+      {!points && <Card title="Recent activity" action={<span className="tv-meta tv-faint">Updates every 10 seconds</span>}>
         {data.activity.length === 0
           ? <EmptyState title="No redemptions yet" body="When staff redeem a benefit, it shows here right away." />
           : <ul className="tv-rows">{data.activity.map((a) => <li key={a.id} className="tv-rowstatic">
@@ -67,7 +70,7 @@ export function TodayPage({ onMembers }: { onMembers: () => void }) {
               <span className="tv-rowbtn__main"><span className="tv-label">{a.name}</span><span className="tv-meta tv-faint">Redeemed {a.quantity} × {benefit(a.benefit_key)}</span></span>
               <span className="tv-meta tv-faint">{ago(a.redeemed_at)}</span>
             </li>)}</ul>}
-      </Card>
+      </Card>}
     </div>
   </div>;
 }

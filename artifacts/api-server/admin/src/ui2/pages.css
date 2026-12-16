@@ -122,3 +122,12 @@
 .tv-rw-wallet ul { list-style: none; margin: 12px 0; padding: 0; }
 .tv-rw-wallet li { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-top: 1px solid var(--tv-border, rgba(0,0,0,.08)); font-size: 14px; }
 .tv-rw-wallet li:first-child { border-top: 0; }
+
+/* Points lookup: type a staff code, or scan the guest's card with the camera. */
+.tv-pg-inline--scan { grid-template-columns: minmax(0, 1fr) auto auto; }
+.tv-pg-inline--scan .tv-btn svg { margin-right: 6px; }
+@media (max-width: 520px) { .tv-pg-inline--scan { grid-template-columns: 1fr 1fr; } .tv-pg-inline--scan .tv-field { grid-column: 1 / -1; } }
+.tv-pg-camera { display: block; width: 100%; max-height: 320px; margin-top: var(--tv-space-3); border-radius: var(--tv-radius-md, 10px); background: #000; object-fit: cover; }
+.tv-pg-camera[hidden] { display: none; }
+.tv-pg-done { display: flex; align-items: center; gap: var(--tv-space-3); }
+.tv-pg-done > :first-child { flex: 1; }

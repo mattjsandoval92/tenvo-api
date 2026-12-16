@@ -2,7 +2,8 @@
    redeem, Points, and the Shift4 POS connection. Same API calls and confirmation steps as the old
    panels. One Points page serves both the Points place and the Members "Purchase points" tab. */
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { CreditCard, Plus, RefreshCw, Star, Store, UserSearch } from "lucide-react";
+import { CreditCard, Plus, RefreshCw, ScanLine, Star, Store, UserSearch } from "lucide-react";
+import { BrowserQRCodeReader, type IScannerControls } from "@zxing/browser";
 import { api, type Session } from "../api";
 import { Badge, BackLink, Button, Card, DataTable, EmptyState, Field, LoadingRows, Message, Money, Segmented, Select, errorText, type Column } from "./index";
 import { MembersPage } from "./MembersPage";
@@ -155,6 +156,14 @@ export function RedeemPage() {
 type PointsMember = { id: string; name: string; email: string | null; phone: string | null; spendableBalance: number; lifetimeEarned: number };
 type Reward = { id: string; name: string; points: number; available: boolean };
 type PointsEntry = { id: string; delta: number; reason: string; created_at: string; reward_name?: string; rewardName?: string };
+/** Which lookup a typed or scanned value is: a card scan, the 4-digit staff code, email, pass ID or phone. */
+export function lookupKey(value: string): "qr" | "code" | "email" | "pass" | "phone" {
+  if (value.startsWith("tenvo:")) return "qr";
+  if (/^\d{4}$/.test(value)) return "code";
+  if (value.includes("@")) return "email";
+  if (value.toUpperCase().startsWith("PASS-")) return "pass";
+  return "phone";
+}
 export function PointsPage({ session }: { session: Session }) {
   const [query, setQuery] = useState(""), [member, setMember] = useState<PointsMember | null>(null);
   const [rewards, setRewards] = useState<Reward[]>([]), [history, setHistory] = useState<PointsEntry[]>([]);
@@ -162,21 +171,47 @@ export function PointsPage({ session }: { session: Session }) {
   const [pendingReward, setPendingReward] = useState<Reward | null>(null);
   const [adjusting, setAdjusting] = useState(false), [delta, setDelta] = useState(""), [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [ok, setOk] = useState("");
+  const [scanning, setScanning] = useState(false);
+  const video = useRef<HTMLVideoElement>(null);
+  const camera = useRef<IScannerControls | null>(null), scanGen = useRef(0);
   const canAdjust = ["manager", "owner", "platform_admin"].includes(session.staff.role);
   useEffect(() => { api<{ locations: { id: string; name: string }[] }>("/api/staff/locations").then(({ locations: rows }) => { setLocations(rows); setLocationId(rows[0]?.id ?? ""); }).catch((e) => setError(errorText(e))); }, []);
+  useEffect(() => () => stopCamera(), []);
+  function stopCamera() {
+    scanGen.current++; camera.current?.stop(); camera.current = null;
+    (video.current?.srcObject as MediaStream | null)?.getTracks().forEach((t) => t.stop());
+    setScanning(false);
+  }
+  async function scan() {
+    if (busy) return; setError(""); setOk("");
+    if (!navigator.mediaDevices?.getUserMedia) { setError("No camera here. Type the 4-digit staff code from the card instead."); return; }
+    const gen = ++scanGen.current; setScanning(true);
+    try {
+      const c = await new BrowserQRCodeReader().decodeFromConstraints({ video: { facingMode: { ideal: "environment" } }, audio: false }, video.current!, (r) => {
+        if (r && scanGen.current === gen) { stopCamera(); void find(r.getText()); }
+      });
+      if (gen !== scanGen.current) c.stop(); else camera.current = c;
+    } catch { if (gen === scanGen.current) { stopCamera(); setError("Allow camera access in the browser, or type the 4-digit staff code."); } }
+  }
+  function nextGuest() {
+    stopCamera(); setMember(null); setRewards([]); setHistory([]); setPendingReward(null); setAdjusting(false);
+    setQuery(""); setError(""); setOk(""); setTimeout(() => document.getElementById("points-find")?.focus(), 0);
+  }
   async function loadMember(id: string) {
     const d = await api<{ member: PointsMember; rewards: Reward[]; history: PointsEntry[] }>(`/api/admin/points/members/${id}`);
     setMember(d.member); setRewards(d.rewards); setHistory(d.history);
   }
-  async function lookup(e: FormEvent) {
-    e.preventDefault(); const v = query.trim(); if (!v || busy) return;
-    setBusy(true); setError(""); setOk("");
+  async function find(raw: string) {
+    const v = raw.trim(); if (!v || busy) return;
+    setBusy(true); setError(""); setOk(""); setPendingReward(null);
     try {
-      const key = v.includes("@") ? "email" : v.toUpperCase().startsWith("PASS-") ? "pass" : "phone";
-      const r = await api<{ member: PointsMember }>(`/api/admin/points/lookup?${key}=${encodeURIComponent(v)}`);
+      const r = await api<{ member: PointsMember }>(`/api/admin/points/lookup?${lookupKey(v)}=${encodeURIComponent(v)}`);
       await loadMember(r.member.id);
+      // A scanned card fills the box with its long code; clear it so the next scan starts fresh.
+      if (lookupKey(v) === "qr") setQuery("");
     } catch (err) { setMember(null); setRewards([]); setHistory([]); setError(errorText(err)); } finally { setBusy(false); }
   }
+  function lookup(e: FormEvent) { e.preventDefault(); void find(query); }
   async function redeem() {
     if (!member || !pendingReward || !locationId || busy) return;
     setBusy(true); setError("");
@@ -197,11 +232,13 @@ export function PointsPage({ session }: { session: Session }) {
     { key: "pts", label: "Points", numeric: true, render: (h) => <span className={h.delta >= 0 ? "tv-pg-pos" : undefined}>{h.delta > 0 ? "+" : ""}{h.delta.toLocaleString()}</span> },
   ];
   return <div className="tv-pg tv-pg--wide">
-    <Card title="Find a member"><form className="tv-pg-form tv-pg-inline" onSubmit={lookup}>
-      <Field label="Phone, email or pass ID" value={query} onChange={(e) => setQuery(e.target.value)} autoComplete="off" required />
+    <Card title="Find a member"><form className="tv-pg-form tv-pg-inline tv-pg-inline--scan" onSubmit={lookup}>
+      <Field id="points-find" label="Staff code, phone or email" help="Or scan the guest's card. A USB or Bluetooth scanner can type straight into this box." value={query} onChange={(e) => setQuery(e.target.value)} autoComplete="off" autoFocus required />
       <Button type="submit" variant="primary" disabled={busy}>{busy && !member ? "Looking up…" : "Look up"}</Button>
-    </form></Card>
-    {error && <Message>{error}</Message>}{ok && <Message tone="ok">{ok}</Message>}
+      <Button type="button" onClick={scanning ? stopCamera : scan} disabled={busy}><ScanLine size={16} aria-hidden />{scanning ? "Stop camera" : "Scan card"}</Button>
+    </form>
+    <video ref={video} muted playsInline className="tv-pg-camera" hidden={!scanning} aria-label="Camera for scanning a member card" /></Card>
+    {error && <Message>{error}</Message>}{ok && <div className="tv-pg-done"><Message tone="ok">{ok}</Message><Button variant="primary" onClick={nextGuest}>Next guest</Button></div>}
     {!member ? <Card><EmptyState icon={<Star size={28} aria-hidden />} title="No member yet" body="Look someone up to see their points and rewards." /></Card> : <>
       <div className="tv-pg-head"><div><h2>{member.name}</h2><p className="tv-pg-sub">{member.email || member.phone || "Member"}</p></div>{canAdjust && !adjusting && <Button onClick={() => setAdjusting(true)}>Adjust balance</Button>}</div>
       <div className="tv-pg-stats"><div><span>Points to spend</span><strong>{member.spendableBalance.toLocaleString()}</strong></div><div><span>Earned all time</span><strong>{member.lifetimeEarned.toLocaleString()}</strong></div></div>
@@ -212,8 +249,8 @@ export function PointsPage({ session }: { session: Session }) {
       </form></Card>}
       <Card title="Rewards" action={locations.length > 1 ? <span className="tv-pg-toolbar__end"><Select label="Location" value={locationId} onChange={(e) => setLocationId(e.target.value)}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</Select></span> : undefined}>
         {rewards.length === 0 ? <p className="tv-pg-note tv-pg-pad">No rewards set up yet.</p>
-          : <ul className="tv-pg-list">{rewards.map((r) => <li key={r.id}><div className="tv-pg-item tv-pg-item--static">
-            <span className="tv-pg-item__main"><strong>{r.name}</strong><span>{r.points.toLocaleString()} points</span></span><span />
+          : <ul className="tv-pg-list">{[...rewards].sort((a, b) => Number(b.available) - Number(a.available)).map((r) => <li key={r.id}><div className="tv-pg-item tv-pg-item--static">
+            <span className="tv-pg-item__main"><strong>{r.name}</strong><span>{r.points.toLocaleString()} points</span></span>{r.available ? <Badge tone="success">Ready now</Badge> : <span />}
             <span className="tv-pg-item__end"><Button size="sm" variant={r.available ? "primary" : "secondary"} disabled={!r.available || !locationId || busy} onClick={() => setPendingReward(r)}>{r.available ? "Redeem" : "Not enough points"}</Button></span>
           </div></li>)}</ul>}
         {pendingReward && <div className="tv-pg-callout tv-pg-callout--info tv-pg-pad"><strong>Redeem {pendingReward.name}?</strong><p>Spends {pendingReward.points.toLocaleString()} of {member.name}'s points{locations.length > 1 ? ` at ${locations.find((l) => l.id === locationId)?.name}` : ""}.</p><div className="tv-pg-actions"><Button variant="primary" onClick={redeem} disabled={busy}>{busy ? "Redeeming…" : "Confirm"}</Button><Button onClick={() => setPendingReward(null)} disabled={busy}>Cancel</Button></div></div>}

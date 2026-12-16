@@ -187,7 +187,7 @@ function StaffApp() {
      active === "socials" ? <SocialsPage role={session.staff.role} /> :
     active === "shop" ? <ShopPage /> :
     active === "settings" ? <BusinessSettingsPage role={session.staff.role} onSaved={refetchSession} /> :
-    <TodayPage onMembers={()=>go("members")} />;
+    <TodayPage onMembers={()=>go("members")} points={hasPoints && !club && !isStaff} />;
 
   const signOut = async () => { await api("/api/staff/logout", { method: "POST" }); setSession(null); setPlatform(true); };
   const place = placeOfPage(places, active);

@@ -11,6 +11,7 @@ import { absoluteUrl, baseUrls } from "../config/base-urls";
 import { cleanRewardList, saveTenantRewards, tenantRewards } from "../server/loyalty-rewards";
 import { walletStatus } from "../server/wallet/config";
 import { refreshTenantWalletPasses } from "../server/wallet/passes";
+import { loyaltyWeeks } from "../server/loyalty-weekly";
 
 const router = Router();
 
@@ -46,6 +47,14 @@ router.put("/admin/loyalty/rewards", requireStaff("manager"), async (req: Tenant
     refreshTenantWalletPasses(tenantId).catch((error) => req.log.warn({ err: error }, "Wallet cards were not refreshed"));
   });
   return res.json({ rewards: saved.rewards, starter: saved.starter });
+});
+
+/** The owner's weekly view: joins, returning guests, points and redemptions per week. */
+router.get("/admin/loyalty/weekly", requireStaff("manager"), async (req: TenantRequest, res) => {
+  if (!req.tenantId) return res.status(400).json({ error: "TENANT_REQUIRED", message: "Pick a business first." });
+  if (!(await hasModule(req.tenantId, "points"))) return notAvailable(res);
+  res.set("Cache-Control", "no-store");
+  return res.json(await loyaltyWeeks(req.tenantId, Number(req.query.weeks ?? 8)));
 });
 
 /** What the public join page needs: the business's name, colors, logo and current rewards. */
