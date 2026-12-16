@@ -243,6 +243,12 @@ app.use(express.static(siteDist, { index: false }));
 app.get("/", (_req, res) => {
   res.sendFile(path.join(siteDist, "index.html"));
 });
+// Public rewards join page for one business: /join/<slug>. The page reads its data from
+// /api/loyalty/<slug>/join and signs the guest in with the existing one-time-code endpoints.
+app.get("/join/:slug", (_req, res, next) => {
+  res.set("Cache-Control", "no-cache");
+  res.sendFile(path.join(siteDist, "join.html"), (error) => { if (error && !res.headersSent) next(); });
+});
 
 app.use(
   (

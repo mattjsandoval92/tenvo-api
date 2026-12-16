@@ -6,16 +6,11 @@ import { requireStaff } from "../middlewares/auth";
 import type { TenantRequest } from "../server/request-context";
 import { normalizeMemberPhone } from "../server/member-auth";
 import { requireLoyaltyMode } from "../server/services/tenant-mode";
+import { findActiveReward, rewardNames, rewardsForBalance } from "../server/loyalty-rewards";
 
 const router = Router();
 router.use(["/admin/points", "/admin/pos-test"], requireStaff(), requireLoyaltyMode);
 const emptyState = { version: 1, balances: [], offers: [], purchases: [] };
-const rewardCatalog = [
-  { id: "fries", sku: "FRIES", name: "Fries", points: 150, active: true },
-  { id: "classic-burger", sku: "CLASSIC_BURGER", name: "Classic Burger", points: 300, active: true },
-] as const;
-const availableRewards = (balance: number) =>
-  rewardCatalog.map((reward) => ({ ...reward, available: balance >= reward.points }));
 const fingerprint = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const sandboxAllowed = () =>
   process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test";
@@ -55,7 +50,7 @@ router.get("/admin/points/lookup", requireStaff("staff"), async (req: TenantRequ
   );
   member.lifetimeEarned = Number(earned.rows[0]?.earned ?? 0) / 100;
   delete member.points_units;
-  res.json({ member, rewards: availableRewards(balance) });
+  res.json({ member, rewards: await rewardsForBalance(req.tenantId, balance) });
 });
 
 router.get("/admin/points/members/:memberId", requireStaff("staff"), async (req: TenantRequest, res) => {
@@ -95,6 +90,7 @@ router.get("/admin/points/members/:memberId", requireStaff("staff"), async (req:
     [req.tenantId, req.params.memberId],
   );
   const spendableBalance = Number(units) / 100;
+  const names = await rewardNames(req.tenantId);
   res.json({
     member: {
       ...member.rows[0],
@@ -102,8 +98,8 @@ router.get("/admin/points/members/:memberId", requireStaff("staff"), async (req:
       spendableBalance,
       lifetimeEarned: Number(earned.rows[0]?.earned ?? 0) / 100,
     },
-    history: history.rows,
-    rewards: availableRewards(spendableBalance),
+    history: history.rows.map((row) => row.reward_id ? { ...row, reward_name: names.get(row.reward_id) ?? row.reward_id } : row),
+    rewards: await rewardsForBalance(req.tenantId, spendableBalance),
   });
 });
 
@@ -112,10 +108,7 @@ router.post("/admin/points/redeem", requireStaff("staff"), async (req: TenantReq
     return bad(res, "PILOT_NOT_AVAILABLE", "Points reward redemption is not available for this tenant.", 404);
   }
   const { memberId, rewardId, locationId, idempotencyKey } = req.body ?? {};
-  const rewards = Object.fromEntries(
-    rewardCatalog.map(({ id, name, points }) => [id, { name, points }]),
-  ) as Record<string, { name: string; points: number }>;
-  const reward = typeof rewardId === "string" ? rewards[rewardId] : undefined;
+  const reward = await findActiveReward(req.tenantId, rewardId);
   if (typeof memberId !== "string" || !reward || typeof locationId !== "string" ||
       typeof idempotencyKey !== "string" || idempotencyKey.trim().length < 8 ||
       idempotencyKey.length > 128) {

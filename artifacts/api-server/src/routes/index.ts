@@ -22,6 +22,7 @@ import platformRouter from "./platform";
 
 import shift4StatusRouter from "./shift4-status";
 import purchasePointsRouter from "./purchase-points";
+import loyaltyRouter from "./loyalty";
 import ownerStripeBillingRouter from "./owner-stripe-billing";
 import adminSocialsRouter from "./admin-socials";
 import cbtRouter from "../cbt/router";
@@ -50,6 +51,7 @@ router.use(pushRouter);
 router.use(memberPreferencesRouter);
 router.use(shift4StatusRouter);
 router.use(purchasePointsRouter);
+router.use(loyaltyRouter);
 router.use(platformRouter);
 router.use(overviewRouter);
 router.use(healthRouter);

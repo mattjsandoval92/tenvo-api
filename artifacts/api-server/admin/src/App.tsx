@@ -17,6 +17,7 @@ import { InsightsPage } from "./ui2/InsightsPage";
 import { PaymentsPage } from "./ui2/PaymentsPage";
 import { PosTestConsole } from "./PosTestConsole";
 import { MembershipsPage, MembersWithPoints, PointsPage, PosPage, RedeemPage } from "./ui2/LoyaltyPages";
+import { RewardsSetupPage } from "./ui2/RewardsSetupPage";
 import { CheckInPage, AttendancePage } from "./ui2/ClubPages";
 import { CatalogPage, ReportsPage } from "./ui2/ReportsCatalogPages";
 import { BusinessSettingsPage, LocationsPage, StaffPage } from "./ui2/SettingsPages";
@@ -169,6 +170,7 @@ function StaffApp() {
     club && isStaff ? <CheckInPage /> :
     club && clubHidden.includes(active) ? <TodayPage onMembers={()=>go("members")} /> :
     active === "points" && hasPoints ? <PointsPage session={session} /> :
+    active === "rewards" && hasPoints ? <RewardsSetupPage /> :
     (active === "redeem" || (session.staff.role === "staff" && !hasPoints)) ? <RedeemPage /> :
     active === "integrations" ? <PosPage /> :
     active === "pos" && hasPoints ? <PointOfSalePage /> :
