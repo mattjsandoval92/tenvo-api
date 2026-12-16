@@ -59,6 +59,12 @@ describe.runIf(process.env.CLUB_TEST_DATABASE === "true")("Loyalty rewards and j
     expect(r.body.starter).toBe(true);
     expect(r.body.rewards.map((x: any) => [x.id, x.points])).toEqual([["fries", 150], ["classic-burger", 300]]);
     expect(r.body.joinUrl).toMatch(new RegExp(`/join/tap-${suffix}$`));
+    // The printed counter sign and staff card use the business's name and colors.
+    expect(r.body.business.name).toBe("Synthetic Tap Room");
+    expect(r.body.business.brand.primary).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(r.body.business.brand).toHaveProperty("logoUrl");
+    const pub = await request(app).get(`/api/loyalty/tap-${suffix}/join`).expect(200);
+    expect(pub.body.brand).toEqual(r.body.business.brand);
   });
 
   it("lets the owner save rewards; staff cannot", async () => {

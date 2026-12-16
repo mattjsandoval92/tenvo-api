@@ -2,15 +2,16 @@
    Saving sends the whole list; rewards taken off the list are switched off on the server, not
    deleted, so past redemptions keep their names. */
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowDown, ArrowUp, Copy, Download, ExternalLink, Gift, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, Download, ExternalLink, Gift, Plus, Printer, Trash2 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { api } from "../api";
 import { Badge, Button, Card, EmptyState, Field, LoadingRows, Message, errorText } from "./index";
+import { PrintKit, type PrintBrand, type PrintKind } from "./PrintKit";
 import "./pages.css";
 
 type Reward = { id?: string; name: string; description: string | null; points: number; active: boolean };
 type Row = { key: string; id?: string; name: string; description: string; points: string; active: boolean };
-type Loaded = { rewards: Reward[]; starter: boolean; joinUrl: string | null; pointsPerDollar: number; wallet?: { apple: boolean; google: boolean } };
+type Loaded = { rewards: Reward[]; starter: boolean; joinUrl: string | null; pointsPerDollar: number; wallet?: { apple: boolean; google: boolean }; business?: { name: string; brand: PrintBrand } | null };
 
 let seq = 0;
 const toRow = (r: Reward): Row => ({ key: `r${seq++}`, id: r.id, name: r.name, description: r.description ?? "", points: String(r.points), active: r.active });
@@ -22,6 +23,7 @@ export function RewardsSetupPage() {
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [ok, setOk] = useState("");
   const qrRef = useRef<HTMLDivElement>(null);
+  const [printing, setPrinting] = useState<PrintKind | null>(null);
 
   const load = () => api<Loaded>("/api/admin/loyalty/rewards")
     .then((d) => { setData(d); setRows(d.rewards.map(toRow)); setDirty(false); })
@@ -58,6 +60,8 @@ export function RewardsSetupPage() {
   if (!data) return error ? <Message>{error}</Message> : <LoadingRows label="Loading rewards" />;
 
   return <div className="tv-pg tv-pg--wide">
+    {printing && data.joinUrl && data.business && <PrintKit business={data.business} joinUrl={data.joinUrl} pointsPerDollar={data.pointsPerDollar}
+      rewards={data.rewards} initial={printing} onClose={() => setPrinting(null)} />}
     {error && <Message>{error}</Message>}{ok && <Message tone="ok">{ok}</Message>}
     <Card title="Rewards" action={<Button size="sm" icon={<Plus size={16} aria-hidden />} onClick={() => { setRows((rs) => [...rs, blank()]); setDirty(true); }}>Add reward</Button>}>
       <form className="tv-pg-form tv-pg-pad" onSubmit={save}>
@@ -96,6 +100,10 @@ export function RewardsSetupPage() {
               <Button size="sm" icon={<Download size={16} aria-hidden />} onClick={downloadQr}>Download QR</Button>
               <a className="tv-btn tv-btn--secondary tv-btn--sm" href={data.joinUrl} target="_blank" rel="noreferrer"><ExternalLink size={16} aria-hidden />Open join page</a>
             </div>
+            {data.business && <div className="tv-pg-actions">
+              <Button size="sm" variant="primary" icon={<Printer size={16} aria-hidden />} onClick={() => setPrinting("sign")}>Print counter sign</Button>
+              <Button size="sm" icon={<Printer size={16} aria-hidden />} onClick={() => setPrinting("card")}>Print staff card</Button>
+            </div>}
           </div>
         </div>
         : <p className="tv-pg-note tv-pg-pad">The join link needs the app address set on the server (APP_BASE_URL).</p>}

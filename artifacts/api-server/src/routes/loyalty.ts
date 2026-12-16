@@ -20,15 +20,34 @@ function joinUrl(slug: string): string | null {
   return baseUrls.app ? absoluteUrl("app", path) : null;
 }
 
+/** The colors and logo a printed sign or the join page uses. */
+function printBrand(tokens: unknown, features: unknown) {
+  const brand = normalizeBrandTokens(tokens as any, presetOf(features as any));
+  return {
+    primary: brand.colors.primary,
+    onPrimary: brand.colors.onPrimary,
+    background: brand.colors.background,
+    surface: brand.colors.surface,
+    text: brand.colors.text,
+    mutedText: brand.colors.mutedText,
+    logoUrl: brand.assets?.logoWord?.url ?? brand.assets?.logoMark?.url ?? null,
+  };
+}
+
 const notAvailable = (res: any) =>
   res.status(404).json({ error: "POINTS_NOT_AVAILABLE", message: "Turn on Loyalty points for this business first." });
 
 router.get("/admin/loyalty/rewards", requireStaff("manager"), async (req: TenantRequest, res) => {
   if (!(await hasModule(req.tenantId, "points"))) return notAvailable(res);
   const { rewards, starter } = await tenantRewards(req.tenantId, { includeInactive: true });
-  const slug = (await pool.query("SELECT slug FROM tenants WHERE id=$1", [req.tenantId])).rows[0]?.slug as string | undefined;
+  const tenant = (await pool.query("SELECT slug, name, brand_tokens, features FROM tenants WHERE id=$1", [req.tenantId])).rows[0];
+  const slug = tenant?.slug as string | undefined;
   res.set("Cache-Control", "no-store");
-  return res.json({ rewards, starter, joinUrl: slug ? joinUrl(slug) : null, pointsPerDollar: 1, wallet: walletStatus() });
+  return res.json({
+    rewards, starter, joinUrl: slug ? joinUrl(slug) : null, pointsPerDollar: 1, wallet: walletStatus(),
+    // For the printed counter sign and staff card.
+    business: tenant ? { name: tenant.name as string, brand: printBrand(tenant.brand_tokens, tenant.features) } : null,
+  });
 });
 
 router.put("/admin/loyalty/rewards", requireStaff("manager"), async (req: TenantRequest, res) => {
@@ -64,21 +83,12 @@ router.get("/loyalty/:slug/join", resolvePublicTenantBySlug, async (req: TenantR
     return res.status(404).json({ error: "JOIN_NOT_AVAILABLE", message: "This rewards program is not open yet." });
   }
   const { rewards } = await tenantRewards(tenant.id);
-  const brand = normalizeBrandTokens(tenant.brandTokens, presetOf(tenant.features));
   res.set("Cache-Control", "public, max-age=30");
   return res.json({
     tenantId: tenant.id,
     slug: tenant.slug,
     name: tenant.name,
-    brand: {
-      primary: brand.colors.primary,
-      onPrimary: brand.colors.onPrimary,
-      background: brand.colors.background,
-      surface: brand.colors.surface,
-      text: brand.colors.text,
-      mutedText: brand.colors.mutedText,
-      logoUrl: brand.assets?.logoWord?.url ?? brand.assets?.logoMark?.url ?? null,
-    },
+    brand: printBrand(tenant.brandTokens, tenant.features),
     pointsPerDollar: 1,
     rewards: rewards.map(({ id, name, description, points }) => ({ id, name, description, points })),
     signIn: { sms: isMemberSmsConfigured(), email: true },

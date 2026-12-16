@@ -116,14 +116,21 @@ export function buildNav(ctx: NavContext): Item[] {
     const page = staffPage(ctx);
     // Staff at a points business can also look up memberships.
     const pages: NavKey[] = page === "points" ? ["redeem", "points"] : [page];
-    return ITEMS.filter((i) => pages.includes(i.key));
+    return pointsFirst(ITEMS.filter((i) => pages.includes(i.key)), ctx);
   }
-  return ITEMS.filter((item) => {
+  return pointsFirst(ITEMS.filter((item) => {
     if (item.available && !item.available(ctx)) return false;
     if (item.minRole && rank(ctx.role) < rank(item.minRole)) return false;
     if (!platform && ctx.allowedSections && !ctx.allowedSections.includes(item.key)) return false;
     return true;
-  });
+  }), ctx);
+}
+
+/** A points business works from Points, so its points pages come before the membership lookup. */
+function pointsFirst(items: Item[], ctx: NavContext): Item[] {
+  if (ctx.club || !ctx.modules.includes("points")) return items;
+  const first: NavKey[] = ["points", "rewards"];
+  return [...items.filter((i) => first.includes(i.key)), ...items.filter((i) => !first.includes(i.key))];
 }
 
 /** The visible pages grouped under their headings, empty groups left out. */
