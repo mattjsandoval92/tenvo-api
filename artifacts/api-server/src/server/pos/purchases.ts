@@ -8,6 +8,7 @@
 import { pool, type PoolClient } from "@workspace/db";
 import { normalizeMemberPhone } from "../member-auth";
 import { hasModule } from "../tenant-modules";
+import { queueWalletSync } from "../wallet/passes";
 
 /** Points of sale a business can name. Only some have a live connection; see POS_CONNECTABLE. */
 export const POS_PROVIDERS = ["manual", "square", "shift4", "clover", "toast", "arryved", "lightspeed", "spoton", "other"] as const;
@@ -116,6 +117,7 @@ export async function recordPosPurchase(p: PosPurchase): Promise<PurchaseOutcome
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
       [p.tenantId, p.provider, externalId, memberId, p.amountCents, eligible, (p.currency ?? "USD").slice(0, 3).toUpperCase(), p.occurredAt, status, units])).rows[0];
     await client.query("COMMIT");
+    queueWalletSync(p.tenantId);
     return outcomeOf(row, false);
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
@@ -141,6 +143,7 @@ export async function voidPosPurchase(tenantId: string, provider: string, extern
     const updated = (await client.query(
       "UPDATE pos_purchases SET status='voided', reversed_units=$2, voided_at=now() WHERE id=$1 RETURNING *", [row.id, reversed])).rows[0];
     await client.query("COMMIT");
+    queueWalletSync(tenantId);
     return outcomeOf(updated, false);
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});

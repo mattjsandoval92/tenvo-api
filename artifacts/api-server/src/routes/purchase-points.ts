@@ -6,19 +6,27 @@ import { requireStaff } from "../middlewares/auth";
 import type { TenantRequest } from "../server/request-context";
 import { normalizeMemberPhone } from "../server/member-auth";
 import { requireLoyaltyMode } from "../server/services/tenant-mode";
+import { findActiveReward, rewardNames, rewardsForBalance } from "../server/loyalty-rewards";
+import { queueWalletSync } from "../server/wallet/passes";
+import { consumeLookupAttempt } from "../server/services/lookup-rate-limit";
+import { RegisterEarnError, earnAtRegister, registerEarnStatus, undoRegisterEarn } from "../server/register-earn";
 
 const router = Router();
 router.use(["/admin/points", "/admin/pos-test"], requireStaff(), requireLoyaltyMode);
 const emptyState = { version: 1, balances: [], offers: [], purchases: [] };
-const rewardCatalog = [
-  { id: "fries", sku: "FRIES", name: "Fries", points: 150, active: true },
-  { id: "classic-burger", sku: "CLASSIC_BURGER", name: "Classic Burger", points: 300, active: true },
-] as const;
-const availableRewards = (balance: number) =>
-  rewardCatalog.map((reward) => ({ ...reward, available: balance >= reward.points }));
 const fingerprint = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const sandboxAllowed = () =>
   process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test";
+/** The token from a scanned card: `tenvo:member:<token>` or the bare token. */
+export function scannedToken(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  let token = value.trim();
+  if (token.startsWith("tenvo:")) {
+    if (!token.startsWith("tenvo:member:")) return undefined;
+    token = token.slice("tenvo:member:".length);
+  }
+  return token.length >= 32 && token.length <= 128 && /^[A-Za-z0-9_-]+$/.test(token) ? token : undefined;
+}
 function bad(res: any, error: string, message: string, status = 400) { res.status(status).json({ error, message }); }
 /** Points work for any business with the Loyalty points module switched on. */
 async function hammerPilotEnabled(tenantId: string | undefined, query = pool): Promise<boolean> {
@@ -29,7 +37,18 @@ router.get("/admin/points/lookup", requireStaff("staff"), async (req: TenantRequ
   const phone = typeof req.query.phone === "string" ? normalizeMemberPhone(req.query.phone) : "";
   const email = typeof req.query.email === "string" ? req.query.email.trim().toLowerCase() : "";
   const pass = typeof req.query.pass === "string" ? req.query.pass.trim() : "";
-  if (!phone && !email && !pass) return bad(res, "INVALID_LOOKUP", "Phone, email, or pass is required.");
+  // Staff code (4 digits on the card) or a scanned card QR (tenvo:member:<token>).
+  const code = typeof req.query.code === "string" ? req.query.code.trim() : "";
+  const qr = scannedToken(req.query.qr);
+  if (req.query.qr !== undefined && !qr) return bad(res, "INVALID_LOOKUP", "That code isn't a member card.");
+  if (code && !/^\d{4}$/.test(code)) return bad(res, "INVALID_LOOKUP", "Staff codes are 4 digits.");
+  if (!phone && !email && !pass && !code && !qr) return bad(res, "INVALID_LOOKUP", "Phone, email, staff code, or card is required.");
+  if (code || qr) {
+    const staffUserId = req.principal?.staffUserId;
+    if (!staffUserId) return bad(res, "STAFF_AUTH_REQUIRED", "Staff authentication is required.", 403);
+    if (!(await consumeLookupAttempt(req.tenantId!, staffUserId, req.ip || "unknown")))
+      return bad(res, "LOOKUP_RATE_LIMITED", "Too many lookups. Try again in a minute.", 429);
+  }
   const result = await pool.query(
     `SELECT m.id,m.name,m.email,m.phone,m.status,
       COALESCE((SELECT (b->>1)::bigint FROM jsonb_array_elements(l.state->'balances') b
@@ -40,11 +59,13 @@ router.get("/admin/points/lookup", requireStaff("staff"), async (req: TenantRequ
         ($2 <> '' AND m.phone IS NOT NULL AND regexp_replace(m.phone,'[^0-9]','','g')=regexp_replace($2,'[^0-9]','','g'))
         OR ($3 <> '' AND lower(COALESCE(m.email,''))=$3)
         OR ($4 <> '' AND p.public_id=$4)
+        OR ($5 <> '' AND EXISTS (SELECT 1 FROM member_identifiers i WHERE i.tenant_id=m.tenant_id AND i.member_id=m.id AND i.lookup_code=$5))
+        OR ($6 <> '' AND EXISTS (SELECT 1 FROM member_identifiers i WHERE i.tenant_id=m.tenant_id AND i.member_id=m.id AND i.qr_token=$6))
       )
-      `, [req.tenantId, phone, email, pass]);
+      `, [req.tenantId, phone, email, pass, code, qr ?? ""]);
   if (result.rows.length > 1) return bad(res, "AMBIGUOUS_PHONE", "More than one member matches that phone number.", 409);
   const member = result.rows[0];
-  if (!member) return bad(res, "MEMBER_NOT_FOUND", "No member matched that phone number.", 404);
+  if (!member) return bad(res, "MEMBER_NOT_FOUND", code ? "No member has that staff code." : qr ? "That card isn't for a member here." : "No member matched that phone number.", 404);
   const balance = Number(member.points_units) / 100;
   member.points_balance = balance;
   member.spendableBalance = balance;
@@ -55,7 +76,7 @@ router.get("/admin/points/lookup", requireStaff("staff"), async (req: TenantRequ
   );
   member.lifetimeEarned = Number(earned.rows[0]?.earned ?? 0) / 100;
   delete member.points_units;
-  res.json({ member, rewards: availableRewards(balance) });
+  res.json({ member, rewards: await rewardsForBalance(req.tenantId, balance) });
 });
 
 router.get("/admin/points/members/:memberId", requireStaff("staff"), async (req: TenantRequest, res) => {
@@ -74,7 +95,9 @@ router.get("/admin/points/members/:memberId", requireStaff("staff"), async (req:
        FROM shift4_events
        WHERE tenant_id=$1 AND member_id=$2 AND outcome='applied'
       UNION ALL
-      SELECT id::text,(points_units-reversed_units)/100,provider||' purchase',occurred_at,NULL::text,NULL::text,NULL::int,NULL::uuid,NULL::uuid
+      SELECT id::text,(points_units-reversed_units)/100,
+             CASE WHEN provider='register' AND status='voided' THEN 'register_undone' WHEN provider='register' THEN 'register' ELSE provider||' purchase' END,
+             occurred_at,NULL::text,NULL::text,NULL::int,NULL::uuid,NULL::uuid
         FROM pos_purchases
        WHERE tenant_id=$1 AND member_id=$2 AND points_units>0
       UNION ALL
@@ -95,6 +118,7 @@ router.get("/admin/points/members/:memberId", requireStaff("staff"), async (req:
     [req.tenantId, req.params.memberId],
   );
   const spendableBalance = Number(units) / 100;
+  const names = await rewardNames(req.tenantId);
   res.json({
     member: {
       ...member.rows[0],
@@ -102,9 +126,46 @@ router.get("/admin/points/members/:memberId", requireStaff("staff"), async (req:
       spendableBalance,
       lifetimeEarned: Number(earned.rows[0]?.earned ?? 0) / 100,
     },
-    history: history.rows,
-    rewards: availableRewards(spendableBalance),
+    history: history.rows.map((row) => {
+      const entry = { ...row, delta: Number(row.delta) };
+      return row.reward_id ? { ...entry, reward_name: names.get(row.reward_id) ?? row.reward_id } : entry;
+    }),
+    rewards: await rewardsForBalance(req.tenantId, spendableBalance),
+    earn: await registerEarnStatus(req.tenantId!, req.session?.staffRole),
   });
+});
+
+/** Scan to earn: staff type the check total for a guest they just found. */
+router.post("/admin/points/members/:memberId/earn", requireStaff("staff"), async (req: TenantRequest, res) => {
+  if (!(await hammerPilotEnabled(req.tenantId))) return bad(res, "POINTS_NOT_AVAILABLE", "Loyalty points are not on for this business.", 404);
+  try {
+    const { amountCents, check, idempotencyKey } = req.body ?? {};
+    const r = await earnAtRegister({
+      tenantId: req.tenantId!, memberId: String(req.params.memberId), amountCents, check, idempotencyKey,
+      staffUserId: req.principal?.staffUserId ?? req.session?.staffUserId ?? null, role: req.session?.staffRole,
+    });
+    res.json({ id: r.id, points: r.points, check: r.check, amountCents: r.amountCents, duplicate: r.duplicate });
+  } catch (e) {
+    if (e instanceof RegisterEarnError) return bad(res, e.code, e.message, e.status);
+    req.log.error({ err: e }, "Register earn failed");
+    bad(res, "EARN_FAILED", "Couldn't add points. Try again.", 500);
+  }
+});
+
+/** Takes back a register earn (a typo, or the wrong guest). */
+router.post("/admin/points/earns/:purchaseId/undo", requireStaff("staff"), async (req: TenantRequest, res) => {
+  try {
+    const r = await undoRegisterEarn({
+      tenantId: req.tenantId!, purchaseId: String(req.params.purchaseId),
+      staffUserId: req.principal?.staffUserId ?? req.session?.staffUserId ?? null, role: req.session?.staffRole,
+    });
+    if (!r) return bad(res, "NOT_FOUND", "That earn was not found.", 404);
+    res.json({ id: r.id, status: r.status });
+  } catch (e) {
+    if (e instanceof RegisterEarnError) return bad(res, e.code, e.message, e.status);
+    req.log.error({ err: e }, "Register earn undo failed");
+    bad(res, "UNDO_FAILED", "Couldn't undo. Try again.", 500);
+  }
 });
 
 router.post("/admin/points/redeem", requireStaff("staff"), async (req: TenantRequest, res) => {
@@ -112,10 +173,7 @@ router.post("/admin/points/redeem", requireStaff("staff"), async (req: TenantReq
     return bad(res, "PILOT_NOT_AVAILABLE", "Points reward redemption is not available for this tenant.", 404);
   }
   const { memberId, rewardId, locationId, idempotencyKey } = req.body ?? {};
-  const rewards = Object.fromEntries(
-    rewardCatalog.map(({ id, name, points }) => [id, { name, points }]),
-  ) as Record<string, { name: string; points: number }>;
-  const reward = typeof rewardId === "string" ? rewards[rewardId] : undefined;
+  const reward = await findActiveReward(req.tenantId, rewardId);
   if (typeof memberId !== "string" || !reward || typeof locationId !== "string" ||
       typeof idempotencyKey !== "string" || idempotencyKey.trim().length < 8 ||
       idempotencyKey.length > 128) {
@@ -178,6 +236,7 @@ router.post("/admin/points/redeem", requireStaff("staff"), async (req: TenantReq
       [req.tenantId, req.principal?.staffUserId, memberId, reward.name, { rewardId, points: reward.points, locationId }],
     );
     await client.query("COMMIT");
+    queueWalletSync(req.tenantId);
     return res.json({ id: inserted.id, rewardId, reward: reward.name, points: reward.points, spendableBalance: after / 100 });
   } catch {
     await client.query("ROLLBACK");
@@ -225,6 +284,7 @@ router.post("/admin/points/members/:memberId/adjustments", requireStaff("manager
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, [req.tenantId, req.params.memberId, req.principal?.staffUserId, change, normalizedReason, before, after, idempotencyKey, fp])).rows[0];
     await client.query("INSERT INTO admin_audit_logs(tenant_id,staff_user_id,action,entity_type,entity_id,reason,details) VALUES($1,$2,'purchase_points.adjusted','member',$3,$4,$5)", [req.tenantId, req.principal?.staffUserId, req.params.memberId, normalizedReason, { deltaPoints: delta, beforePoints: before / 100, afterPoints: after / 100 }]);
     await client.query("COMMIT");
+    queueWalletSync(req.tenantId);
     res.json({ id: inserted.id, delta, before: before / 100, after: after / 100 });
   } catch { await client.query("ROLLBACK"); bad(res, "ADJUSTMENT_FAILED", "Unable to apply adjustment.", 500); } finally { client.release(); }
 });

@@ -18,9 +18,16 @@ async function buildAll() {
   await viteBuild({
     root: path.resolve(artifactDir, "site"),
     base: "/",
+    plugins: [react()],
     build: {
       outDir: path.resolve(distDir, "site"),
       emptyOutDir: false,
+      rollupOptions: {
+        input: {
+          main: path.resolve(artifactDir, "site/index.html"),
+          join: path.resolve(artifactDir, "site/join.html"),
+        },
+      },
     },
   });
   await Promise.all(

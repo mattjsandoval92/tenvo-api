@@ -3,7 +3,7 @@
    checks a business name. Page keys are stable: they are used in ?panel= links and data-testids. */
 import {
   Activity, BarChart3, Beer, Camera, CalendarDays, CreditCard, FlaskConical, LayoutDashboard, Link2, MapPin, Megaphone,
-  PackageOpen, Palette, ShoppingBag, Receipt, ScanLine, Settings, ShieldCheck, Star, Terminal, Users,
+  Gift, PackageOpen, Palette, ShoppingBag, Receipt, ScanLine, Settings, ShieldCheck, Star, Terminal, Users,
 } from "lucide-react";
 import type { Session } from "./api";
 
@@ -11,7 +11,7 @@ export type NavKey =
   | "overview" | "members" | "reports"
   | "push" | "events" | "brand" | "socials" | "shop"
   | "checkin" | "clubtiers" | "attendance"
-  | "redeem" | "plans" | "payments" | "points" | "coldbeer"
+  | "redeem" | "plans" | "payments" | "points" | "rewards" | "coldbeer"
   | "locations" | "staff" | "square" | "integrations" | "pos" | "catalog" | "settings"
   | "rewards-test" | "design" | "pos-test" | "insights";
 
@@ -70,6 +70,8 @@ const ITEMS: Item[] = [
   { key: "payments", label: "Payments", icon: Receipt, group: (c) => (c.club ? "club" : "memberships"), minRole: "owner" },
 
   { key: "points", label: "Points", icon: Star, group: "points", available: (c) => has("points")(c) && !c.club },
+  // What points buy, and the QR guests scan to join.
+  { key: "rewards", label: "Rewards & join", icon: Gift, group: "points", minRole: "manager", available: (c) => has("points")(c) && !c.club },
 
   { key: "push", label: "Announcements", icon: Megaphone, group: "content", minRole: "owner" },
   { key: "events", label: "Events", icon: CalendarDays, group: "content", minRole: "owner" },
@@ -114,14 +116,21 @@ export function buildNav(ctx: NavContext): Item[] {
     const page = staffPage(ctx);
     // Staff at a points business can also look up memberships.
     const pages: NavKey[] = page === "points" ? ["redeem", "points"] : [page];
-    return ITEMS.filter((i) => pages.includes(i.key));
+    return pointsFirst(ITEMS.filter((i) => pages.includes(i.key)), ctx);
   }
-  return ITEMS.filter((item) => {
+  return pointsFirst(ITEMS.filter((item) => {
     if (item.available && !item.available(ctx)) return false;
     if (item.minRole && rank(ctx.role) < rank(item.minRole)) return false;
     if (!platform && ctx.allowedSections && !ctx.allowedSections.includes(item.key)) return false;
     return true;
-  });
+  }), ctx);
+}
+
+/** A points business works from Points, so its points pages come before the membership lookup. */
+function pointsFirst(items: Item[], ctx: NavContext): Item[] {
+  if (ctx.club || !ctx.modules.includes("points")) return items;
+  const first: NavKey[] = ["points", "rewards"];
+  return [...items.filter((i) => first.includes(i.key)), ...items.filter((i) => !first.includes(i.key))];
 }
 
 /** The visible pages grouped under their headings, empty groups left out. */

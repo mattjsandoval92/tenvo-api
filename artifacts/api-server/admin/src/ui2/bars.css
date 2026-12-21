@@ -61,3 +61,10 @@
 .tv-addbar__reading { display: flex; align-items: center; gap: var(--tv-space-4); flex-wrap: wrap; }
 .tv-addbar__reading .tv-stepper { max-width: 320px; flex: 1 1 260px; }
 .tv-addbar__skip { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--tv-text-muted, inherit); cursor: pointer; width: fit-content; }
+
+/* Points businesses: the week at a glance above Today's usual cards. */
+.tv-loyalty-week { display: grid; gap: var(--tv-space-4); }
+.tv-loyalty-week__head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--tv-space-3); flex-wrap: wrap; }
+.tv-loyalty-week__head h2 { margin: 0; font-size: 18px; }
+.tv-loyalty-week__grid { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+@media (max-width: 1299px) { .tv-loyalty-week__grid { grid-template-columns: minmax(0, 1fr); } }

@@ -20,6 +20,9 @@ This Repl owns the multi-tenant Tenvo API and staff dashboard only. Customer-fac
 - `RUN_SEED_ON_BOOT` defaults to `false`. It is temporarily `true` in production to insert missing baseline tenants, locations, and plans; remove it once tenants are created through the admin dashboard.
 - Member email uses the Resend API. Required configuration: secret `RESEND_API_KEY` and env `MAIL_FROM`.
 - `MAIL_FROM` is `noreply@tenvo.app`. The `tenvo.app` sending domain is verified in Resend.
+- Apple Wallet cards (optional, off until all are set): `APPLE_PASS_TYPE_ID`, `APPLE_TEAM_ID`, secrets `APPLE_PASS_CERT_PEM`, `APPLE_PASS_KEY_PEM` (plus `APPLE_PASS_KEY_PASSPHRASE` if the key is encrypted) and `APPLE_WWDR_CERT_PEM` (Apple WWDR G4). PEMs may be pasted as-is or base64 encoded. `API_BASE_URL` must be https so devices can fetch updates.
+- Google Wallet cards (optional, off until both are set): `GOOGLE_WALLET_ISSUER_ID` and secret `GOOGLE_WALLET_SERVICE_ACCOUNT_JSON` (the service account's JSON key, as-is or base64).
+- Wallet cards need migration `lib/db/migrations/20261216_wallet_passes.sql`.
 - `DEV_ECHO_AUTH_CODE` defaults to `false`. When explicitly `true` outside production, member code requests return the plaintext code for development without SMTP. It must be `false` before any real customer uses the app and is always blocked in production.
 
 ## Stack

@@ -1,0 +1,49 @@
+/* Pilot kit print preview. Sizes are in inches so the sheet prints at real size. */
+.tv-print { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; background: #e9e9ec; font-family: var(--tv-font); }
+.tv-print-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 20px; background: var(--tv-surface, #fff); border-bottom: 1px solid var(--tv-border, #ddd); }
+.tv-print-bar .tv-seg__opt { white-space: nowrap; }
+.tv-print-bar p { flex: 1; min-width: 200px; margin: 0; color: var(--tv-text-2, #555); font-size: 14px; }
+.tv-print-stage { flex: 1; overflow: auto; padding: 32px 16px 64px; display: flex; justify-content: center; align-items: flex-start; }
+
+.tv-sign, .tv-staffcard { box-sizing: border-box; background: #fff; color: #111; box-shadow: 0 2px 16px rgba(0,0,0,.12); -webkit-print-color-adjust: exact; print-color-adjust: exact; font-family: var(--tv-font); }
+
+/* Counter sign: US Letter. */
+.tv-sign { width: 8.5in; min-height: 11in; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 0 0.6in 0.5in; }
+.tv-sign-top { align-self: stretch; margin: 0 -0.6in; height: 1.5in; display: flex; align-items: center; justify-content: center; background: var(--sign-primary); color: var(--sign-on); }
+.tv-sign-top img { max-height: 0.9in; max-width: 5in; object-fit: contain; }
+.tv-sign-top span { font: 700 40px/1.1 var(--tv-font); letter-spacing: -0.01em; }
+.tv-sign h1 { margin: 0.45in 0 0; font: 700 64px/1.05 var(--tv-font); letter-spacing: -0.02em; }
+.tv-sign-earn { margin: 0.12in 0 0; font: 600 30px/1.2 var(--tv-font); color: var(--sign-primary); }
+.tv-sign-qr { margin-top: 0.4in; padding: 0.18in; border: 4px solid var(--sign-primary); border-radius: 0.2in; line-height: 0; }
+.tv-sign-qr svg { width: 3.4in; height: 3.4in; }
+.tv-sign-scan { margin: 0.2in 0 0; font: 500 24px/1.3 var(--tv-font); }
+.tv-sign-rewards { list-style: none; margin: 0.4in 0 0; padding: 0.22in 0 0; border-top: 2px solid #ddd; align-self: stretch; display: flex; justify-content: center; gap: 0.45in; }
+.tv-sign-rewards li { display: flex; flex-direction: column; align-items: center; gap: 2px; max-width: 1.7in; }
+.tv-sign-rewards strong { font: 700 36px/1 var(--tv-font); color: var(--sign-primary); }
+.tv-sign-rewards strong::after { content: " pts"; font-size: 18px; font-weight: 600; }
+.tv-sign-rewards span { font: 500 20px/1.2 var(--tv-font); }
+.tv-sign footer { margin-top: auto; padding-top: 0.3in; font: 500 20px/1.3 var(--tv-font); color: #444; }
+
+/* Staff card: 5.5 x 8.5 in, cut from a letter sheet. */
+.tv-staffcard { width: 5.5in; min-height: 8.5in; padding: 0.4in 0.45in; border: 1.5px dashed #999; }
+.tv-staffcard header { display: block; }
+.tv-staffcard header span { font: 600 14px/1.2 var(--tv-font); color: #555; text-transform: uppercase; letter-spacing: 0.06em; }
+.tv-staffcard h1 { margin: 4px 0 0; font: 700 32px/1.1 var(--tv-font); letter-spacing: -0.01em; }
+.tv-staffcard ol { margin: 0.25in 0 0; padding: 0; list-style: none; counter-reset: step; display: grid; gap: 0.2in; }
+.tv-staffcard ol li { counter-increment: step; position: relative; padding-left: 0.5in; font: 400 18px/1.35 var(--tv-font); }
+.tv-staffcard ol li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 0.34in; height: 0.34in; border-radius: 50%; background: #111; color: #fff; display: grid; place-items: center; font: 700 16px/1 var(--tv-font); }
+.tv-staffcard section { margin-top: 0.25in; padding-top: 0.18in; border-top: 2px solid #ddd; }
+.tv-staffcard h2 { margin: 0.16in 0 0; font: 700 18px/1.3 var(--tv-font); }
+.tv-staffcard section h2:first-child { margin-top: 0; }
+.tv-staffcard section p { margin: 2px 0 0; font: 400 17px/1.35 var(--tv-font); }
+
+@media print {
+  @page { size: letter; margin: 0; }
+  body.tv-printing > *:not(.tv-print) { display: none !important; }
+  .tv-print { position: static; background: #fff; display: block; }
+  .tv-print-bar { display: none; }
+  .tv-print-stage { padding: 0; display: block; overflow: visible; }
+  .tv-sign, .tv-staffcard { box-shadow: none; margin: 0 auto; }
+  .tv-sign { height: 11in; }
+  .tv-staffcard { margin: 0.25in 0 0 0.25in; }
+}

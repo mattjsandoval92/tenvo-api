@@ -9,13 +9,10 @@ import {
 import type { TenantRequest } from "../server/request-context";
 import type { LedgerState } from "../server/pos/shift4/local-ledger";
 import { requireLoyaltyMode } from "../server/services/tenant-mode";
+import { rewardNames, rewardsForBalance } from "../server/loyalty-rewards";
 const router = Router();
 router.use("/member/points", requireMember, requireLoyaltyMode);
 router.use("/admin/integrations/shift4", requireStaff("manager"), requireLoyaltyMode);
-const rewardCatalog = [
-  { id: "fries", sku: "FRIES", name: "Fries", points: 150, active: true },
-  { id: "classic-burger", sku: "CLASSIC_BURGER", name: "Classic Burger", points: 300, active: true },
-] as const;
 router.get(
   "/admin/integrations/shift4",
   requireStaff("manager"),
@@ -76,6 +73,7 @@ router.get("/member/points", requireMember, async (req, res) => {
     "SELECT id,delta_units / 100 AS delta,reason,created_at FROM purchase_point_adjustments WHERE tenant_id=$1 AND member_id=$2 ORDER BY created_at DESC LIMIT 100",
     [member.tenantId, member.memberId],
   );
+  const names = await rewardNames(member.tenantId);
   const history = [
     ...activity.rows.map((row) => ({
       id: row.id,
@@ -83,7 +81,7 @@ router.get("/member/points", requireMember, async (req, res) => {
       reason: row.operation,
       created_at: row.created_at,
       rewardId: row.reward_id ?? undefined,
-      rewardName: row.reward_name ?? undefined,
+      rewardName: row.reward_id ? names.get(row.reward_id) ?? row.reward_name : undefined,
       pointsSpent: row.reward_id ? Number(row.spent_units ?? 0) / 100 : undefined,
       staffUserId: row.staff_user_id ?? undefined,
       locationId: row.location_id ?? undefined,
@@ -120,10 +118,7 @@ router.get("/member/points/catalog", requireMember, async (req, res) => {
   res.set("Cache-Control", "no-store");
   res.json({
     spendableBalance,
-    catalog: rewardCatalog.map((reward) => ({
-      ...reward,
-      available: spendableBalance >= reward.points,
-    })),
+    catalog: await rewardsForBalance(member.tenantId, spendableBalance),
   });
 });
 
@@ -145,6 +140,7 @@ router.get("/member/points/history", requireMember, async (req, res) => {
       ORDER BY created_at DESC LIMIT 100`,
     [member.tenantId, member.memberId],
   );
+  const names = await rewardNames(member.tenantId);
   res.set("Cache-Control", "no-store");
   res.json({ history: result.rows.map((row) => ({
     id: row.id,
@@ -152,7 +148,7 @@ router.get("/member/points/history", requireMember, async (req, res) => {
     delta: Number(row.delta),
     created_at: row.created_at,
     rewardId: row.reward_id ?? undefined,
-    rewardName: row.reward_name ?? undefined,
+    rewardName: row.reward_id ? names.get(row.reward_id) ?? row.reward_name : undefined,
     pointsSpent: row.points_spent ?? undefined,
     staffUserId: row.staff_user_id ?? undefined,
     locationId: row.location_id ?? undefined,

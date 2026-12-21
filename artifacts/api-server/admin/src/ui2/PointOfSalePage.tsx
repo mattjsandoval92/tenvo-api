@@ -32,9 +32,9 @@ function howItWorks(s: PosStatus): string {
     case "square": return "Square is connected from the Square connection page.";
     case "shift4": return "Shift4 sends purchases to Tenvo directly. See the POS connection page.";
     case "toast": case "arryved": case "lightspeed": case "spoton":
-      return `Tenvo is applying for ${POS_NAMES[s.provider]} partner access. Until then, staff add points by looking up the member on the Points page.`;
-    case "other": return "This POS doesn't connect to Tenvo yet. Staff add points by looking up the member on the Points page.";
-    default: return "Tell Tenvo which POS you use, and we'll set up the connection. Until then, staff add points on the Points page.";
+      return `Tenvo is applying for ${POS_NAMES[s.provider]} partner access. Until then, staff find the member on Loyalty › Points and type the check total.`;
+    case "other": return "This POS doesn't connect to Tenvo yet. Staff find the member on Loyalty › Points and type the check total.";
+    default: return "Tell Tenvo which POS you use, and we'll set up the connection. Until then, staff find the member on Loyalty › Points and type the check total.";
   }
 }
 

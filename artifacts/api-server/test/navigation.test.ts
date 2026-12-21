@@ -76,6 +76,15 @@ describe("dashboard menu", () => {
 describe("v2 places", () => {
   const places = (ctx: NavContext) => buildPlaces(buildNav(ctx), ctx).map((p) => [p.label, p.pages.map((i) => i.key)]);
 
+  it("opens Loyalty on Points for a points business, before the membership lookup", () => {
+    const bar: NavContext = { ...base, modules: ["points"] };
+    const loyalty = places(bar).find(([label]) => label === "Loyalty")!;
+    expect((loyalty[1] as string[]).slice(0, 2)).toEqual(["points", "rewards"]);
+    expect(places(bar)[0][0]).toBe("Today");
+    expect(buildNav({ ...bar, role: "staff" }).map((i) => i.key)).toEqual(["points", "redeem"]);
+    expect(buildNav(hammer).map((i) => i.key).indexOf("points")).toBe(-1);
+  });
+
   it("gives Cold Beer's owner Bars, Members, Content and Settings, every page kept", () => {
     expect(places(coldBeer)).toEqual([
       ["Bars", ["coldbeer"]], ["Members", ["members"]],

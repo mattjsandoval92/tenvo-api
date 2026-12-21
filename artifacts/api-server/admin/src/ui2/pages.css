@@ -101,3 +101,35 @@
 .tv-pg-tabs { max-width: 360px; }
 .tv-pg-slots--top li { align-items: start; }
 .tv-pg-slots--top li > .tv-btn { margin-top: 26px; justify-self: start; }
+
+/* Rewards & join */
+.tv-rw-list { display: grid; gap: 0; }
+.tv-rw-row { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: end; padding: 14px 0; border-top: 1px solid var(--tv-border, rgba(0,0,0,.08)); }
+.tv-rw-row:first-child { border-top: 0; }
+.tv-rw-fields { display: grid; grid-template-columns: minmax(0, 2fr) 110px minmax(0, 2fr); gap: 12px; }
+.tv-rw-tools { display: flex; align-items: center; gap: 4px; padding-bottom: 4px; }
+.tv-rw-toggle { display: inline-flex; align-items: center; gap: 6px; margin-right: 6px; cursor: pointer; }
+.tv-rw-join { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
+.tv-rw-qr { background: #fff; border-radius: 12px; padding: 8px; border: 1px solid var(--tv-border, rgba(0,0,0,.08)); line-height: 0; }
+.tv-rw-joininfo { flex: 1; min-width: 240px; }
+.tv-rw-url { font-family: "Geist Mono", ui-monospace, monospace; font-size: 13px; word-break: break-all; margin: 8px 0 14px; }
+@media (max-width: 720px) {
+  .tv-rw-row { grid-template-columns: 1fr; }
+  .tv-rw-fields { grid-template-columns: 1fr 1fr; }
+  .tv-rw-fields > :first-child, .tv-rw-fields > :last-child { grid-column: 1 / -1; }
+}
+
+.tv-rw-wallet ul { list-style: none; margin: 12px 0; padding: 0; }
+.tv-rw-wallet li { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-top: 1px solid var(--tv-border, rgba(0,0,0,.08)); font-size: 14px; }
+.tv-rw-wallet li:first-child { border-top: 0; }
+
+/* Points lookup: type a staff code, or scan the guest's card with the camera. */
+.tv-pg-inline--scan { grid-template-columns: minmax(0, 1fr) auto auto; }
+.tv-pg-inline--scan .tv-btn svg { margin-right: 6px; }
+.tv-pg-inline--earn { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+@media (max-width: 640px) { .tv-pg-inline--earn { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .tv-pg-inline--scan { grid-template-columns: 1fr 1fr; } .tv-pg-inline--scan .tv-field { grid-column: 1 / -1; } }
+.tv-pg-camera { display: block; width: 100%; max-height: 320px; margin-top: var(--tv-space-3); border-radius: var(--tv-radius-md, 10px); background: #000; object-fit: cover; }
+.tv-pg-camera[hidden] { display: none; }
+.tv-pg-done { display: flex; align-items: center; gap: var(--tv-space-3); }
+.tv-pg-done > :first-child { flex: 1; }
