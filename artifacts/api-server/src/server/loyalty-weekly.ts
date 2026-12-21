@@ -14,7 +14,7 @@ export type LoyaltyWeek = {
   walletCards: number;
 };
 
-function validZone(zone: unknown): string {
+export function validZone(zone: unknown): string {
   if (typeof zone !== "string" || !zone) return "UTC";
   try { new Intl.DateTimeFormat("en-US", { timeZone: zone }); return zone; } catch { return "UTC"; }
 }

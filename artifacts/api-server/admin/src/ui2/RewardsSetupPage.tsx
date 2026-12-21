@@ -11,7 +11,7 @@ import "./pages.css";
 
 type Reward = { id?: string; name: string; description: string | null; points: number; active: boolean };
 type Row = { key: string; id?: string; name: string; description: string; points: string; active: boolean };
-type Loaded = { rewards: Reward[]; starter: boolean; joinUrl: string | null; pointsPerDollar: number; wallet?: { apple: boolean; google: boolean }; business?: { name: string; brand: PrintBrand } | null };
+type Loaded = { rewards: Reward[]; starter: boolean; joinUrl: string | null; pointsPerDollar: number; wallet?: { apple: boolean; google: boolean }; business?: { name: string; brand: PrintBrand } | null; earnByHand?: boolean };
 
 let seq = 0;
 const toRow = (r: Reward): Row => ({ key: `r${seq++}`, id: r.id, name: r.name, description: r.description ?? "", points: String(r.points), active: r.active });
@@ -61,7 +61,7 @@ export function RewardsSetupPage() {
 
   return <div className="tv-pg tv-pg--wide">
     {printing && data.joinUrl && data.business && <PrintKit business={data.business} joinUrl={data.joinUrl} pointsPerDollar={data.pointsPerDollar}
-      rewards={data.rewards} initial={printing} onClose={() => setPrinting(null)} />}
+      rewards={data.rewards} earnByHand={data.earnByHand} initial={printing} onClose={() => setPrinting(null)} />}
     {error && <Message>{error}</Message>}{ok && <Message tone="ok">{ok}</Message>}
     <Card title="Rewards" action={<Button size="sm" icon={<Plus size={16} aria-hidden />} onClick={() => { setRows((rs) => [...rs, blank()]); setDirty(true); }}>Add reward</Button>}>
       <form className="tv-pg-form tv-pg-pad" onSubmit={save}>

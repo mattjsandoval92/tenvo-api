@@ -9,6 +9,7 @@ import { requireLoyaltyMode } from "../server/services/tenant-mode";
 import { findActiveReward, rewardNames, rewardsForBalance } from "../server/loyalty-rewards";
 import { queueWalletSync } from "../server/wallet/passes";
 import { consumeLookupAttempt } from "../server/services/lookup-rate-limit";
+import { RegisterEarnError, earnAtRegister, registerEarnStatus, undoRegisterEarn } from "../server/register-earn";
 
 const router = Router();
 router.use(["/admin/points", "/admin/pos-test"], requireStaff(), requireLoyaltyMode);
@@ -94,7 +95,9 @@ router.get("/admin/points/members/:memberId", requireStaff("staff"), async (req:
        FROM shift4_events
        WHERE tenant_id=$1 AND member_id=$2 AND outcome='applied'
       UNION ALL
-      SELECT id::text,(points_units-reversed_units)/100,provider||' purchase',occurred_at,NULL::text,NULL::text,NULL::int,NULL::uuid,NULL::uuid
+      SELECT id::text,(points_units-reversed_units)/100,
+             CASE WHEN provider='register' AND status='voided' THEN 'register_undone' WHEN provider='register' THEN 'register' ELSE provider||' purchase' END,
+             occurred_at,NULL::text,NULL::text,NULL::int,NULL::uuid,NULL::uuid
         FROM pos_purchases
        WHERE tenant_id=$1 AND member_id=$2 AND points_units>0
       UNION ALL
@@ -123,9 +126,46 @@ router.get("/admin/points/members/:memberId", requireStaff("staff"), async (req:
       spendableBalance,
       lifetimeEarned: Number(earned.rows[0]?.earned ?? 0) / 100,
     },
-    history: history.rows.map((row) => row.reward_id ? { ...row, reward_name: names.get(row.reward_id) ?? row.reward_id } : row),
+    history: history.rows.map((row) => {
+      const entry = { ...row, delta: Number(row.delta) };
+      return row.reward_id ? { ...entry, reward_name: names.get(row.reward_id) ?? row.reward_id } : entry;
+    }),
     rewards: await rewardsForBalance(req.tenantId, spendableBalance),
+    earn: await registerEarnStatus(req.tenantId!, req.session?.staffRole),
   });
+});
+
+/** Scan to earn: staff type the check total for a guest they just found. */
+router.post("/admin/points/members/:memberId/earn", requireStaff("staff"), async (req: TenantRequest, res) => {
+  if (!(await hammerPilotEnabled(req.tenantId))) return bad(res, "POINTS_NOT_AVAILABLE", "Loyalty points are not on for this business.", 404);
+  try {
+    const { amountCents, check, idempotencyKey } = req.body ?? {};
+    const r = await earnAtRegister({
+      tenantId: req.tenantId!, memberId: String(req.params.memberId), amountCents, check, idempotencyKey,
+      staffUserId: req.principal?.staffUserId ?? req.session?.staffUserId ?? null, role: req.session?.staffRole,
+    });
+    res.json({ id: r.id, points: r.points, check: r.check, amountCents: r.amountCents, duplicate: r.duplicate });
+  } catch (e) {
+    if (e instanceof RegisterEarnError) return bad(res, e.code, e.message, e.status);
+    req.log.error({ err: e }, "Register earn failed");
+    bad(res, "EARN_FAILED", "Couldn't add points. Try again.", 500);
+  }
+});
+
+/** Takes back a register earn (a typo, or the wrong guest). */
+router.post("/admin/points/earns/:purchaseId/undo", requireStaff("staff"), async (req: TenantRequest, res) => {
+  try {
+    const r = await undoRegisterEarn({
+      tenantId: req.tenantId!, purchaseId: String(req.params.purchaseId),
+      staffUserId: req.principal?.staffUserId ?? req.session?.staffUserId ?? null, role: req.session?.staffRole,
+    });
+    if (!r) return bad(res, "NOT_FOUND", "That earn was not found.", 404);
+    res.json({ id: r.id, status: r.status });
+  } catch (e) {
+    if (e instanceof RegisterEarnError) return bad(res, e.code, e.message, e.status);
+    req.log.error({ err: e }, "Register earn undo failed");
+    bad(res, "UNDO_FAILED", "Couldn't undo. Try again.", 500);
+  }
 });
 
 router.post("/admin/points/redeem", requireStaff("staff"), async (req: TenantRequest, res) => {

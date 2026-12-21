@@ -126,6 +126,8 @@
 /* Points lookup: type a staff code, or scan the guest's card with the camera. */
 .tv-pg-inline--scan { grid-template-columns: minmax(0, 1fr) auto auto; }
 .tv-pg-inline--scan .tv-btn svg { margin-right: 6px; }
+.tv-pg-inline--earn { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+@media (max-width: 640px) { .tv-pg-inline--earn { grid-template-columns: 1fr; } }
 @media (max-width: 520px) { .tv-pg-inline--scan { grid-template-columns: 1fr 1fr; } .tv-pg-inline--scan .tv-field { grid-column: 1 / -1; } }
 .tv-pg-camera { display: block; width: 100%; max-height: 320px; margin-top: var(--tv-space-3); border-radius: var(--tv-radius-md, 10px); background: #000; object-fit: cover; }
 .tv-pg-camera[hidden] { display: none; }

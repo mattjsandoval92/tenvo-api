@@ -63,6 +63,7 @@ describe.runIf(process.env.CLUB_TEST_DATABASE === "true")("Loyalty rewards and j
     expect(r.body.business.name).toBe("Synthetic Tap Room");
     expect(r.body.business.brand.primary).toMatch(/^#[0-9a-f]{6}$/i);
     expect(r.body.business.brand).toHaveProperty("logoUrl");
+    expect(r.body.earnByHand).toBe(true); // no register connected, so staff type the total
     const pub = await request(app).get(`/api/loyalty/tap-${suffix}/join`).expect(200);
     expect(pub.body.brand).toEqual(r.body.business.brand);
   });

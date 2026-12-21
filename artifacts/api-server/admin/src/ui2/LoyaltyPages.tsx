@@ -172,6 +172,9 @@ export function PointsPage({ session }: { session: Session }) {
   const [adjusting, setAdjusting] = useState(false), [delta, setDelta] = useState(""), [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [ok, setOk] = useState("");
   const [scanning, setScanning] = useState(false);
+  const [earn, setEarn] = useState<{ enabled: boolean; maxCents: number } | null>(null);
+  const [total, setTotal] = useState(""), [check, setCheck] = useState("");
+  const [lastEarn, setLastEarn] = useState<{ id: string; points: number } | null>(null);
   const video = useRef<HTMLVideoElement>(null);
   const camera = useRef<IScannerControls | null>(null), scanGen = useRef(0);
   const canAdjust = ["manager", "owner", "platform_admin"].includes(session.staff.role);
@@ -195,20 +198,23 @@ export function PointsPage({ session }: { session: Session }) {
   }
   function nextGuest() {
     stopCamera(); setMember(null); setRewards([]); setHistory([]); setPendingReward(null); setAdjusting(false);
+    setTotal(""); setCheck(""); setLastEarn(null);
     setQuery(""); setError(""); setOk(""); setTimeout(() => document.getElementById("points-find")?.focus(), 0);
   }
   async function loadMember(id: string) {
-    const d = await api<{ member: PointsMember; rewards: Reward[]; history: PointsEntry[] }>(`/api/admin/points/members/${id}`);
-    setMember(d.member); setRewards(d.rewards); setHistory(d.history);
+    const d = await api<{ member: PointsMember; rewards: Reward[]; history: PointsEntry[]; earn?: { enabled: boolean; maxCents: number } }>(`/api/admin/points/members/${id}`);
+    setMember(d.member); setRewards(d.rewards); setHistory(d.history); setEarn(d.earn ?? null);
   }
   async function find(raw: string) {
     const v = raw.trim(); if (!v || busy) return;
-    setBusy(true); setError(""); setOk(""); setPendingReward(null);
+    setBusy(true); setError(""); setOk(""); setPendingReward(null); setTotal(""); setCheck(""); setLastEarn(null);
     try {
       const r = await api<{ member: PointsMember }>(`/api/admin/points/lookup?${lookupKey(v)}=${encodeURIComponent(v)}`);
       await loadMember(r.member.id);
       // A scanned card fills the box with its long code; clear it so the next scan starts fresh.
       if (lookupKey(v) === "qr") setQuery("");
+      // Next step at the register is the check total, when staff add points here.
+      setTimeout(() => document.getElementById("points-total")?.focus(), 0);
     } catch (err) { setMember(null); setRewards([]); setHistory([]); setError(errorText(err)); } finally { setBusy(false); }
   }
   function lookup(e: FormEvent) { e.preventDefault(); void find(query); }
@@ -216,6 +222,24 @@ export function PointsPage({ session }: { session: Session }) {
     if (!member || !pendingReward || !locationId || busy) return;
     setBusy(true); setError("");
     try { await api("/api/admin/points/redeem", { method: "POST", body: JSON.stringify({ memberId: member.id, rewardId: pendingReward.id, locationId, idempotencyKey: crypto.randomUUID() }) }); setOk(`${pendingReward.name} redeemed.`); setPendingReward(null); await loadMember(member.id); }
+    catch (err) { setError(errorText(err)); } finally { setBusy(false); }
+  }
+  const totalCents = /^\d{1,5}(\.\d{0,2})?$/.test(total.trim()) ? Math.round(Number(total.trim()) * 100) : NaN;
+  const earnPoints = Number.isFinite(totalCents) ? Math.floor(totalCents / 100) : 0;
+  async function addPoints(e: FormEvent) {
+    e.preventDefault(); if (!member || busy) return;
+    if (!Number.isFinite(totalCents) || totalCents < 100) { setError("Enter the check total, like 24.50."); return; }
+    setBusy(true); setError(""); setOk(""); setLastEarn(null);
+    try {
+      const r = await api<{ id: string; points: number }>(`/api/admin/points/members/${member.id}/earn`, { method: "POST", body: JSON.stringify({ amountCents: totalCents, check: check.trim() || undefined, idempotencyKey: crypto.randomUUID() }) });
+      setOk(`Added ${r.points.toLocaleString()} points for ${member.name}.`); setLastEarn({ id: r.id, points: r.points }); setTotal(""); setCheck("");
+      await loadMember(member.id);
+    } catch (err) { setError(errorText(err)); } finally { setBusy(false); }
+  }
+  async function undoEarn() {
+    if (!member || !lastEarn || busy) return;
+    setBusy(true); setError("");
+    try { await api(`/api/admin/points/earns/${lastEarn.id}/undo`, { method: "POST", body: "{}" }); setOk(`Took back ${lastEarn.points.toLocaleString()} points.`); setLastEarn(null); await loadMember(member.id); }
     catch (err) { setError(errorText(err)); } finally { setBusy(false); }
   }
   async function adjust(e: FormEvent) {
@@ -227,7 +251,7 @@ export function PointsPage({ session }: { session: Session }) {
     catch (err) { setError(errorText(err)); } finally { setBusy(false); }
   }
   const columns: Column<PointsEntry>[] = [
-    { key: "what", label: "What", primary: true, render: (h) => h.rewardName || h.reward_name || words(h.reason) },
+    { key: "what", label: "What", primary: true, render: (h) => h.rewardName || h.reward_name || (h.reason === "register" ? "Added at the register" : h.reason === "register_undone" ? "Added at the register, undone" : words(h.reason)) },
     { key: "when", label: "When", render: (h) => when(h.created_at) },
     { key: "pts", label: "Points", numeric: true, render: (h) => <span className={h.delta >= 0 ? "tv-pg-pos" : undefined}>{h.delta > 0 ? "+" : ""}{h.delta.toLocaleString()}</span> },
   ];
@@ -238,7 +262,7 @@ export function PointsPage({ session }: { session: Session }) {
       <Button type="button" onClick={scanning ? stopCamera : scan} disabled={busy}><ScanLine size={16} aria-hidden />{scanning ? "Stop camera" : "Scan card"}</Button>
     </form>
     <video ref={video} muted playsInline className="tv-pg-camera" hidden={!scanning} aria-label="Camera for scanning a member card" /></Card>
-    {error && <Message>{error}</Message>}{ok && <div className="tv-pg-done"><Message tone="ok">{ok}</Message><Button variant="primary" onClick={nextGuest}>Next guest</Button></div>}
+    {error && <Message>{error}</Message>}{ok && <div className="tv-pg-done"><Message tone="ok">{ok}</Message>{lastEarn && <Button onClick={undoEarn} disabled={busy}>Undo</Button>}<Button variant="primary" onClick={nextGuest}>Next guest</Button></div>}
     {!member ? <Card><EmptyState icon={<Star size={28} aria-hidden />} title="No member yet" body="Look someone up to see their points and rewards." /></Card> : <>
       <div className="tv-pg-head"><div><h2>{member.name}</h2><p className="tv-pg-sub">{member.email || member.phone || "Member"}</p></div>{canAdjust && !adjusting && <Button onClick={() => setAdjusting(true)}>Adjust balance</Button>}</div>
       <div className="tv-pg-stats"><div><span>Points to spend</span><strong>{member.spendableBalance.toLocaleString()}</strong></div><div><span>Earned all time</span><strong>{member.lifetimeEarned.toLocaleString()}</strong></div></div>
@@ -246,6 +270,11 @@ export function PointsPage({ session }: { session: Session }) {
         <div className="tv-pg-grid2"><Field label="Points (use − to take off)" inputMode="numeric" value={delta} onChange={(e) => setDelta(e.target.value.replace(/[^0-9-]/g, ""))} required /><Field label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} minLength={3} maxLength={240} required /></div>
         <p className="tv-pg-note">Recorded with your name and the reason.</p>
         <div className="tv-pg-actions"><Button type="submit" variant="primary" disabled={busy || !delta || reason.trim().length < 3}>Confirm adjustment</Button><Button onClick={() => setAdjusting(false)} disabled={busy}>Cancel</Button></div>
+      </form></Card>}
+      {earn?.enabled && <Card title="Add points"><form className="tv-pg-form tv-pg-inline tv-pg-inline--earn" onSubmit={addPoints}>
+        <Field id="points-total" label="Check total ($)" help={`Before tax and tip. 1 point per $1, up to $${(earn.maxCents / 100).toLocaleString()}.`} inputMode="decimal" placeholder="24.50" value={total} onChange={(e) => setTotal(e.target.value.replace(/[^0-9.]/g, ""))} autoComplete="off" required />
+        <Field label="Check # (optional)" help="Stops the same check earning twice." value={check} onChange={(e) => setCheck(e.target.value)} maxLength={21} autoComplete="off" />
+        <Button type="submit" variant="primary" disabled={busy || earnPoints < 1}>{earnPoints >= 1 ? `Add ${earnPoints.toLocaleString()} points` : "Add points"}</Button>
       </form></Card>}
       <Card title="Rewards" action={locations.length > 1 ? <span className="tv-pg-toolbar__end"><Select label="Location" value={locationId} onChange={(e) => setLocationId(e.target.value)}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</Select></span> : undefined}>
         {rewards.length === 0 ? <p className="tv-pg-note tv-pg-pad">No rewards set up yet.</p>

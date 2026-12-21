@@ -12,6 +12,7 @@ import { cleanRewardList, saveTenantRewards, tenantRewards } from "../server/loy
 import { walletStatus } from "../server/wallet/config";
 import { refreshTenantWalletPasses } from "../server/wallet/passes";
 import { loyaltyWeeks } from "../server/loyalty-weekly";
+import { registerEarnStatus } from "../server/register-earn";
 
 const router = Router();
 
@@ -47,6 +48,7 @@ router.get("/admin/loyalty/rewards", requireStaff("manager"), async (req: Tenant
     rewards, starter, joinUrl: slug ? joinUrl(slug) : null, pointsPerDollar: 1, wallet: walletStatus(),
     // For the printed counter sign and staff card.
     business: tenant ? { name: tenant.name as string, brand: printBrand(tenant.brand_tokens, tenant.features) } : null,
+    earnByHand: (await registerEarnStatus(req.tenantId!)).enabled,
   });
 });
 

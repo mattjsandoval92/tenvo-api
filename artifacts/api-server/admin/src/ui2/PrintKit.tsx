@@ -14,6 +14,8 @@ type Props = {
   joinUrl: string;
   rewards: Array<{ name: string; points: number; active: boolean }>;
   pointsPerDollar: number;
+  /** True when staff type the check total in Tenvo; false when the register sends checks itself. */
+  earnByHand?: boolean;
   initial?: PrintKind;
   onClose: () => void;
 };
@@ -23,7 +25,7 @@ export function signRewards(rewards: Props["rewards"]) {
   return rewards.filter((r) => r.active).sort((a, b) => a.points - b.points).slice(0, 4);
 }
 
-export function PrintKit({ business, joinUrl, rewards, pointsPerDollar, initial = "sign", onClose }: Props) {
+export function PrintKit({ business, joinUrl, rewards, pointsPerDollar, earnByHand = false, initial = "sign", onClose }: Props) {
   const [kind, setKind] = useState<PrintKind>(initial);
   useEffect(() => {
     document.body.classList.add("tv-printing");
@@ -42,7 +44,7 @@ export function PrintKit({ business, joinUrl, rewards, pointsPerDollar, initial 
     <div className="tv-print-stage">
       {kind === "sign"
         ? <CounterSign business={business} joinUrl={joinUrl} rewards={signRewards(rewards)} pointsPerDollar={pointsPerDollar} />
-        : <StaffCard business={business} />}
+        : <StaffCard business={business} earnByHand={earnByHand} />}
     </div>
   </div>, document.body);
 }
@@ -64,22 +66,27 @@ function CounterSign({ business, joinUrl, rewards, pointsPerDollar }: Pick<Props
   </article>;
 }
 
-function StaffCard({ business }: Pick<Props, "business">) {
+function StaffCard({ business, earnByHand }: Pick<Props, "business" | "earnByHand">) {
   return <article className="tv-staffcard">
     <header><span>{business.name}</span><h1>Rewards at the register</h1></header>
-    <ol>
+    {earnByHand ? <ol>
+      <li><strong>Find a member.</strong> Open Loyalty in Tenvo. Scan their card, or type the 4-digit staff code on it, or their phone number.</li>
+      <li><strong>Add points.</strong> Type the check total before tax and tip, and the check number. Tap Add points.</li>
+      <li><strong>Redeem.</strong> Tap Redeem next to a reward marked Ready now, then Confirm. Ring the item at $0.</li>
+      <li><strong>Next guest.</strong> Tap Next guest to clear the screen.</li>
+    </ol> : <ol>
       <li><strong>Earn.</strong> Add the guest to the check by phone number before you close it. Points go on when it's paid.</li>
       <li><strong>Find a member.</strong> Open Loyalty in Tenvo. Scan their card, or type the 4-digit staff code on it, or their phone number.</li>
       <li><strong>Redeem.</strong> Tap Redeem next to a reward marked Ready now, then Confirm. Ring the item at $0.</li>
       <li><strong>Next guest.</strong> Tap Next guest to clear the screen.</li>
-    </ol>
+    </ol>}
     <section>
       <h2>New guest?</h2>
       <p>Point them to the QR sign. They join in a minute with a text code and get their card right away.</p>
       <h2>Code not found?</h2>
       <p>Look them up by phone number instead. Still nothing? They haven't joined here yet: point them to the sign.</p>
-      <h2>Points missing?</h2>
-      <p>Ask a manager. Managers can add points from Adjust balance with a reason.</p>
+      <h2>{earnByHand ? "Typed the wrong total?" : "Points missing?"}</h2>
+      <p>{earnByHand ? "Tap Undo right away, then add it again. After 15 minutes, ask a manager." : "Ask a manager. Managers can add points from Adjust balance with a reason."}</p>
     </section>
   </article>;
 }
