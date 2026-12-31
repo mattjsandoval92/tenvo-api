@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addressesNeedingPins, buildPlan, fixCase, guessMapping, laToUtc, parseCoords, parseCsv, parseDate, parseTemp, splitCity, type Existing } from "../src/cbt/csv-import";
+import { addressesNeedingPins, buildPlan, findLikely, fixCase, guessMapping, laToUtc, parseCoords, parseCsv, parseDate, parseTemp, splitCity, type Existing } from "../src/cbt/csv-import";
 
 const NOW = new Date("2026-12-30T20:00:00Z");
 const opts = { defaultUnit: "F" as const };
@@ -138,5 +138,23 @@ describe("the plan", () => {
     expect(plan.rows[3].warnings.join()).toMatch(/Couldn't find this address/);
     expect(plan.rows[4].warnings.join()).toMatch(/timed out/);
     expect(plan.summary).toMatchObject({ newBars: 3, pinned: 2, notOnMap: 2 });
+  });
+
+  it("spots bars already in the app under a slightly different name", () => {
+    const bars = [bar({ name: "Capri Bar", city: "Orange" }), bar({ name: "3rd Base", city: "Upland" }), bar({ name: "Islands", city: "Anaheim Hills", address: "105 S Festival Dr, Anaheim" }),
+      bar({ name: "Bobby V's", city: "Garden Grove" }), bar({ name: "Ojos Locos", city: "Chino" }), bar({ name: "Ojos Locos", city: "Downey" }), bar({ name: "Harry's", city: "Santa Ana", lat: 33.745, lng: -117.867 })];
+    const hit = (n: string, c: string, a = "", pin: { lat: number; lng: number } | null = null) => { const r = findLikely(n, c, a, pin, bars); return r && "bar" in r ? r.bar.name : r; };
+    expect(hit("Capri Bar & Grill", "Orange")).toBe("Capri Bar");
+    expect(hit("3rd Base Sports Bar", "Upland")).toBe("3rd Base");
+    expect(hit("Islands", "Anaheim", "105 S Festival Dr")).toBe("Islands");
+    expect(hit("Bobby V's", "Anaheim")).toBeNull();
+    expect(findLikely("Islands Burgers", "Anaheim", "105 S. Festival Drive", null, bars)).toMatchObject({ reason: "similar name at the same address" });
+    expect(hit("Ojos Locos", "Riverside")).toBeNull();
+    expect(hit("Harry's Irish Pub", "Tustin", "", { lat: 33.7451, lng: -117.8671 })).toBe("Harry's");
+    expect(hit("Sports Bar", "Orange")).toBeNull();
+    const plan = buildPlan("Name,City,Temp\nCapri Bar & Grill,Orange,33\nCapri Bar & Grill,Orange,34", opts, bars, [], NOW);
+    expect(plan.rows[0]).toMatchObject({ status: "reading", match: { name: "Capri Bar" }, likely: { reason: "similar name in the same city", separate: false } });
+    expect(plan.rows[1]).toMatchObject({ status: "reading", match: { name: "Capri Bar" } });
+    expect(buildPlan("Name,City,Temp\nCapri Bar & Grill,Orange,33", { ...opts, separate: [2] }, bars, [], NOW).rows[0]).toMatchObject({ status: "new", match: null });
   });
 });

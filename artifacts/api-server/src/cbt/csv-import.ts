@@ -235,15 +235,19 @@ export type PlannedRow = {
   line: number; status: RowStatus;
   bar: { name: string; city: string; address: string; lat: number | null; lng: number | null; verification: "verified" | "unverified" | "disputed" | null };
   match: { id: string; name: string; city: string } | null;
+  /** Not an exact name + city match, but probably the same place as an existing bar. */
+  likely?: { id: string; name: string; city: string; reason: string; separate: boolean; inFile: string };
   reading: { temperature: number; unit: "F" | "C"; measuredAt: string | null; status: "new" | "duplicate" } | null;
   changes: string[]; fixes: string[]; warnings: string[]; errors: string[];
 };
 export type Plan = {
   headers: string[]; headerRow: number; mapping: Field[]; rows: PlannedRow[];
-  summary: { rows: number; newBars: number; updatedBars: number; unchangedBars: number; newReadings: number; duplicateReadings: number; errors: number; fixed: number; notOnMap: number; pinned: number };
+  summary: { rows: number; newBars: number; updatedBars: number; unchangedBars: number; newReadings: number; duplicateReadings: number; errors: number; fixed: number; notOnMap: number; pinned: number; likelyDuplicates: number };
 };
 export const planOptions = z.object({
   mapping: z.array(z.enum(FIELDS)).max(200).optional(),
+  /** File lines the owner says are NOT the likely-duplicate bar we suggested. */
+  separate: z.array(z.number().int().positive()).max(MAX_ROWS).optional(),
   defaultUnit: z.enum(["F", "C"]).default("F"),
 }).strict();
 export type PlanOptions = z.infer<typeof planOptions>;
@@ -252,6 +256,41 @@ const dayKey = (d: Date | string | null) => (d ? laDay(new Date(d)) : "undated")
 const laDay = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(d);
 const toF = (t: number, u: string | null) => (u === "C" ? (t * 9) / 5 + 32 : t);
 const sameTemp = (a: number, au: string | null, b: number, bu: string | null) => Math.abs(toF(a, au) - toF(b, bu)) < 0.05;
+
+// ---------------------------------------------------------------------------------------------
+// Likely duplicates: the same bar written a little differently ("Capri Bar & Grill" / "Capri Bar").
+
+const FILLER = new Set(["the", "and", "bar", "bars", "grill", "pub", "tavern", "sports", "kitchen", "co", "company", "inn", "original", "irish", "famous", "deli",
+  "lounge", "saloon", "cocktails", "cocktail", "cantina", "restaurant", "brewing", "brewery", "brew", "beer", "room", "club", "baja", "house", "taproom", "tap", "s"]);
+const core = (name: string) => new Set(matchKey(name).split(" ").filter((w) => w && !FILLER.has(w)));
+const sameCity = (a: string, b: string) => { const x = matchKey(a), y = matchKey(b); return !!x && !!y && (x === y || x.startsWith(y + " ") || y.startsWith(x + " ")); };
+const subset = (a: Set<string>, b: Set<string>) => a.size > 0 && [...a].every((w) => b.has(w));
+const metres = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => {
+  const r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLng = (b.lng - a.lng) * r;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) ** 2;
+  return 6371000 * 2 * Math.asin(Math.sqrt(h));
+};
+/** "2235 ball rd" → "2235 ball": street number and the first word of the street. */
+const streetText = (address: string) => ` ${matchKey(address)} `.replace(/ (?:[nsew]|north|south|east|west) /g, " ");
+const streetKey = (address: string) => { const m = streetText(address).match(/ (\d{2,6}) ([a-z]{3,})/); return m ? ` ${m[1]} ${m[2]} ` : ""; };
+
+export function findLikely(name: string, city: string, address: string, pin: { lat: number; lng: number } | null, existing: Existing[]) {
+  const mine = core(name), street = streetKey(address);
+  const hits: Array<{ bar: Existing; reason: string; score: number }> = [];
+  for (const b of existing) {
+    const theirs = core(b.name), cityOk = sameCity(city, b.city);
+    const similar = subset(mine, theirs) || subset(theirs, mine);
+    const overlap = [...mine].some((w) => theirs.has(w));
+    const sameStreet = !!street && streetText(b.address).includes(street);
+    const near = pin && b.lat !== null && b.lng !== null ? metres(pin, { lat: b.lat, lng: b.lng }) : Infinity;
+    if (cityOk && similar) hits.push({ bar: b, reason: sameStreet || near < 150 ? "similar name at the same address" : "similar name in the same city", score: sameStreet || near < 150 ? 3 : 2 });
+    else if (sameStreet && (cityOk || near < 150) && overlap) hits.push({ bar: b, reason: "same street address", score: 2 });
+    else if (near < 60 && overlap) hits.push({ bar: b, reason: "same spot on the map", score: 1 });
+  }
+  if (!hits.length) return null;
+  const best = Math.max(...hits.map((h) => h.score)), top = hits.filter((h) => h.score === best);
+  return top.length === 1 ? top[0] : { ambiguous: top.map((h) => h.bar) };
+}
 
 export function buildPlan(csv: string, opts: PlanOptions, existing: Existing[], readings: ExistingReading[], now = new Date(), pins?: Map<string, Pin | null>): Plan {
   if (Buffer.byteLength(csv, "utf8") > MAX_BYTES) fail(413, "This file is over 2 MB. Split it into smaller files.");
@@ -342,7 +381,23 @@ export function buildPlan(csv: string, opts: PlanOptions, existing: Existing[], 
     const first = seenBars.get(fileKey);
     const candidates = byKey.get(fileKey) ?? (!city ? byName.get(matchKey(name)) : undefined) ?? [];
     if (candidates.length > 1) { errors.push(`Matches ${candidates.length} bars already called “${name}”${city ? ` in ${city}` : ""}. Add the city or fix the duplicates first`); row.status = "error"; return row; }
-    const match = first?.match ? existing.find((b) => b.id === first.match!.id)! : candidates[0];
+    let match = first?.match ? existing.find((b) => b.id === first.match!.id)! : candidates[0];
+    if (!match && !first) {
+      const guessPin = lat !== null && lng !== null ? { lat, lng } : address ? pins?.get(pinKey(address)) ?? null : null;
+      const likely = findLikely(name, city, address, guessPin, existing);
+      if (likely && "ambiguous" in likely) {
+        const names = likely.ambiguous.slice(0, 3).map((b) => `“${b.name}” (${b.city})`).join(" or ");
+        const separate = opts.separate?.includes(row.line) ?? false;
+        row.likely = { id: "", name: likely.ambiguous.map((b) => b.name).slice(0, 3).join(" or "), city: likely.ambiguous[0].city, reason: "could be more than one bar", separate, inFile: [name, city, address].filter(Boolean).join(", ") };
+        if (separate) warnings.push(`Kept as a separate bar from ${names}, as you chose`);
+        else { errors.push(`Might be the same as ${names}. Skipped: remove the extra bar in the app, or choose “It's a different bar”`); row.status = "error"; return row; }
+      } else if (likely) {
+        const separate = opts.separate?.includes(row.line) ?? false;
+        row.likely = { id: likely.bar.id, name: likely.bar.name, city: likely.bar.city, reason: likely.reason, separate, inFile: [name, city, address].filter(Boolean).join(", ") };
+        if (separate) warnings.push(`Kept as a separate bar from “${likely.bar.name}” (${likely.bar.city}), as you chose`);
+        else { match = likely.bar; warnings.push(`Looks like “${likely.bar.name}” in ${likely.bar.city} (${likely.reason}), so it's matched to that bar instead of added twice`); }
+      }
+    }
     // Map pin from the address, only for bars that don't have one yet (never moves an existing pin).
     let pinLookup: "found" | "missing" | "pending" | null = null;
     if (lat === null && address && !first && (!match || match.lat === null) && pins) {
@@ -383,6 +438,7 @@ export function buildPlan(csv: string, opts: PlanOptions, existing: Existing[], 
     return row;
   });
 
+  // A likely match still counts as that bar when the same bar repeats in the file.
   const ok = rows.filter((r) => r.status !== "error");
   const firstRows = ok.filter((r) => !r.warnings.some((w) => w.startsWith("Same bar as row")));
   return {
@@ -397,6 +453,7 @@ export function buildPlan(csv: string, opts: PlanOptions, existing: Existing[], 
       errors: rows.length - ok.length,
       fixed: rows.filter((r) => r.fixes.length).length,
       notOnMap: firstRows.filter((r) => r.status === "new" && r.bar.lat === null).length,
+      likelyDuplicates: firstRows.filter((r) => r.likely && !r.likely.separate).length,
       pinned: firstRows.filter((r) => r.fixes.some((f) => f.startsWith("Placed the map pin"))).length,
     },
   };
@@ -435,16 +492,80 @@ export async function previewCsv(a: Actor, csv: string, input: unknown) {
   return buildPlan(csv, opts, bars, readings, new Date(), await lookUpPins(csv, opts, bars, readings));
 }
 
-export async function importCsv(a: Actor, csv: string, input: unknown, fileName: string) {
+// ---------------------------------------------------------------------------------------------
+// Review before anything changes: an upload is saved as pending, an owner reviews the preview
+// (against the directory as it is at that moment) and approves it, and only then is it applied.
+
+const uploadId = z.string().uuid();
+const MAX_PENDING = 20;
+
+/** Save an upload for review. Checks the file reads, but changes nothing in the directory. */
+export async function submitCsv(a: Actor, csv: string, input: unknown, fileName: string) {
   await authorize(a.tenantId, "directory"); owner(a);
   const opts = planOptions.parse(input);
-  const source = `Spreadsheet upload${fileName ? ` (${fileName.slice(0, 120)})` : ""}`;
-  // Look addresses up before taking the lock: it's network time, and the preview usually cached them.
+  const { bars, readings } = await load(pool, a.tenantId);
+  const plan = buildPlan(csv, opts, bars, readings, new Date(), await lookUpPins(csv, opts, bars, readings));
+  const pending = (await pool.query("SELECT count(*)::int AS n FROM cbt_csv_uploads WHERE tenant_id=$1 AND status='pending'", [a.tenantId])).rows[0].n;
+  if (pending >= MAX_PENDING) fail(409, "There are already 20 uploads waiting for review. Approve or discard some first.");
+  const who = (await pool.query("SELECT name FROM staff_users WHERE id=$1", [a.id])).rows[0]?.name ?? "";
+  const r = await pool.query(`INSERT INTO cbt_csv_uploads(tenant_id,file_name,csv,options,summary,uploaded_by,uploaded_by_name) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,uploaded_at`,
+    [a.tenantId, fileName.slice(0, 120), csv, JSON.stringify(opts), JSON.stringify(plan.summary), a.id, who]);
+  await audit(pool, a, "bars.csv_submitted", r.rows[0].id, { fileName: fileName.slice(0, 120), ...plan.summary });
+  return { id: r.rows[0].id as string, status: "pending" as const, summary: plan.summary };
+}
+
+export async function listUploads(a: Actor) {
+  await authorize(a.tenantId, "directory"); owner(a);
+  const r = await pool.query(`SELECT id,file_name AS "fileName",status,summary,uploaded_by_name AS "uploadedBy",uploaded_at AS "uploadedAt",
+      decided_by_name AS "decidedBy",decided_at AS "decidedAt",result
+    FROM cbt_csv_uploads WHERE tenant_id=$1 AND (status='pending' OR decided_at > now() - interval '30 days')
+    ORDER BY (status='pending') DESC, uploaded_at DESC LIMIT 30`, [a.tenantId]);
+  return { uploads: r.rows };
+}
+
+export async function getUpload(a: Actor, id: unknown) {
+  await authorize(a.tenantId, "directory"); owner(a);
+  const r = await pool.query(`SELECT id,file_name AS "fileName",csv,options,status,uploaded_by_name AS "uploadedBy",uploaded_at AS "uploadedAt"
+    FROM cbt_csv_uploads WHERE tenant_id=$1 AND id=$2`, [a.tenantId, uploadId.parse(id)]);
+  return r.rows[0] ?? fail(404, "Upload not found");
+}
+
+/** Apply a reviewed upload. The reviewer's choices (column matches, unit, "different bar") come with the approval. */
+export async function approveUpload(a: Actor, id: unknown, input: unknown) {
+  await authorize(a.tenantId, "directory"); owner(a);
+  const up = await getUpload(a, id);
+  if (up.status !== "pending") fail(409, up.status === "approved" ? "This upload was already approved." : "This upload was discarded.");
+  const opts = planOptions.parse(input ?? up.options);
+  // Look addresses up before taking the lock: it's network time, and the review preview usually cached them.
   const before = await load(pool, a.tenantId);
-  const pins = await lookUpPins(csv, opts, before.bars, before.readings);
+  const pins = await lookUpPins(up.csv, opts, before.bars, before.readings);
+  const who = (await pool.query("SELECT name FROM staff_users WHERE id=$1", [a.id])).rows[0]?.name ?? "";
   return transaction(async (c) => {
-    // One upload at a time per business, so two tabs can't add the same bar twice.
+    // One import at a time per business, so two tabs can't add the same bar twice.
     await c.query("SELECT pg_advisory_xact_lock(hashtext('cbt_csv_import:' || $1))", [a.tenantId]);
+    const still = (await c.query("SELECT status FROM cbt_csv_uploads WHERE tenant_id=$1 AND id=$2 FOR UPDATE", [a.tenantId, up.id])).rows[0];
+    if (still?.status !== "pending") fail(409, "Someone else already decided on this upload.");
+    const result = await applyPlan(c, a, up.csv, opts, up.fileName, pins);
+    await c.query(`UPDATE cbt_csv_uploads SET status='approved',options=$3,result=$4,decided_by=$5,decided_by_name=$6,decided_at=now() WHERE tenant_id=$1 AND id=$2`,
+      [a.tenantId, up.id, JSON.stringify(opts), JSON.stringify(result), a.id, who]);
+    await audit(c, a, "bars.csv_imported", up.id, { ...result, fileName: up.fileName });
+    return result;
+  });
+}
+
+export async function discardUpload(a: Actor, id: unknown) {
+  await authorize(a.tenantId, "directory"); owner(a);
+  const who = (await pool.query("SELECT name FROM staff_users WHERE id=$1", [a.id])).rows[0]?.name ?? "";
+  const r = await pool.query(`UPDATE cbt_csv_uploads SET status='discarded',decided_by=$3,decided_by_name=$4,decided_at=now()
+    WHERE tenant_id=$1 AND id=$2 AND status='pending' RETURNING id`, [a.tenantId, uploadId.parse(id), a.id, who]);
+  if (!r.rowCount) fail(409, "This upload isn't waiting for review any more.");
+  await audit(pool, a, "bars.csv_discarded", r.rows[0].id, {});
+  return { ok: true };
+}
+
+async function applyPlan(c: PoolClient, a: Actor, csv: string, opts: PlanOptions, fileName: string, pins: Map<string, Pin | null>) {
+  const source = `Spreadsheet upload${fileName ? ` (${fileName.slice(0, 120)})` : ""}`;
+  {
     const { bars, readings } = await load(c, a.tenantId);
     const plan = buildPlan(csv, opts, bars, readings, new Date(), pins);
     const ids = new Map<string, string>();
@@ -454,7 +575,7 @@ export async function importCsv(a: Actor, csv: string, input: unknown, fileName:
       const key = `${matchKey(row.bar.name)}|${matchKey(row.bar.city)}`;
       let barId = row.match?.id ?? ids.get(key);
       if (!barId) {
-        const r = await c.query(`INSERT INTO cbt_bars(tenant_id,name,city,address,lat,lng,verification,source_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+        const r = await c.query(`INSERT INTO cbt_bars(tenant_id,name,city,address,lat,lng,verification,source_key,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,now())
           ON CONFLICT(tenant_id,source_key) DO UPDATE SET name=cbt_bars.name RETURNING id`,
           [a.tenantId, row.bar.name, row.bar.city, row.bar.address, row.bar.lat, row.bar.lng, row.bar.verification ?? "unverified", `csv:${slug(row.bar.name)}:${slug(row.bar.city)}`]);
         barId = r.rows[0].id as string; newBars++;
@@ -473,8 +594,6 @@ export async function importCsv(a: Actor, csv: string, input: unknown, fileName:
         newReadings += ins.rowCount ?? 0;
       }
     }
-    const result = { newBars, updatedBars, newReadings, skipped: plan.summary.errors, rows: plan.summary.rows };
-    await audit(c, a, "bars.csv_imported", "directory", { ...result, fileName: fileName.slice(0, 120) });
-    return result;
-  });
+    return { newBars, updatedBars, newReadings, skipped: plan.summary.errors, rows: plan.summary.rows };
+  }
 }

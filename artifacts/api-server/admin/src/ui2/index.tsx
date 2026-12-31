@@ -60,10 +60,10 @@ export function TextArea({ label, help, error, id, ...rest }: FieldBase & Textar
 }
 
 /** Phone list row: reading first, then name, place and how fresh the reading is. The whole row is the tap target. */
-export function BarRow({ name, detail, when, temperature, onClick }: { name: string; detail?: string; when?: string; temperature: number | null; onClick?: () => void }) {
+export function BarRow({ name, detail, when, temperature, onClick, badge }: { name: string; detail?: string; when?: string; temperature: number | null; onClick?: () => void; badge?: ReactNode }) {
   return <button type="button" className="tv-barrow" onClick={onClick}>
     <TempPill value={temperature} />
-    <span className="tv-barrow__text"><span className="tv-barrow__name">{name}</span>{detail && <span className="tv-barrow__detail">{detail}</span>}</span>
+    <span className="tv-barrow__text"><span className="tv-barrow__name">{name}{badge && <> {badge}</>}</span>{detail && <span className="tv-barrow__detail">{detail}</span>}</span>
     {when && <span className="tv-barrow__when">{when}</span>}
     <ChevronRight size={20} className="tv-chevron" aria-hidden />
   </button>;

@@ -5,11 +5,11 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { FileUp, Plus, Search, Thermometer } from "lucide-react";
 import { api } from "../api";
 import { BackLink, Badge, BarRow, Button, LoadingRows, Message, UploadButton, Card, Chip, DataTable, EmptyState, Field, Segmented, Stepper, TempPill, tempWord, type Column } from "./index";
-import { barF, errorText, fullDate, newReading, stale, toF, undated, useBars, usePhone, when, type Bar, type Reading } from "./coldbeer-data";
-import { BarsCsvImport } from "./BarsCsvImport";
+import { barF, errorText, fullDate, isNewBar, newReading, stale, toF, undated, useBars, usePhone, useSeenBars, when, type Bar, type Reading } from "./coldbeer-data";
+import { BarsCsvImport, type PendingUpload } from "./BarsCsvImport";
 import "./bars.css";
 
-type Filter = "all" | "cold" | "warm" | "undated" | "stale" | "unverified";
+type Filter = "all" | "new" | "cold" | "warm" | "undated" | "stale" | "unverified";
 type Sort = "coldest" | "name" | "recent";
 const PAGE = 50;
 
@@ -32,16 +32,21 @@ export function BarsPage({ onAdvanced }: { onAdvanced: () => void }) {
   // Leaving the Bars place drops ?bar= so coming back opens the list.
   useEffect(() => () => { if (barParam()) setBarParam(null, false); }, []);
   const go = (id: string | null) => { setBarParam(id); setOpen(id); window.scrollTo({ top: 0 }); };
+  // Opening a bar clears its "New" badge.
+  const { seen, mark } = useSeenBars();
+  useEffect(() => { if (open) mark([open]); }, [open, mark]);
 
   if (error && !bars) return <Message>{error} <Button size="sm" onClick={reload}>Try again</Button></Message>;
   if (!bars) return <LoadingRows label="Loading bars" />;
   const bar = open ? bars.find((b) => b.id === open) : undefined;
   if (open && bar) return <BarDetail bar={bar} onBack={() => go(null)} onChanged={reload} onDeleted={async () => { await reload(); go(null); }} />;
-  return <BarsList bars={bars} onOpen={go} onAdded={async (id) => { await reload(); go(id); }} onAdvanced={onAdvanced} onImported={reload} />;
+  return <BarsList bars={bars} seen={seen} onSeen={mark} onOpen={go} onAdded={async (id) => { await reload(); go(id); }} onAdvanced={onAdvanced} onImported={reload} />;
 }
 
-function BarsList({ bars, onOpen, onAdded, onAdvanced, onImported }: { bars: Bar[]; onOpen: (id: string) => void; onAdded: (id: string) => void; onAdvanced: () => void; onImported: () => void }) {
+function BarsList({ bars, seen, onSeen, onOpen, onAdded, onAdvanced, onImported }: { bars: Bar[]; seen: Set<string>; onSeen: (ids: string[]) => void; onOpen: (id: string) => void; onAdded: (id: string) => void; onAdvanced: () => void; onImported: () => void }) {
   const [uploading, setUploading] = useState(false);
+  const [reviewing, setReviewing] = useState<PendingUpload | null>(null);
+  const [reviewTick, setReviewTick] = useState(0);
   const phone = usePhone();
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("coldest");
@@ -52,30 +57,32 @@ function BarsList({ bars, onOpen, onAdded, onAdvanced, onImported }: { bars: Bar
 
   const counts = useMemo(() => ({
     all: bars.length,
+    new: bars.filter((b) => isNewBar(b, seen)).length,
     cold: bars.filter((b) => (barF(b) ?? 99) <= 35).length,
     warm: bars.filter((b) => (barF(b) ?? -99) > 35).length,
     undated: bars.filter(undated).length,
     stale: bars.filter(stale).length,
     unverified: bars.filter((b) => b.verification !== "verified").length,
-  }), [bars]);
+  }), [bars, seen]);
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     return bars
       .filter((b) => !q || b.name.toLowerCase().includes(q) || b.city.toLowerCase().includes(q))
-      .filter((b) => filter === "all" || (filter === "cold" ? (barF(b) ?? 99) <= 35 : filter === "warm" ? (barF(b) ?? -99) > 35 : filter === "undated" ? undated(b) : filter === "stale" ? stale(b) : b.verification !== "verified"))
+      .filter((b) => filter === "all" || (filter === "new" ? isNewBar(b, seen) : filter === "cold" ? (barF(b) ?? 99) <= 35 : filter === "warm" ? (barF(b) ?? -99) > 35 : filter === "undated" ? undated(b) : filter === "stale" ? stale(b) : b.verification !== "verified"))
       .sort((a, b) => sort === "name" ? a.name.localeCompare(b.name)
         : sort === "recent" ? (b.measured_at ? Date.parse(b.measured_at) : 0) - (a.measured_at ? Date.parse(a.measured_at) : 0)
         : (barF(a) ?? 999) - (barF(b) ?? 999) || a.name.localeCompare(b.name));
-  }, [bars, filter, sort, query]);
+  }, [bars, filter, sort, query, seen]);
+  const newBadge = (b: Bar) => isNewBar(b, seen) && <Badge tone="brand">New</Badge>;
 
   const columns: Array<Column<Bar>> = [
     { key: "reading", label: "Reading", width: 96, render: (b) => <TempPill size="sm" value={barF(b)} /> },
-    { key: "bar", label: "Bar", primary: true, render: (b) => b.name },
+    { key: "bar", label: "Bar", primary: true, render: (b) => <span className="tv-badges">{b.name}{newBadge(b)}</span> },
     { key: "city", label: "City", width: "20%", render: (b) => b.city || "—" },
     { key: "when", label: "Last reading", width: 140, render: (b) => <span className={undated(b) ? "tv-faint" : stale(b) ? "tv-warn-text" : undefined}>{when(b.measured_at, b.source)}</span> },
     { key: "status", label: "Status", width: 150, render: (b) => <span className="tv-badges">{verificationBadge(b.verification)}{b.partner && <Badge tone="brand">Partner</Badge>}</span> },
   ];
-  const chips: Array<[Filter, string]> = [["all", "All"], ["cold", "35° and under"], ["warm", "Warmer"], ["undated", "No date yet"], ["stale", "Over 60 days"], ["unverified", "Not verified"]];
+  const chips: Array<[Filter, string]> = [["all", "All"], ...(counts.new ? [["new", "New"] as [Filter, string]] : []), ["cold", "35° and under"], ["warm", "Warmer"], ["undated", "No date yet"], ["stale", "Over 60 days"], ["unverified", "Not verified"]];
 
   return <div className="tv-bars">
     <div className="tv-bars__toolbar">
@@ -85,7 +92,9 @@ function BarsList({ bars, onOpen, onAdded, onAdvanced, onImported }: { bars: Bar
         <Button variant="primary" size={phone ? "md" : "sm"} icon={<Plus size={16} aria-hidden />} onClick={() => { setAdding((a) => !a); setUploading(false); }}>Add bar</Button>
       </div>
     </div>
-    {uploading && <BarsCsvImport onClose={() => setUploading(false)} onImported={onImported} />}
+    <PendingUploads key={reviewTick} reviewing={reviewing} onReview={(u) => { setReviewing(u); setUploading(false); setAdding(false); }} />
+    {reviewing && <BarsCsvImport key={reviewing.id} review={reviewing} onClose={() => setReviewing(null)} onImported={onImported} onSubmitted={() => setReviewTick((t) => t + 1)} />}
+    {uploading && <BarsCsvImport onClose={() => setUploading(false)} onImported={onImported} onSubmitted={() => setReviewTick((t) => t + 1)} />}
     {adding && <AddBar onCancel={() => setAdding(false)} onAdded={(id) => { setAdding(false); onAdded(id); }} />}
     <div className="tv-bars__filters">
       <div className="tv-chips" role="group" aria-label="Filter bars">{chips.map(([k, l]) => <Chip key={k} touch={phone} selected={filter === k} count={counts[k]} onClick={() => setFilter(k)} aria-pressed={filter === k}>{l}</Chip>)}</div>
@@ -95,9 +104,9 @@ function BarsList({ bars, onOpen, onAdded, onAdvanced, onImported }: { bars: Bar
       {shown.length === 0
         ? <EmptyState icon={<Thermometer size={24} aria-hidden />} title={query ? "No bars match" : "Nothing here"} body={query ? `Nothing matches “${query}”. Check the spelling or clear the search.` : "No bars fit this filter right now."} action={<Button size="sm" onClick={() => { setQuery(""); setFilter("all"); }}>Show all bars</Button>} />
         : phone
-          ? <div className="tv-barlist">{shown.slice(0, limit).map((b) => <BarRow key={b.id} name={b.name} detail={b.city || undefined} when={when(b.measured_at, b.source)} temperature={barF(b)} onClick={() => onOpen(b.id)} />)}</div>
+          ? <div className="tv-barlist">{shown.slice(0, limit).map((b) => <BarRow key={b.id} name={b.name} badge={newBadge(b) || undefined} detail={b.city || undefined} when={when(b.measured_at, b.source)} temperature={barF(b)} onClick={() => onOpen(b.id)} />)}</div>
           : <DataTable columns={columns} rows={shown.slice(0, limit)} rowKey={(b) => b.id} onRowClick={(b) => onOpen(b.id)} />}
-      {shown.length > 0 && <div className="tv-table-foot"><span>{Math.min(limit, shown.length)} of {shown.length} bars</span>{limit < shown.length && <Button size="sm" onClick={() => setLimit((l) => l + PAGE)}>Show more</Button>}</div>}
+      {shown.length > 0 && <div className="tv-table-foot"><span>{Math.min(limit, shown.length)} of {shown.length} bars</span>{filter === "new" && <Button size="sm" onClick={() => { onSeen(shown.map((b) => b.id)); setFilter("all"); }}>Mark all as seen</Button>}{limit < shown.length && <Button size="sm" onClick={() => setLimit((l) => l + PAGE)}>Show more</Button>}</div>}
     </Card>
     <p className="tv-body-sm tv-muted tv-bars__advanced">Need to manage partners, see the audit log or use the older JSON import? <button type="button" className="tv-linkbtn" onClick={onAdvanced}>Import and advanced tools</button></p>
   </div>;
@@ -278,5 +287,35 @@ function BarVideo({ barId }: { barId: string }) {
       </div>
       <p className="tv-meta tv-faint tv-flush">One video per bar. Uploading a new one replaces it. MP4 or MOV, up to 200 MB.</p>
     </div>
+  </Card>;
+}
+
+type UploadSummary = { id: string; fileName: string; status: "pending" | "approved" | "discarded"; uploadedBy: string; uploadedAt: string;
+  summary: { newBars?: number; updatedBars?: number; newReadings?: number; errors?: number; likelyDuplicates?: number } };
+
+/** Spreadsheet uploads waiting for an owner to review and approve them. */
+function PendingUploads({ reviewing, onReview }: { reviewing: PendingUpload | null; onReview: (u: PendingUpload) => void }) {
+  const [uploads, setUploads] = useState<UploadSummary[] | null>(null);
+  const [error, setError] = useState("");
+  const [opening, setOpening] = useState("");
+  useEffect(() => { api<{ uploads: UploadSummary[] }>("/api/cbt/admin/bars/csv-uploads").then((r) => setUploads(r.uploads), (e) => setError(errorText(e))); }, []);
+  const pending = (uploads ?? []).filter((u) => u.status === "pending" && u.id !== reviewing?.id);
+  if (error) return <Message>{error}</Message>;
+  if (!pending.length) return null;
+  const open = async (id: string) => {
+    setOpening(id);
+    try { onReview(await api<PendingUpload>(`/api/cbt/admin/bars/csv-uploads/${id}`)); } catch (e) { setError(errorText(e)); } finally { setOpening(""); }
+  };
+  const parts = (s: UploadSummary["summary"]) => [s.newBars && `${s.newBars} new ${s.newBars === 1 ? "bar" : "bars"}`, s.updatedBars && `${s.updatedBars} ${s.updatedBars === 1 ? "update" : "updates"}`,
+    s.newReadings && `${s.newReadings} ${s.newReadings === 1 ? "reading" : "readings"}`, s.likelyDuplicates && `${s.likelyDuplicates} likely ${s.likelyDuplicates === 1 ? "duplicate" : "duplicates"}`].filter(Boolean).join(", ");
+  return <Card title={`${pending.length} ${pending.length === 1 ? "upload" : "uploads"} waiting for review`}>
+    <ul className="tv-pending">
+      {pending.map((u) => <li key={u.id} className="tv-pending__row">
+        <span className="tv-pending__text"><strong>{u.fileName || "Spreadsheet"}</strong>
+          <span className="tv-body-sm tv-muted">{u.uploadedBy || "Someone"} · {new Date(u.uploadedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}{parts(u.summary) && ` · ${parts(u.summary)}`}</span></span>
+        <Button size="sm" variant="primary" onClick={() => open(u.id)} disabled={!!opening}>{opening === u.id ? "Opening…" : "Review"}</Button>
+      </li>)}
+    </ul>
+    <p className="tv-body-sm tv-muted tv-flush">Nothing from these files is in the app yet. Review each one and approve it to publish.</p>
   </Card>;
 }
