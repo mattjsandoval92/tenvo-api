@@ -9,7 +9,7 @@ import { barF, errorText, fullDate, isNewBar, newReading, stale, toF, undated, u
 import { BarsCsvImport, type PendingUpload } from "./BarsCsvImport";
 import "./bars.css";
 
-type Filter = "all" | "new" | "cold" | "warm" | "undated" | "stale" | "unverified";
+type Filter = "all" | "new" | "cold" | "warm" | "noreading" | "undated" | "stale" | "unverified";
 type Sort = "coldest" | "name" | "recent";
 const PAGE = 50;
 
@@ -60,6 +60,7 @@ function BarsList({ bars, seen, onSeen, onOpen, onAdded, onAdvanced, onImported 
     new: bars.filter((b) => isNewBar(b, seen)).length,
     cold: bars.filter((b) => (barF(b) ?? 99) <= 35).length,
     warm: bars.filter((b) => (barF(b) ?? -99) > 35).length,
+    noreading: bars.filter((b) => barF(b) === null).length,
     undated: bars.filter(undated).length,
     stale: bars.filter(stale).length,
     unverified: bars.filter((b) => b.verification !== "verified").length,
@@ -68,12 +69,13 @@ function BarsList({ bars, seen, onSeen, onOpen, onAdded, onAdvanced, onImported 
     const q = query.trim().toLowerCase();
     return bars
       .filter((b) => !q || b.name.toLowerCase().includes(q) || b.city.toLowerCase().includes(q))
-      .filter((b) => filter === "all" || (filter === "new" ? isNewBar(b, seen) : filter === "cold" ? (barF(b) ?? 99) <= 35 : filter === "warm" ? (barF(b) ?? -99) > 35 : filter === "undated" ? undated(b) : filter === "stale" ? stale(b) : b.verification !== "verified"))
+      .filter((b) => filter === "all" || (filter === "new" ? isNewBar(b, seen) : filter === "cold" ? (barF(b) ?? 99) <= 35 : filter === "warm" ? (barF(b) ?? -99) > 35 : filter === "noreading" ? barF(b) === null : filter === "undated" ? undated(b) : filter === "stale" ? stale(b) : b.verification !== "verified"))
       .sort((a, b) => sort === "name" ? a.name.localeCompare(b.name)
         : sort === "recent" ? (b.measured_at ? Date.parse(b.measured_at) : 0) - (a.measured_at ? Date.parse(a.measured_at) : 0)
         : (barF(a) ?? 999) - (barF(b) ?? 999) || a.name.localeCompare(b.name));
   }, [bars, filter, sort, query, seen]);
-  const newBadge = (b: Bar) => isNewBar(b, seen) && <Badge tone="brand">New</Badge>;
+  // Bars with no reading are kept here but the app leaves them off the map until one is logged.
+  const newBadge = (b: Bar) => (isNewBar(b, seen) || barF(b) === null) && <>{isNewBar(b, seen) && <Badge tone="brand">New</Badge>}{barF(b) === null && <Badge tone="warning">Not in app</Badge>}</>;
 
   const columns: Array<Column<Bar>> = [
     { key: "reading", label: "Reading", width: 96, render: (b) => <TempPill size="sm" value={barF(b)} /> },
@@ -82,7 +84,7 @@ function BarsList({ bars, seen, onSeen, onOpen, onAdded, onAdvanced, onImported 
     { key: "when", label: "Last reading", width: 140, render: (b) => <span className={undated(b) ? "tv-faint" : stale(b) ? "tv-warn-text" : undefined}>{when(b.measured_at, b.source)}</span> },
     { key: "status", label: "Status", width: 150, render: (b) => <span className="tv-badges">{verificationBadge(b.verification)}{b.partner && <Badge tone="brand">Partner</Badge>}</span> },
   ];
-  const chips: Array<[Filter, string]> = [["all", "All"], ...(counts.new ? [["new", "New"] as [Filter, string]] : []), ["cold", "35° and under"], ["warm", "Warmer"], ["undated", "No date yet"], ["stale", "Over 60 days"], ["unverified", "Not verified"]];
+  const chips: Array<[Filter, string]> = [["all", "All"], ...(counts.new ? [["new", "New"] as [Filter, string]] : []), ["cold", "35° and under"], ["warm", "Warmer"], ...(counts.noreading ? [["noreading", "Not in app: no temperature"] as [Filter, string]] : []), ["undated", "No date yet"], ["stale", "Over 60 days"], ["unverified", "Not verified"]];
 
   return <div className="tv-bars">
     <div className="tv-bars__toolbar">
