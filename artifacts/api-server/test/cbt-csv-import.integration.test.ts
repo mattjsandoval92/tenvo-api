@@ -6,6 +6,7 @@ import bcrypt from "bcryptjs";
 import {pool} from "@workspace/db";
 import app from "../src/app";
 import {baseUrls} from "../src/config/base-urls";
+import {setGeocoder} from "../src/cbt/csv-import";
 
 describe.runIf(process.env.CBT_TEST_DATABASE==="true")("Cold Beer bars spreadsheet upload",()=>{
   const suffix=randomUUID().slice(0,8),password="Synthetic-Csv-Upload-2026";
@@ -22,7 +23,10 @@ describe.runIf(process.env.CBT_TEST_DATABASE==="true")("Cold Beer bars spreadshe
     ",Test City,30,,",
   ].join("\r\n");
 
+  const looked:string[]=[];
   beforeAll(async()=>{
+    // No network in tests: a fake map lookup that knows one address.
+    setGeocoder(async(addresses)=>{looked.push(...addresses);return new Map(addresses.map(a=>[a.toLowerCase().replace(/[^a-z0-9]+/g," ").trim(),/1 test way/i.test(a)?{lat:33.5,lng:-117.5,matched:"1 TEST WAY, TEST CITY, CA",via:"census" as const}:null]))});
     expect((await pool.query("SELECT current_database() AS name")).rows[0].name).toMatch(/^tenvo_cbt_test_[a-f0-9]{32}$/);
     const hash=await bcrypt.hash(password,10);
     tenant=(await pool.query("INSERT INTO tenants(slug,name,features) VALUES($1,'Synthetic CSV business',$2) RETURNING id",["csv-"+suffix,JSON.stringify({coldBeer:{directory:true}})])).rows[0].id;
@@ -67,8 +71,9 @@ describe.runIf(process.env.CBT_TEST_DATABASE==="true")("Cold Beer bars spreadshe
   it("updates a matched bar's details without renaming it",async()=>{
     const r=(await csvPost(owner,"import-csv","Name,City,Address,Verified\nsynthetic old tavern,test city,1 Test Way,yes").expect(200)).body;
     expect(r).toMatchObject({newBars:0,updatedBars:1});
-    const row=(await pool.query("SELECT name,address,verification FROM cbt_bars WHERE tenant_id=$1 AND source_key='directory:old'",[tenant])).rows[0];
-    expect(row).toEqual({name:"SYNTHETIC Old Tavern",address:"1 Test Way, Test City",verification:"verified"});
+    const row=(await pool.query("SELECT name,address,verification,lat,lng FROM cbt_bars WHERE tenant_id=$1 AND source_key='directory:old'",[tenant])).rows[0];
+    expect(row).toEqual({name:"SYNTHETIC Old Tavern",address:"1 Test Way, Test City",verification:"verified",lat:33.5,lng:-117.5});
+    expect(looked).toContain("1 Test Way, Test City");
   });
 
   it("is owner-only, per business, and needs the dashboard origin",async()=>{

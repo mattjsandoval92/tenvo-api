@@ -21,7 +21,7 @@ type Row = {
 };
 type Plan = {
   headers: string[]; mapping: Field[]; rows: Row[];
-  summary: { rows: number; newBars: number; updatedBars: number; unchangedBars: number; newReadings: number; duplicateReadings: number; errors: number; fixed: number; notOnMap: number };
+  summary: { rows: number; newBars: number; updatedBars: number; unchangedBars: number; newReadings: number; duplicateReadings: number; errors: number; fixed: number; notOnMap: number; pinned?: number };
 };
 type Result = { newBars: number; updatedBars: number; newReadings: number; skipped: number; rows: number };
 type View = "all" | "changes" | "fixed" | "problems";
@@ -120,12 +120,12 @@ export function BarsCsvImport({ onClose, onImported }: { onClose: () => void; on
         <label htmlFor={inputId} className={`tv-btn tv-btn--${file ? "secondary" : "primary"} tv-btn--md`} aria-disabled={!!busy}><FileUp size={16} aria-hidden />{file ? "Choose a different file" : "Choose CSV file"}</label>
         <p className="tv-body-sm tv-muted">
           {file ? <>Reading <strong>{file.name}</strong>. Nothing is saved until you press Import.</>
-            : <>Columns can be in any order and named however you like. Names, cities, temperatures and dates are tidied up, and bars already on the map are matched instead of added twice. From Excel or Google Sheets: File → Download → CSV.</>}
+            : <>Columns can be in any order and named however you like. Names, cities, temperatures and dates are tidied up, new bars are placed on the map from their address, and bars already in the app are matched instead of added twice. From Excel or Google Sheets: File → Download → CSV.</>}
         </p>
       </div>
 
       {error && <Message>{error}</Message>}
-      {busy === "reading" && <p className="tv-body-sm tv-muted" role="status">Reading the file…</p>}
+      {busy === "reading" && <p className="tv-body-sm tv-muted" role="status">Reading the file and finding addresses on the map…</p>}
 
       {plan && mapping && s && <>
         <section className="tv-csv__section" aria-label="Columns">
@@ -149,7 +149,8 @@ export function BarsCsvImport({ onClose, onImported }: { onClose: () => void; on
             <li className={s.errors ? "tv-warn-text" : undefined}><strong>{s.errors}</strong> {s.errors === 1 ? "row needs" : "rows need"} fixing</li>
           </ul>
           {s.fixed > 0 && <p className="tv-body-sm tv-muted tv-flush">Tidied {plural(s.fixed, "row")} (capitalization, spaces, units, dates). See “Tidied” below.</p>}
-          {s.notOnMap > 0 && <p className="tv-body-sm tv-warn-text tv-flush">{plural(s.notOnMap, "new bar")} {s.notOnMap === 1 ? "has" : "have"} no map pin, so {s.notOnMap === 1 ? "it won't" : "they won't"} show on the map until you add coordinates or a Google Maps link.</p>}
+          {(s.pinned ?? 0) > 0 && <p className="tv-body-sm tv-flush">Placed {plural(s.pinned!, "bar")} on the map from {s.pinned === 1 ? "its address" : "their addresses"}. Check the matches in “Tidied” below.</p>}
+          {s.notOnMap > 0 && <p className="tv-body-sm tv-warn-text tv-flush">{plural(s.notOnMap, "new bar")} still {s.notOnMap === 1 ? "has" : "have"} no map pin, so {s.notOnMap === 1 ? "it won't" : "they won't"} show on the map. See “Needs a look” below.</p>}
         </section>
 
         <div className="tv-chips" role="group" aria-label="Show rows">
