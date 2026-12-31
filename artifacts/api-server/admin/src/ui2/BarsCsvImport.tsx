@@ -47,6 +47,38 @@ const STATUS: Record<Status, [string, "neutral" | "brand" | "success" | "warning
 };
 const dateText = (iso: string | null) => iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/Los_Angeles" }) : "No date";
 
+
+type Flag = { label: string; tone: "danger" | "warning" | "neutral"; detail: string };
+/** Short labels for what's wrong or missing on a row, so a reviewer can scan the list. The full note is the tooltip, and shows when the row is opened. */
+function rowFlags(r: Row): Flag[] {
+  const f: Flag[] = [];
+  const add = (label: string, tone: Flag["tone"], detail: string) => { if (!f.some((x) => x.label === label)) f.push({ label, tone, detail }); };
+  for (const e of r.errors) {
+    if (/Might be the same as|Matches \d+ bars already/.test(e)) add("Duplicate: not added", "danger", e);
+    else if (/temperature|Celsius|°/.test(e)) add("Bad temperature", "danger", e);
+    else if (/date/i.test(e)) add("Bad date", "danger", e);
+    else if (/No bar name/.test(e)) add("No name", "danger", e);
+    else add("Skipped", "danger", e);
+  }
+  if (r.likely && !r.likely.separate && r.status !== "error") add("Possible duplicate", "warning", `Matched to “${r.likely.name}” in ${r.likely.city} (${r.likely.reason}). If it's a different bar, open the row and choose “It's a different bar”.`);
+  for (const w of r.warnings) {
+    if (/Couldn't find this address/.test(w)) add("Address not found", "warning", w);
+    else if (/timed out/.test(w)) add("Map lookup timed out", "warning", w);
+    else if (/No map pin yet/.test(w)) add("No map pin", "warning", w);
+    else if (/without a map pin/.test(w)) add("Bad map link", "warning", w);
+    else if (/Same bar as row/.test(w)) add("Repeated in file", "neutral", w);
+    else if (/No date/.test(w)) add("No date", "neutral", w);
+    else if (/Kept as a separate bar/.test(w)) add("Kept separate", "neutral", w);
+    else if (!/Looks like/.test(w)) add("Check this", "warning", w);
+  }
+  if (r.status !== "error") {
+    if (!r.bar.address && (r.status === "new" || !r.match)) add("No address", "neutral", "The file has no street address for this bar.");
+    if (!r.reading && !r.warnings.some((w) => /no temperature/.test(w))) add("No temperature", "neutral", "The file has no temperature for this bar, so no reading is added.");
+  }
+  return f;
+}
+const FLAG_TONE: Record<Flag["tone"], "danger" | "warning" | "neutral"> = { danger: "danger", warning: "warning", neutral: "neutral" };
+
 export function BarsCsvImport({ onClose, onImported, onSubmitted, review }: { onClose: () => void; onImported: () => void; onSubmitted?: () => void; review?: PendingUpload }) {
   const inputId = useId();
   const [file, setFile] = useState<{ name: string; text: string } | null>(review ? { name: review.fileName, text: review.csv } : null);
@@ -55,6 +87,8 @@ export function BarsCsvImport({ onClose, onImported, onSubmitted, review }: { on
   const [unit, setUnit] = useState<"F" | "C">(review?.options.defaultUnit ?? "F");
   const [sent, setSent] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [openRows, setOpenRows] = useState<Set<number>>(new Set());
+  const toggleRow = (line: number) => setOpenRows((o) => { const n = new Set(o); n.has(line) ? n.delete(line) : n.add(line); return n; });
   const [busy, setBusy] = useState<"" | "reading" | "importing">("");
   const [error, setError] = useState("");
   const [result, setResult] = useState<Result | null>(null);
@@ -193,20 +227,33 @@ export function BarsCsvImport({ onClose, onImported, onSubmitted, review }: { on
         </div>
         <div className="tv-csv__rows" role="table" aria-label="Rows in the file">
           {shown.length === 0 && <p className="tv-body-sm tv-muted tv-pad">No rows here.</p>}
-          {shown.slice(0, 300).map((r) => <div key={r.line} className="tv-csv__row" role="row">
+          {shown.slice(0, 300).map((r) => {
+            const flags = rowFlags(r);
+            const worst = flags.find((x) => x.tone === "danger") ? "danger" : flags.find((x) => x.tone === "warning") ? "warning" : "";
+            const hasNotes = r.errors.length > 0 || r.warnings.length > 0 || r.fixes.length > 0;
+            const open = openRows.has(r.line);
+            return <div key={r.line} className={`tv-csv__row${worst ? ` tv-csv__row--${worst}` : ""}`} role="row">
             <span className="tv-meta tv-faint" role="cell">Row {r.line}</span>
             <span role="cell"><Badge tone={STATUS[r.status][1]}>{STATUS[r.status][0]}</Badge></span>
             <span className="tv-csv__bar" role="cell"><strong>{r.bar.name || "—"}</strong>{r.bar.city && <span className="tv-muted"> · {r.bar.city}</span>}
               {r.changes.length > 0 && <span className="tv-muted"> · changes {r.changes.join(", ")}</span>}</span>
             <span role="cell" className="tv-csv__reading">{r.reading ? <>{r.reading.temperature}°{r.reading.unit} · {dateText(r.reading.measuredAt)}{r.reading.status === "duplicate" && <span className="tv-faint"> · already recorded</span>}</> : <span className="tv-faint">No reading</span>}</span>
-            {(r.errors.length > 0 || r.warnings.length > 0 || r.fixes.length > 0) && <ul className="tv-csv__notes" role="cell">
+            {(flags.length > 0 || hasNotes) && <div className="tv-csv__flags" role="cell">
+              {flags.map((x) => <span key={x.label} className={`tv-csv__flag tv-csv__flag--${FLAG_TONE[x.tone]}`} title={x.detail} aria-label={`${x.label}: ${x.detail}`}>{x.label}</span>)}
+              {hasNotes && <button type="button" className="tv-csv__more" onClick={() => toggleRow(r.line)} aria-expanded={open}>{open ? "Hide details" : "Details"}</button>}
+            </div>}
+            {r.likely && !open && <div className="tv-csv__decide" role="cell">
+              {r.likely.inFile && <span className="tv-csv__note">In your file: {r.likely.inFile}</span>}
+              <Button size="sm" variant="ghost" onClick={() => toggleSeparate(r.line)} disabled={!!busy}>{r.likely.separate ? `It's the same as ${r.likely.name}` : "It's a different bar"}</Button>
+            </div>}
+            {open && <ul className="tv-csv__notes" role="cell">
               {r.errors.map((m) => <li key={m} className="tv-csv__note tv-csv__note--error">{m}</li>)}
               {r.warnings.map((m) => <li key={m} className="tv-csv__note tv-csv__note--warn">{m}</li>)}
               {r.likely?.inFile && <li className="tv-csv__note">In your file: {r.likely.inFile}</li>}
               {r.likely && <li className="tv-csv__note"><Button size="sm" variant="ghost" onClick={() => toggleSeparate(r.line)} disabled={!!busy}>{r.likely.separate ? `It's the same as ${r.likely.name}` : "It's a different bar"}</Button></li>}
               {r.fixes.map((m) => <li key={m} className="tv-csv__note">{m}</li>)}
             </ul>}
-          </div>)}
+          </div>; })}
           {shown.length > 300 && <p className="tv-body-sm tv-muted tv-pad">Showing the first 300 of {shown.length} rows. Everything is imported.</p>}
         </div>
 
