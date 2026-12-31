@@ -73,7 +73,8 @@ function rowFlags(r: Row): Flag[] {
   }
   if (r.status !== "error") {
     if (!r.bar.address && (r.status === "new" || !r.match)) add("No address", "neutral", "The file has no street address for this bar.");
-    if (!r.reading && !r.warnings.some((w) => /no temperature/.test(w))) add("No temperature", "neutral", "The file has no temperature for this bar, so no reading is added.");
+    if (!r.reading && !r.warnings.some((w) => /no temperature/.test(w))) add(r.status === "new" || !r.match ? "No temperature: not in app" : "No temperature", r.status === "new" || !r.match ? "warning" : "neutral",
+      r.status === "new" || !r.match ? "Missing data: the file has no temperature for this bar. It's saved in Tenvo but won't show in the app until a temperature is logged (Bars › the bar › Log reading)." : "The file has no temperature for this bar, so no new reading is added. The bar's last reading stays.");
   }
   return f;
 }
@@ -218,6 +219,7 @@ export function BarsCsvImport({ onClose, onImported, onSubmitted, review }: { on
           {(s.likelyDuplicates ?? 0) > 0 && <p className="tv-body-sm tv-flush">{plural(s.likelyDuplicates!, "row looks", "rows look")} like {s.likelyDuplicates === 1 ? "a bar" : "bars"} already in the app under a slightly different name, so {s.likelyDuplicates === 1 ? "it's" : "they're"} matched instead of added twice. Check them under “Possible duplicates”.</p>}
           {s.fixed > 0 && <p className="tv-body-sm tv-muted tv-flush">Tidied {plural(s.fixed, "row")} (capitalization, spaces, units, dates). See “Tidied” below.</p>}
           {(s.pinned ?? 0) > 0 && <p className="tv-body-sm tv-flush">Placed {plural(s.pinned!, "bar")} on the map from {s.pinned === 1 ? "its address" : "their addresses"}. Check the matches in “Tidied” below.</p>}
+          {(() => { const n = plan.rows.filter((r) => r.status === "new" && !r.reading).length; return n > 0 && <p className="tv-body-sm tv-warn-text tv-flush">{plural(n, "new bar")} {n === 1 ? "has" : "have"} no temperature. {n === 1 ? "It's" : "They're"} saved in Tenvo but won't show in the app until a temperature is logged. Look for “No temperature: not in app” below.</p>; })()}
           {s.notOnMap > 0 && <p className="tv-body-sm tv-warn-text tv-flush">{plural(s.notOnMap, "new bar")} still {s.notOnMap === 1 ? "has" : "have"} no map pin, so {s.notOnMap === 1 ? "it won't" : "they won't"} show on the map. See “Needs a look” below.</p>}
         </section>
 
