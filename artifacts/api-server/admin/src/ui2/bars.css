@@ -89,3 +89,9 @@
   .tv-csv__reading { white-space: normal; }
   .tv-csv__actions > * { flex: 1 1 100%; }
 }
+
+/* Uploads waiting for review */
+.tv-pending { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
+.tv-pending__row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--tv-border); }
+.tv-pending__row:last-child { border-bottom: 0; }
+.tv-pending__text { display: grid; gap: 2px; min-width: 0; }

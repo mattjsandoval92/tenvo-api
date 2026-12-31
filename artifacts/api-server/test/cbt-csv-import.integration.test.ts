@@ -24,6 +24,15 @@ describe.runIf(process.env.CBT_TEST_DATABASE==="true")("Cold Beer bars spreadshe
   ].join("\r\n");
 
   const looked:string[]=[];
+  const barCount=async()=>(await pool.query("SELECT count(*)::int AS n FROM cbt_bars WHERE tenant_id=$1",[tenant])).rows[0].n;
+  // Upload goes to review; approving it is what changes the directory.
+  const submitAndApprove=async(csv:string,query:Record<string,string>={},body?:object)=>{
+    const before=await barCount();
+    const sent=(await csvPost(owner,"import-csv",csv,query).expect(201)).body;
+    expect(sent).toMatchObject({status:"pending"});
+    expect(await barCount()).toBe(before);
+    return (await owner.post(`/api/cbt/admin/bars/csv-uploads/${sent.id}/approve`).set("Origin",origin).send(body??{}).expect(200)).body;
+  };
   beforeAll(async()=>{
     // No network in tests: a fake map lookup that knows one address.
     setGeocoder(async(addresses)=>{looked.push(...addresses);return new Map(addresses.map(a=>[a.toLowerCase().replace(/[^a-z0-9]+/g," ").trim(),/1 test way/i.test(a)?{lat:33.5,lng:-117.5,matched:"1 TEST WAY, TEST CITY, CA",via:"census" as const}:null]))});
@@ -52,7 +61,7 @@ describe.runIf(process.env.CBT_TEST_DATABASE==="true")("Cold Beer bars spreadshe
   });
 
   it("imports, and uploading the same file again adds nothing",async()=>{
-    const r=(await csvPost(owner,"import-csv",SHEET,{fileName:"ratings.csv"}).expect(200)).body;
+    const r=await submitAndApprove(SHEET,{fileName:"ratings.csv"});
     expect(r).toEqual({newBars:1,updatedBars:0,newReadings:3,skipped:1,rows:4});
     const bars=(await owner.get("/api/cbt/admin/bars/summary").expect(200)).body.bars;
     expect(bars).toHaveLength(2);
@@ -60,16 +69,17 @@ describe.runIf(process.env.CBT_TEST_DATABASE==="true")("Cold Beer bars spreadshe
     expect(pub).toMatchObject({city:"Test City",lat:33.7701,lng:-118.1937,temperature:36,unit:"F",readings:2,measured_at:"2026-12-27T20:00:00.000Z"});
     const old=bars.find((b:any)=>b.source_key==="directory:old");
     expect(old).toMatchObject({temperature:31,readings:2});
-    const again=(await csvPost(owner,"import-csv",SHEET).expect(200)).body;
+    const again=await submitAndApprove(SHEET);
     expect(again).toEqual({newBars:0,updatedBars:0,newReadings:0,skipped:1,rows:4});
     const feed=(await request(app).get("/api/public/csv-"+suffix+"/bars").expect(200)).body.bars;
-    expect(feed.find((b:any)=>b.name==="Synthetic New Pub")).toMatchObject({lat:33.7701,reading:{temperature:36}});
+    expect(feed.find((b:any)=>b.name==="Synthetic New Pub")).toMatchObject({lat:33.7701,reading:{temperature:36},addedAt:expect.any(String)});
+    expect(feed.find((b:any)=>b.name==="SYNTHETIC Old Tavern").addedAt).toBeNull();
     const log=(await pool.query("SELECT details FROM cbt_audit WHERE tenant_id=$1 AND action='bars.csv_imported' ORDER BY id",[tenant])).rows;
     expect(log[0].details).toMatchObject({newBars:1,newReadings:3,fileName:"ratings.csv"});
   });
 
   it("updates a matched bar's details without renaming it",async()=>{
-    const r=(await csvPost(owner,"import-csv","Name,City,Address,Verified\nsynthetic old tavern,test city,1 Test Way,yes").expect(200)).body;
+    const r=await submitAndApprove("Name,City,Address,Verified\nsynthetic old tavern,test city,1 Test Way,yes");
     expect(r).toMatchObject({newBars:0,updatedBars:1});
     const row=(await pool.query("SELECT name,address,verification,lat,lng FROM cbt_bars WHERE tenant_id=$1 AND source_key='directory:old'",[tenant])).rows[0];
     expect(row).toEqual({name:"SYNTHETIC Old Tavern",address:"1 Test Way, Test City",verification:"verified",lat:33.5,lng:-117.5});
@@ -83,6 +93,37 @@ describe.runIf(process.env.CBT_TEST_DATABASE==="true")("Cold Beer bars spreadshe
     await owner.post("/api/cbt/admin/bars/import-csv").set("Content-Type","text/csv").send(SHEET).expect(403);
     await request(app).post("/api/cbt/admin/bars/import-csv").set("Origin",origin).set("Content-Type","text/csv").send(SHEET).expect(401);
     expect((await pool.query("SELECT count(*)::int AS n FROM cbt_bars WHERE tenant_id=$1",[other])).rows[0].n).toBe(0);
+  });
+
+  it("holds uploads for review: list, open, discard, and no double approval",async()=>{
+    const sent=(await csvPost(owner,"import-csv","Name,City,Temp\nSYNTHETIC Review Bar,Test City,33",{fileName:"review.csv"}).expect(201)).body;
+    const list=(await owner.get("/api/cbt/admin/bars/csv-uploads").expect(200)).body.uploads;
+    expect(list[0]).toMatchObject({id:sent.id,fileName:"review.csv",status:"pending",uploadedBy:"Synthetic CSV owner",summary:{newBars:1}});
+    expect(list[0].csv).toBeUndefined();
+    expect((await owner.get(`/api/cbt/admin/bars/csv-uploads/${sent.id}`).expect(200)).body.csv).toMatch(/Review Bar/);
+    await staff.get("/api/cbt/admin/bars/csv-uploads").expect(403);
+    await outsider.get(`/api/cbt/admin/bars/csv-uploads/${sent.id}`).expect(404);
+    await outsider.post(`/api/cbt/admin/bars/csv-uploads/${sent.id}/approve`).set("Origin",origin).send({}).expect(404);
+    await owner.post(`/api/cbt/admin/bars/csv-uploads/${sent.id}/discard`).set("Origin",origin).send({}).expect(200);
+    await owner.post(`/api/cbt/admin/bars/csv-uploads/${sent.id}/approve`).set("Origin",origin).send({}).expect(409);
+    expect((await pool.query("SELECT count(*)::int AS n FROM cbt_bars WHERE tenant_id=$1 AND name='SYNTHETIC Review Bar'",[tenant])).rows[0].n).toBe(0);
+    const ok=(await csvPost(owner,"import-csv","Name,City,Temp\nSYNTHETIC Review Bar,Test City,33").expect(201)).body;
+    await owner.post(`/api/cbt/admin/bars/csv-uploads/${ok.id}/approve`).set("Origin",origin).send({}).expect(200);
+    await owner.post(`/api/cbt/admin/bars/csv-uploads/${ok.id}/approve`).set("Origin",origin).send({}).expect(409);
+  });
+
+  it("matches a bar written a little differently, unless the reviewer says it's a different bar",async()=>{
+    const csv="Name,City,Temp\nSynthetic Old Tavern & Grill,Test City,30";
+    const plan=(await csvPost(owner,"import-csv/preview",csv).expect(200)).body;
+    expect(plan.rows[0]).toMatchObject({status:"reading",likely:{name:"SYNTHETIC Old Tavern",separate:false}});
+    expect(plan.summary.likelyDuplicates).toBe(1);
+    const apart=(await csvPost(owner,"import-csv/preview",csv,{separate:JSON.stringify([2])}).expect(200)).body;
+    expect(apart.rows[0]).toMatchObject({status:"new",likely:{separate:true}});
+    const before=await barCount();
+    await submitAndApprove(csv);
+    expect(await barCount()).toBe(before);
+    await submitAndApprove(csv,{},{separate:[2],defaultUnit:"F"});
+    expect(await barCount()).toBe(before+1);
   });
 
   it("explains bad uploads",async()=>{

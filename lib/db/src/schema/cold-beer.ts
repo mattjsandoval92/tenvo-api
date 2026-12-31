@@ -17,6 +17,8 @@ export const cbtBars=pgTable("cbt_bars",{
   lat:doublePrecision("lat"),lng:doublePrecision("lng"),
   verification:text("verification").notNull().default("unverified"),
   sourceKey:text("source_key").notNull(),
+  // When the bar was added, for the "New" badge. No default on purpose: bars that predate this column stay null (not new).
+  createdAt:timestamp("created_at",{withTimezone:true}),
 },t=>[
   primaryKey({columns:[t.tenantId,t.id]}),
   unique("cbt_bars_tenant_id_source_key_key").on(t.tenantId,t.sourceKey),
@@ -132,6 +134,19 @@ export const cbtAudit=pgTable("cbt_audit",{
   details:jsonb("details").notNull().default({}),
   createdAt:timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
 },t=>[index("cbt_audit_tenant").on(t.tenantId,t.id)]);
+// Bars spreadsheet uploads wait here until an owner reviews and approves them; nothing changes in the directory before that.
+export const cbtCsvUploads=pgTable("cbt_csv_uploads",{
+  id:uuid("id").primaryKey().defaultRandom(),
+  tenantId:uuid("tenant_id").notNull().references(()=>cbtBusinesses.tenantId,{onDelete:"cascade"}),
+  fileName:text("file_name").notNull().default(""),csv:text("csv").notNull(),
+  options:jsonb("options").notNull().default({}),summary:jsonb("summary").notNull().default({}),
+  status:text("status").notNull().default("pending"),
+  uploadedBy:uuid("uploaded_by"),uploadedByName:text("uploaded_by_name").notNull().default(""),
+  uploadedAt:timestamp("uploaded_at",{withTimezone:true}).notNull().defaultNow(),
+  decidedBy:uuid("decided_by"),decidedByName:text("decided_by_name"),decidedAt:timestamp("decided_at",{withTimezone:true}),
+  result:jsonb("result"),
+},t=>[index("cbt_csv_uploads_tenant").on(t.tenantId,t.status,t.uploadedAt),
+  check("cbt_csv_uploads_status_check",sql`${t.status} IN ('pending','approved','discarded')`)]);
 export const cbtRateLimits=pgTable("cbt_rate_limits",{
   tenantId:uuid("tenant_id").notNull(),actorId:uuid("actor_id").notNull(),bucket:text("bucket").notNull(),
   windowKey:bigint("window_key",{mode:"number"}).notNull(),count:integer("count").notNull().default(1),

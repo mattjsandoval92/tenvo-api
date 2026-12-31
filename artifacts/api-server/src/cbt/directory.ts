@@ -12,7 +12,7 @@ export const readingInput=z.object({barId:uuid,sourceKey:text(),source:text(500)
 export async function saveBar(a:Actor,input:unknown){
   await authorize(a.tenantId,"directory");owner(a);const v=barInput.parse(input);
   return transaction(async c=>{
-    const r=await c.query(`INSERT INTO cbt_bars(tenant_id,name,city,address,lat,lng,verification,source_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+    const r=await c.query(`INSERT INTO cbt_bars(tenant_id,name,city,address,lat,lng,verification,source_key,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,now())
       ON CONFLICT(tenant_id,source_key) DO UPDATE SET name=excluded.name,city=excluded.city,address=excluded.address,lat=excluded.lat,lng=excluded.lng,verification=excluded.verification RETURNING *`,
     [a.tenantId,v.name,v.city,v.address,v.lat,v.lng,v.verification,v.sourceKey]);
     await audit(c,a,"bar.saved",r.rows[0].id);return r.rows[0];

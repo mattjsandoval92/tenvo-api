@@ -5,7 +5,7 @@ import {z} from "zod";
 import {requireMember,requireStaff} from "../middlewares/auth";
 import {actor,authorize,capabilities,endpoint,isSynthetic,owner,pagination,uuid} from "./core";
 import {deleteBar,directory,saveBar,saveReading} from "./directory";
-import {MAX_BYTES,importCsv,previewCsv} from "./csv-import";
+import {MAX_BYTES,approveUpload,discardUpload,getUpload,listUploads,previewCsv,submitCsv} from "./csv-import";
 import {assignStaff,enrollPartner,redeemOffer,saveLocation,saveOffer} from "./offers";
 import * as community from "./community";
 import * as shop from "./shopify";
@@ -49,7 +49,7 @@ router.get("/admin/state",endpoint(async(req,res)=>{
 // Bars page: every bar with its latest reading and how many readings it has, in one request.
 router.get("/admin/bars/summary",endpoint(async(req,res)=>{
   const a=actor(req);owner(a);await authorize(a.tenantId,"directory");
-  const r=await pool.query(`SELECT b.id,b.name,b.city,b.address,b.lat,b.lng,b.verification,b.source_key,
+  const r=await pool.query(`SELECT b.id,b.name,b.city,b.address,b.lat,b.lng,b.verification,b.source_key,b.created_at,
       r.temperature,r.unit,r.measured_at,r.source,
       (SELECT count(*)::int FROM cbt_readings x WHERE x.tenant_id=b.tenant_id AND x.bar_id=b.id) AS readings,
       EXISTS(SELECT 1 FROM cbt_partners p WHERE p.tenant_id=b.tenant_id AND p.bar_id=b.id AND p.enrolled) AS partner
@@ -84,8 +84,9 @@ const csvBody:express.RequestHandler=(req,res,next)=>csvParser(req,res,(err?:unk
   const status=(err as {status?:number}).status===413?413:400;
   res.status(status).json({message:status===413?"This file is over 2 MB. Split it into smaller files.":"Couldn't read this file. Save it as CSV and try again."});
 });
-const csvOptions=(q:Record<string,unknown>)=>{let mapping:unknown;try{mapping=typeof q.mapping==="string"&&q.mapping?JSON.parse(q.mapping):undefined}catch{mapping=null}
-  return {...(mapping!==undefined?{mapping}:{}),...(q.defaultUnit?{defaultUnit:q.defaultUnit}:{})}};
+const csvJson=(v:unknown)=>{try{return typeof v==="string"&&v?JSON.parse(v):undefined}catch{return null}};
+const csvOptions=(q:Record<string,unknown>)=>{const mapping=csvJson(q.mapping),separate=csvJson(q.separate);
+  return {...(mapping!==undefined?{mapping}:{}),...(separate!==undefined?{separate}:{}),...(q.defaultUnit?{defaultUnit:q.defaultUnit}:{})}};
 router.post("/admin/bars/import-csv/preview",csvBody,endpoint(async(req,res)=>{
   const body=req.body;if(typeof body!=="string"||!body.trim()){res.status(400).json({message:"Upload a CSV file."});return}
   res.json(await previewCsv(actor(req),body,csvOptions(req.query as Record<string,unknown>)));
@@ -93,8 +94,13 @@ router.post("/admin/bars/import-csv/preview",csvBody,endpoint(async(req,res)=>{
 router.post("/admin/bars/import-csv",csvBody,endpoint(async(req,res)=>{
   const body=req.body;if(typeof body!=="string"||!body.trim()){res.status(400).json({message:"Upload a CSV file."});return}
   const fileName=typeof req.query.fileName==="string"?req.query.fileName.replace(/[^\w .()-]/g,"").slice(0,120):"";
-  res.json(await importCsv(actor(req),body,csvOptions(req.query as Record<string,unknown>),fileName));
+  // Saved for review: nothing changes in the directory until an owner approves it.
+  res.status(201).json(await submitCsv(actor(req),body,csvOptions(req.query as Record<string,unknown>),fileName));
 }));
+router.get("/admin/bars/csv-uploads",endpoint(async(req,res)=>{res.json(await listUploads(actor(req)))}));
+router.get("/admin/bars/csv-uploads/:id",endpoint(async(req,res)=>{res.json(await getUpload(actor(req),req.params.id))}));
+router.post("/admin/bars/csv-uploads/:id/approve",endpoint(async(req,res)=>{res.json(await approveUpload(actor(req),req.params.id,req.body&&Object.keys(req.body).length?req.body:undefined))}));
+router.post("/admin/bars/csv-uploads/:id/discard",endpoint(async(req,res)=>{res.json(await discardUpload(actor(req),req.params.id))}));
 router.get("/admin/bars/:id/video",endpoint(async(req,res)=>res.json(await getBarVideo(actor(req),uuid.parse(req.params.id)))));
 router.put("/admin/bars/:id/video",endpoint(async(req,res)=>res.json(await setBarVideo(actor(req),uuid.parse(req.params.id),req.body))));
 router.delete("/admin/bars/:id/video",endpoint(async(req,res)=>res.json(await deleteBarVideo(actor(req),uuid.parse(req.params.id)))));

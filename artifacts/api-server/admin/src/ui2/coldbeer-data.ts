@@ -7,8 +7,22 @@ export type Bar = {
   id: string; name: string; city: string; address: string; lat: number | null; lng: number | null;
   verification: "unverified" | "verified" | "disputed"; source_key: string;
   temperature: number | null; unit: "C" | "F" | null; measured_at: string | null; source: string | null;
-  readings: number; partner: boolean;
+  readings: number; partner: boolean; created_at?: string | null;
 };
+
+// "New" badge: bars added in the last 30 days that the owner hasn't opened yet on this browser.
+const SEEN_KEY = "tenvo:bars-seen:v1", NEW_DAYS = 30;
+const readSeen = (): Set<string> => { try { return new Set(JSON.parse(localStorage.getItem(SEEN_KEY) ?? "[]")); } catch { return new Set(); } };
+export const isNewBar = (b: Bar, seen: Set<string>) => !!b.created_at && Date.now() - Date.parse(b.created_at) < NEW_DAYS * 864e5 && !seen.has(b.id);
+export function useSeenBars() {
+  const [seen, setSeen] = useState(readSeen);
+  const mark = useCallback((ids: string[]) => setSeen((prev) => {
+    const next = new Set(prev); ids.forEach((id) => next.add(id));
+    try { localStorage.setItem(SEEN_KEY, JSON.stringify([...next].slice(-5000))); } catch { /* private mode: badge just clears for this visit */ }
+    return next;
+  }), []);
+  return { seen, mark };
+}
 export type Reading = { id: string; temperature: number; unit: "C" | "F" | null; measured_at: string | null; source: string };
 
 /** Readings are stored as given. Cold Beer's are Fahrenheit; a reading with no unit is treated as Fahrenheit, like the app. */

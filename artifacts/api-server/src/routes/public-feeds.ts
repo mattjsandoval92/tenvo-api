@@ -63,7 +63,7 @@ router.get("/:slug/bars", resolvePublicTenantBySlug, async (req: TenantRequest, 
       return;
     }
     const rows = (await pool.query(
-      `SELECT b.id, b.name, b.city, b.address, b.lat, b.lng, b.verification,
+      `SELECT b.id, b.name, b.city, b.address, b.lat, b.lng, b.verification, b.created_at AS "addedAt",
         r.temperature, r.unit, r.measured_at AS "measuredAt",
         EXISTS(SELECT 1 FROM cbt_partners p WHERE p.tenant_id=b.tenant_id AND p.bar_id=b.id AND p.enrolled) AS partner,
         v.url AS "videoUrl", v.poster_url AS "videoPosterUrl"
@@ -79,7 +79,7 @@ router.get("/:slug/bars", resolvePublicTenantBySlug, async (req: TenantRequest, 
     send(req, res, {
       bars: rows.map((b) => ({
         id: b.id, name: b.name, city: b.city, address: b.address,
-        lat: b.lat, lng: b.lng, verified: b.verification === "verified", partner: b.partner,
+        lat: b.lat, lng: b.lng, verified: b.verification === "verified", partner: b.partner, addedAt: b.addedAt ?? null,
         reading: b.temperature === null ? null : { temperature: Number(b.temperature), unit: b.unit, measuredAt: b.measuredAt },
         video: b.videoUrl ? { url: b.videoUrl, posterUrl: b.videoPosterUrl ?? null } : null,
       })),
