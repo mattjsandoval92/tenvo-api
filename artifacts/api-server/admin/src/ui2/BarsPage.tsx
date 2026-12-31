@@ -2,10 +2,11 @@
    reading with the stepper, its history and details. The old tools (import, partners, audit log) stay
    one click away under "Import and advanced tools". */
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Plus, Search, Thermometer } from "lucide-react";
+import { FileUp, Plus, Search, Thermometer } from "lucide-react";
 import { api } from "../api";
 import { BackLink, Badge, BarRow, Button, LoadingRows, Message, UploadButton, Card, Chip, DataTable, EmptyState, Field, Segmented, Stepper, TempPill, tempWord, type Column } from "./index";
 import { barF, errorText, fullDate, newReading, stale, toF, undated, useBars, usePhone, when, type Bar, type Reading } from "./coldbeer-data";
+import { BarsCsvImport } from "./BarsCsvImport";
 import "./bars.css";
 
 type Filter = "all" | "cold" | "warm" | "undated" | "stale" | "unverified";
@@ -36,10 +37,11 @@ export function BarsPage({ onAdvanced }: { onAdvanced: () => void }) {
   if (!bars) return <LoadingRows label="Loading bars" />;
   const bar = open ? bars.find((b) => b.id === open) : undefined;
   if (open && bar) return <BarDetail bar={bar} onBack={() => go(null)} onChanged={reload} onDeleted={async () => { await reload(); go(null); }} />;
-  return <BarsList bars={bars} onOpen={go} onAdded={async (id) => { await reload(); go(id); }} onAdvanced={onAdvanced} />;
+  return <BarsList bars={bars} onOpen={go} onAdded={async (id) => { await reload(); go(id); }} onAdvanced={onAdvanced} onImported={reload} />;
 }
 
-function BarsList({ bars, onOpen, onAdded, onAdvanced }: { bars: Bar[]; onOpen: (id: string) => void; onAdded: (id: string) => void; onAdvanced: () => void }) {
+function BarsList({ bars, onOpen, onAdded, onAdvanced, onImported }: { bars: Bar[]; onOpen: (id: string) => void; onAdded: (id: string) => void; onAdvanced: () => void; onImported: () => void }) {
+  const [uploading, setUploading] = useState(false);
   const phone = usePhone();
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("coldest");
@@ -79,9 +81,11 @@ function BarsList({ bars, onOpen, onAdded, onAdvanced }: { bars: Bar[]; onOpen: 
     <div className="tv-bars__toolbar">
       <label className="tv-search-field"><Search size={16} aria-hidden /><input className="tv-search-field__input" type="search" placeholder="Search bars or cities" aria-label="Search bars or cities" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
       <div className="tv-bars__actions">
-        <Button variant="primary" size={phone ? "md" : "sm"} icon={<Plus size={16} aria-hidden />} onClick={() => setAdding((a) => !a)}>Add bar</Button>
+        <Button size={phone ? "md" : "sm"} icon={<FileUp size={16} aria-hidden />} onClick={() => { setUploading((u) => !u); setAdding(false); }} aria-expanded={uploading}>Upload CSV</Button>
+        <Button variant="primary" size={phone ? "md" : "sm"} icon={<Plus size={16} aria-hidden />} onClick={() => { setAdding((a) => !a); setUploading(false); }}>Add bar</Button>
       </div>
     </div>
+    {uploading && <BarsCsvImport onClose={() => setUploading(false)} onImported={onImported} />}
     {adding && <AddBar onCancel={() => setAdding(false)} onAdded={(id) => { setAdding(false); onAdded(id); }} />}
     <div className="tv-bars__filters">
       <div className="tv-chips" role="group" aria-label="Filter bars">{chips.map(([k, l]) => <Chip key={k} touch={phone} selected={filter === k} count={counts[k]} onClick={() => setFilter(k)} aria-pressed={filter === k}>{l}</Chip>)}</div>
@@ -95,7 +99,7 @@ function BarsList({ bars, onOpen, onAdded, onAdvanced }: { bars: Bar[]; onOpen: 
           : <DataTable columns={columns} rows={shown.slice(0, limit)} rowKey={(b) => b.id} onRowClick={(b) => onOpen(b.id)} />}
       {shown.length > 0 && <div className="tv-table-foot"><span>{Math.min(limit, shown.length)} of {shown.length} bars</span>{limit < shown.length && <Button size="sm" onClick={() => setLimit((l) => l + PAGE)}>Show more</Button>}</div>}
     </Card>
-    <p className="tv-body-sm tv-muted tv-bars__advanced">Need to import a spreadsheet, manage partners or see the audit log? <button type="button" className="tv-linkbtn" onClick={onAdvanced}>Import and advanced tools</button></p>
+    <p className="tv-body-sm tv-muted tv-bars__advanced">Need to manage partners, see the audit log or use the older JSON import? <button type="button" className="tv-linkbtn" onClick={onAdvanced}>Import and advanced tools</button></p>
   </div>;
 }
 

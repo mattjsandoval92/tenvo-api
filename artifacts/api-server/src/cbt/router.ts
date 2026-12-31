@@ -5,6 +5,7 @@ import {z} from "zod";
 import {requireMember,requireStaff} from "../middlewares/auth";
 import {actor,authorize,capabilities,endpoint,isSynthetic,owner,pagination,uuid} from "./core";
 import {deleteBar,directory,saveBar,saveReading} from "./directory";
+import {MAX_BYTES,importCsv,previewCsv} from "./csv-import";
 import {assignStaff,enrollPartner,redeemOffer,saveLocation,saveOffer} from "./offers";
 import * as community from "./community";
 import * as shop from "./shopify";
@@ -76,6 +77,24 @@ router.post("/admin/import",endpoint(async(req,res)=>{
   res.json({imported,synthetic:await isSynthetic(actor(req).tenantId)});
 }));
 router.put("/admin/partners/:barId",endpoint(async(req,res)=>res.json(await enrollPartner(actor(req),uuid.parse(req.params.barId),z.object({enrolled:z.boolean()}).strict().parse(req.body).enrolled))));
+// Spreadsheet upload: the CSV is the raw body (it can be larger than the JSON limit); options ride in the query.
+const csvParser=express.text({type:["text/csv","text/plain","application/csv","application/vnd.ms-excel"],limit:MAX_BYTES});
+const csvBody:express.RequestHandler=(req,res,next)=>csvParser(req,res,(err?:unknown)=>{
+  if(!err){next();return}
+  const status=(err as {status?:number}).status===413?413:400;
+  res.status(status).json({message:status===413?"This file is over 2 MB. Split it into smaller files.":"Couldn't read this file. Save it as CSV and try again."});
+});
+const csvOptions=(q:Record<string,unknown>)=>{let mapping:unknown;try{mapping=typeof q.mapping==="string"&&q.mapping?JSON.parse(q.mapping):undefined}catch{mapping=null}
+  return {...(mapping!==undefined?{mapping}:{}),...(q.defaultUnit?{defaultUnit:q.defaultUnit}:{})}};
+router.post("/admin/bars/import-csv/preview",csvBody,endpoint(async(req,res)=>{
+  const body=req.body;if(typeof body!=="string"||!body.trim()){res.status(400).json({message:"Upload a CSV file."});return}
+  res.json(await previewCsv(actor(req),body,csvOptions(req.query as Record<string,unknown>)));
+}));
+router.post("/admin/bars/import-csv",csvBody,endpoint(async(req,res)=>{
+  const body=req.body;if(typeof body!=="string"||!body.trim()){res.status(400).json({message:"Upload a CSV file."});return}
+  const fileName=typeof req.query.fileName==="string"?req.query.fileName.replace(/[^\w .()-]/g,"").slice(0,120):"";
+  res.json(await importCsv(actor(req),body,csvOptions(req.query as Record<string,unknown>),fileName));
+}));
 router.get("/admin/bars/:id/video",endpoint(async(req,res)=>res.json(await getBarVideo(actor(req),uuid.parse(req.params.id)))));
 router.put("/admin/bars/:id/video",endpoint(async(req,res)=>res.json(await setBarVideo(actor(req),uuid.parse(req.params.id),req.body))));
 router.delete("/admin/bars/:id/video",endpoint(async(req,res)=>res.json(await deleteBarVideo(actor(req),uuid.parse(req.params.id)))));

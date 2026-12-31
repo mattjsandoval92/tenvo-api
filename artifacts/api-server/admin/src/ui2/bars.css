@@ -61,3 +61,31 @@
 .tv-addbar__reading { display: flex; align-items: center; gap: var(--tv-space-4); flex-wrap: wrap; }
 .tv-addbar__reading .tv-stepper { max-width: 320px; flex: 1 1 260px; }
 .tv-addbar__skip { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--tv-text-muted, inherit); cursor: pointer; width: fit-content; }
+
+/* Spreadsheet upload (BarsCsvImport). */
+.tv-csv { display: grid; gap: var(--tv-space-4); padding: var(--tv-space-4); min-width: 0; }
+.tv-csv__pick { display: flex; gap: var(--tv-space-3); align-items: center; flex-wrap: wrap; }
+.tv-csv__pick p { margin: 0; flex: 1; min-width: 240px; }
+.tv-csv__section { display: grid; gap: var(--tv-space-2); }
+.tv-csv__h { margin: 0; font: 600 15px/20px var(--tv-font); color: var(--tv-text); }
+.tv-csv__map { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: var(--tv-space-3); }
+.tv-csv__unit { max-width: 280px; display: grid; gap: 6px; }
+.tv-csv__summary { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--tv-space-2) var(--tv-space-5); font: 400 14px/20px var(--tv-font); color: var(--tv-text-2); }
+.tv-csv__summary strong { font-variant-numeric: tabular-nums; color: var(--tv-text); }
+.tv-csv__summary .tv-warn-text strong { color: inherit; }
+.tv-csv__rows { border: 1px solid var(--tv-border); border-radius: var(--tv-radius-md); max-height: 520px; overflow-y: auto; }
+.tv-csv__row { display: grid; grid-template-columns: 64px 116px minmax(0, 1fr) minmax(150px, auto); gap: 4px var(--tv-space-3); align-items: center; padding: 10px var(--tv-space-3); font: 400 14px/20px var(--tv-font); }
+.tv-csv__row + .tv-csv__row { border-top: 1px solid var(--tv-border); }
+.tv-csv__bar { min-width: 0; overflow-wrap: anywhere; }
+.tv-csv__reading { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tv-csv__notes { grid-column: 3 / -1; list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.tv-csv__note { font: 400 13px/18px var(--tv-font); color: var(--tv-text-3); }
+.tv-csv__note--warn { color: var(--tv-warning); }
+.tv-csv__note--error { color: var(--tv-danger); }
+.tv-csv__actions { flex-wrap: wrap; }
+@media (max-width: 899px) {
+  .tv-csv__row { grid-template-columns: auto minmax(0, 1fr); }
+  .tv-csv__bar, .tv-csv__reading, .tv-csv__notes { grid-column: 1 / -1; }
+  .tv-csv__reading { white-space: normal; }
+  .tv-csv__actions > * { flex: 1 1 100%; }
+}
