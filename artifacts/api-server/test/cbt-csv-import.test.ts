@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPlan, fixCase, guessMapping, laToUtc, parseCoords, parseCsv, parseDate, parseTemp, splitCity, type Existing } from "../src/cbt/csv-import";
+import { addressesNeedingPins, buildPlan, fixCase, guessMapping, laToUtc, parseCoords, parseCsv, parseDate, parseTemp, splitCity, type Existing } from "../src/cbt/csv-import";
 
 const NOW = new Date("2026-12-30T20:00:00Z");
 const opts = { defaultUnit: "F" as const };
@@ -115,5 +115,28 @@ describe("the plan", () => {
   it("stores Celsius when the sheet says so, and adds the city to a bare street address", () => {
     const plan = buildPlan("Name,Address,City,Zip,Temp (C)\nNew Spot,123 main st,Orange,92866,1.5", opts, [], [], NOW);
     expect(plan.rows[0]).toMatchObject({ status: "new", bar: { address: "123 main st, Orange, 92866" }, reading: { temperature: 1.5, unit: "C" } });
+    expect(buildPlan("Name,Address,City\nA,7821 Westminster Blvd,Westminster", opts, [], [], NOW).rows[0].bar.address).toBe("7821 Westminster Blvd, Westminster");
+    expect(buildPlan("Name,Address,City\nA,\"1 Main St, Orange, CA\",Orange", opts, [], [], NOW).rows[0].bar.address).toBe("1 Main St, Orange, CA");
+  });
+
+  it("places new bars on the map from their address, without moving pins that already exist", () => {
+    const pinned = bar({ name: "Old Pin", city: "Orange", lat: 33.78, lng: -117.85, address: "1 Old St, Orange" });
+    const unpinned = bar({ name: "No Pin", city: "Orange" });
+    const csv = "Name,Address,City\nNew Spot,123 Main St,Orange\nOld Pin,9 Other St,Orange\nNo Pin,5 Glassell St,Orange\nLost Bar,nowhere,Orange\nSlow Bar,7 Slow St,Orange";
+    const first = buildPlan(csv, opts, [pinned, unpinned], [], NOW);
+    expect(addressesNeedingPins(first, [pinned, unpinned])).toEqual(["123 Main St, Orange", "5 Glassell St, Orange", "nowhere, Orange", "7 Slow St, Orange"]);
+    const pins = new Map<string, { lat: number; lng: number; matched: string; via: "census" } | null>([
+      ["123 main st orange", { lat: 33.787, lng: -117.853, matched: "123 MAIN ST, ORANGE, CA, 92866", via: "census" }],
+      ["5 glassell st orange", { lat: 33.788, lng: -117.854, matched: "5 GLASSELL ST, ORANGE, CA", via: "census" }],
+      ["nowhere orange", null],
+    ]);
+    const plan = buildPlan(csv, opts, [pinned, unpinned], [], NOW, pins);
+    expect(plan.rows[0]).toMatchObject({ status: "new", bar: { lat: 33.787, lng: -117.853 } });
+    expect(plan.rows[0].fixes.join()).toMatch(/Placed the map pin from the address \(found 123 MAIN ST/);
+    expect(plan.rows[1]).toMatchObject({ status: "update", changes: ["address"], bar: { lat: null } });
+    expect(plan.rows[2]).toMatchObject({ status: "update", changes: ["address", "map pin"], bar: { lat: 33.788 } });
+    expect(plan.rows[3].warnings.join()).toMatch(/Couldn't find this address/);
+    expect(plan.rows[4].warnings.join()).toMatch(/timed out/);
+    expect(plan.summary).toMatchObject({ newBars: 3, pinned: 2, notOnMap: 2 });
   });
 });

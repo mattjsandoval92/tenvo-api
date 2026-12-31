@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { pool, type PoolClient } from "@workspace/db";
 import { audit, authorize, fail, owner, transaction, type Actor } from "./core";
+import { geocodeAddresses, pinKey, type Geocoder, type Pin } from "./geocode";
 
 export const MAX_ROWS = 2000;
 export const MAX_BYTES = 2 * 1024 * 1024;
@@ -239,7 +240,7 @@ export type PlannedRow = {
 };
 export type Plan = {
   headers: string[]; headerRow: number; mapping: Field[]; rows: PlannedRow[];
-  summary: { rows: number; newBars: number; updatedBars: number; unchangedBars: number; newReadings: number; duplicateReadings: number; errors: number; fixed: number; notOnMap: number };
+  summary: { rows: number; newBars: number; updatedBars: number; unchangedBars: number; newReadings: number; duplicateReadings: number; errors: number; fixed: number; notOnMap: number; pinned: number };
 };
 export const planOptions = z.object({
   mapping: z.array(z.enum(FIELDS)).max(200).optional(),
@@ -252,7 +253,7 @@ const laDay = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America
 const toF = (t: number, u: string | null) => (u === "C" ? (t * 9) / 5 + 32 : t);
 const sameTemp = (a: number, au: string | null, b: number, bu: string | null) => Math.abs(toF(a, au) - toF(b, bu)) < 0.05;
 
-export function buildPlan(csv: string, opts: PlanOptions, existing: Existing[], readings: ExistingReading[], now = new Date()): Plan {
+export function buildPlan(csv: string, opts: PlanOptions, existing: Existing[], readings: ExistingReading[], now = new Date(), pins?: Map<string, Pin | null>): Plan {
   if (Buffer.byteLength(csv, "utf8") > MAX_BYTES) fail(413, "This file is over 2 MB. Split it into smaller files.");
   const all = parseCsv(csv);
   if (!all.length) fail(400, "This file is empty.");
@@ -293,7 +294,7 @@ export function buildPlan(csv: string, opts: PlanOptions, existing: Existing[], 
     if (!city && address) { const c = cityFromAddress(address); if (c) { city = fixCase(c); fixes.push("Took the city from the address"); } }
     const zip = tidy(get("zip")).replace(/^(\d{5})(-?\d{4})?$/, "$1") || split.zip;
     const state = tidy(get("state")) || split.state;
-    if (address && city && !matchKey(address).includes(matchKey(city))) address = [address, city, [state, zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+    if (address && city && !address.split(",").slice(1).some((part) => matchKey(part).startsWith(matchKey(city)))) address = [address, city, [state, zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
     else if (address && zip && !address.includes(zip)) address = `${address} ${zip}`;
     if (city.length > 120) errors.push("City is over 120 characters");
     if (address.length > 500) errors.push("Address is over 500 characters");
@@ -342,6 +343,13 @@ export function buildPlan(csv: string, opts: PlanOptions, existing: Existing[], 
     const candidates = byKey.get(fileKey) ?? (!city ? byName.get(matchKey(name)) : undefined) ?? [];
     if (candidates.length > 1) { errors.push(`Matches ${candidates.length} bars already called “${name}”${city ? ` in ${city}` : ""}. Add the city or fix the duplicates first`); row.status = "error"; return row; }
     const match = first?.match ? existing.find((b) => b.id === first.match!.id)! : candidates[0];
+    // Map pin from the address, only for bars that don't have one yet (never moves an existing pin).
+    let pinLookup: "found" | "missing" | "pending" | null = null;
+    if (lat === null && address && !first && (!match || match.lat === null) && pins) {
+      const p = pins.get(pinKey(address));
+      if (p) { lat = p.lat; lng = p.lng; row.bar.lat = lat; row.bar.lng = lng; pinLookup = "found"; fixes.push(`Placed the map pin from the address (found ${p.matched})`); }
+      else pinLookup = p === null ? "missing" : "pending";
+    }
     if (match) {
       row.match = { id: match.id, name: match.name, city: match.city };
       row.bar.name = match.name; row.bar.city = match.city;
@@ -367,7 +375,11 @@ export function buildPlan(csv: string, opts: PlanOptions, existing: Existing[], 
     if (!first) seenBars.set(fileKey, row);
     row.status = first ? (row.reading?.status === "new" ? "reading" : "unchanged")
       : !match ? "new" : changes.length ? "update" : row.reading?.status === "new" ? "reading" : "unchanged";
-    if (!match && !first && lat === null) warnings.push("No map pin yet: add coordinates or a map link to show it on the map");
+    if ((!match || match.lat === null) && !first && lat === null) warnings.push(
+      pinLookup === "missing" ? "Couldn't find this address on the map. Check it, or add coordinates or a Google Maps link"
+      : pinLookup === "pending" ? "The map lookup timed out for this address. Upload the file again to place its pin"
+      : !match ? "No map pin yet: add an address, coordinates or a Google Maps link" : "");
+    const blank = warnings.indexOf(""); if (blank >= 0) warnings.splice(blank, 1);
     return row;
   });
 
@@ -385,6 +397,7 @@ export function buildPlan(csv: string, opts: PlanOptions, existing: Existing[], 
       errors: rows.length - ok.length,
       fixed: rows.filter((r) => r.fixes.length).length,
       notOnMap: firstRows.filter((r) => r.status === "new" && r.bar.lat === null).length,
+      pinned: firstRows.filter((r) => r.fixes.some((f) => f.startsWith("Placed the map pin"))).length,
     },
   };
 }
@@ -400,22 +413,40 @@ async function load(c: PoolClient | typeof pool, tenantId: string) {
   return { bars: bars.rows, readings: readings.rows };
 }
 
+/** Addresses that would give a bar its first map pin. */
+export function addressesNeedingPins(plan: Plan, existing: Existing[]) {
+  const lat = new Map(existing.map((b) => [b.id, b.lat]));
+  return plan.rows.filter((r) => r.status !== "error" && r.bar.lat === null && r.bar.address && (!r.match || lat.get(r.match.id) == null)).map((r) => r.bar.address);
+}
+
+let geocoder: Geocoder = geocodeAddresses;
+/** Tests swap in a fake so nothing leaves the machine. */
+export function setGeocoder(g: Geocoder) { geocoder = g; }
+
+async function lookUpPins(csv: string, opts: PlanOptions, bars: Existing[], readings: ExistingReading[]) {
+  const needed = addressesNeedingPins(buildPlan(csv, opts, bars, readings), bars);
+  return needed.length ? geocoder(needed) : new Map<string, Pin | null>();
+}
+
 export async function previewCsv(a: Actor, csv: string, input: unknown) {
   await authorize(a.tenantId, "directory"); owner(a);
   const opts = planOptions.parse(input);
   const { bars, readings } = await load(pool, a.tenantId);
-  return buildPlan(csv, opts, bars, readings);
+  return buildPlan(csv, opts, bars, readings, new Date(), await lookUpPins(csv, opts, bars, readings));
 }
 
 export async function importCsv(a: Actor, csv: string, input: unknown, fileName: string) {
   await authorize(a.tenantId, "directory"); owner(a);
   const opts = planOptions.parse(input);
   const source = `Spreadsheet upload${fileName ? ` (${fileName.slice(0, 120)})` : ""}`;
+  // Look addresses up before taking the lock: it's network time, and the preview usually cached them.
+  const before = await load(pool, a.tenantId);
+  const pins = await lookUpPins(csv, opts, before.bars, before.readings);
   return transaction(async (c) => {
     // One upload at a time per business, so two tabs can't add the same bar twice.
     await c.query("SELECT pg_advisory_xact_lock(hashtext('cbt_csv_import:' || $1))", [a.tenantId]);
     const { bars, readings } = await load(c, a.tenantId);
-    const plan = buildPlan(csv, opts, bars, readings);
+    const plan = buildPlan(csv, opts, bars, readings, new Date(), pins);
     const ids = new Map<string, string>();
     let newBars = 0, updatedBars = 0, newReadings = 0;
     for (const row of plan.rows) {
